@@ -1201,10 +1201,10 @@ def part_pgkyl():
         for bb in gv.stack_blocks(st)
     ])
     want_hist = [gv.frame(run, kk)[b]['T_elc'][i, j] for kk in run.frames()]
+    parts = gv.integrated_name(run, 'elc_')
     want_parts = sum(
-        gv.read_dynvec(run.f(bb, 'elc_integrated_moms'))[1][:, 0]
-        for bb in range(run.nb)
-        if os.path.exists(run.f(bb, 'elc_integrated_moms')))
+        gv.read_dynvec(run.f(bb, parts))[1][:, 0] for bb in range(run.nb)
+        if os.path.exists(run.f(bb, parts)))
     ok = (None not in got and np.isclose(
         float(np.ravel(got[0][0])[0]), fr[b]['T_elc'][i, j], rtol=1e-12)
           and np.allclose(np.concatenate([np.ravel(g) for g in got[1]]),

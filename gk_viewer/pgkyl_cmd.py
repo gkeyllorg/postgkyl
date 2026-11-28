@@ -328,7 +328,7 @@ def dt(run):
 def particles(run, s):
   return dyn_sum(
       run,
-      f'{s}_integrated_moms',
+      gv.integrated_name(run, f'{s}_'),
       0,
       label=f'{gv.species_tag(s)[0]}s (per radian)',
       notes=[

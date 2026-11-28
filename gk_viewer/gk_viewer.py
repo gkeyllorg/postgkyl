@@ -1666,8 +1666,8 @@ def _(
     _B = gv.balance(run)
     if _B is None:
       return mo.callout(mo.md(
-          'This run wrote no integrated diagnostics (no fdot_integrated_moms).'
-      ),
+          'This run wrote no integrated diagnostics (no fdot_integrated_HamiltonianMoments or '
+          'fdot_integrated_moms).'),
                         kind='neutral')
     _Bb = gv.balance(cmp.run) if cmp is not None else None
     _cfig, _cnotes = vp.conservation_figure(

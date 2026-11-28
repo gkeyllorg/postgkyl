@@ -149,7 +149,7 @@ for key in ('sim1_prod', 'sim2_prod'):
   check(
       len(tp) == len(t) and np.array_equal(tp, t) and np.array_equal(vp, dt),
       f'{key}: dt history ({len(t)} samples) == postgkyl')
-  p = run.f(0, 'elc_integrated_moms')
+  p = run.f(0, gv.integrated_name(run, 'elc_'))
   t2, v2 = gv.read_dynvec(p)
   d = pg.GData(p)
   check(np.array_equal(np.asarray(d.get_values()), v2),

@@ -1466,13 +1466,27 @@ def dt_history(run):
   return t, d[:, 0]
 
 
+def integrated_name(run, stem, moments='HamiltonianMoments'):
+  """The name (run.f's what) of the integrated moments of stem, a species and kind ('elc_', 'elc_fdot_',
+    'ion_source_'): <stem>integrated_<moments> as the current library names them, or <stem>integrated_moms where
+    the run wrote only that (an older library). Any block counts: some kinds are written by a few blocks only (the
+    source, by the core blocks)."""
+  new, old = f'{stem}integrated_{moments}', f'{stem}integrated_moms'
+
+  def wrote(what):
+    return any(os.path.exists(run.f(b, what)) for b in range(run.nb))
+
+  return old if not wrote(new) and wrote(old) else new
+
+
 def integrated(run):
   """species -> (t, [N, P_par, H]) summed over blocks: the HamiltonianMoments integrated over each block."""
   out = {}
   for s in run.species:
     tot, t0 = None, None
+    what = integrated_name(run, f'{s}_')
     for b in range(run.nb):
-      p = run.f(b, f'{s}_integrated_moms')
+      p = run.f(b, what)
       if not os.path.exists(p):
         tot = None
         break
@@ -2473,12 +2487,14 @@ def balance(run):
     return b if a is None else a[:min(len(a), len(b))] + b[:min(len(a), len(b))]
 
   for s in run.species:
-    t, fN = _dyn_sum(run, f'{s}_fdot_integrated_moms', 0)
+    fdot = integrated_name(run, f'{s}_fdot_')
+    src = integrated_name(run, f'{s}_source_', 'M0M1M2')
+    t, fN = _dyn_sum(run, fdot, 0)
     if t is None:
       return None
-    _, fE = _dyn_sum(run, f'{s}_fdot_integrated_moms', 2)
-    _, sN = _dyn_sum(run, f'{s}_source_integrated_moms', 0)
-    _, sM2 = _dyn_sum(run, f'{s}_source_integrated_moms', 2)
+    _, fE = _dyn_sum(run, fdot, 2)
+    _, sN = _dyn_sum(run, src, 0)
+    _, sM2 = _dyn_sum(run, src, 2)
     oN = oE = None
     for face in faces:
       _, xN = _dyn_sum(run, f'{s}_bflux_{face}_integrated_HamiltonianMoments',
