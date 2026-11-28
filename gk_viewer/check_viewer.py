@@ -1234,7 +1234,7 @@ def part_pgkyl():
     for nm, cmd in figs.items():
       png = f'{tmp}/{nm.replace(" ", "_")}.png'
       s = re.sub(
-          r'(\b(?:plot|gk_\w+_balance)\b[^\\\n]*)', lambda m: m.group(1) +
+          r'(\b(?:plot|gk_balance)\b[^\\\n]*)', lambda m: m.group(1) +
           (' --no_show'
            if m.group(1).startswith('plot') else '') + f' --saveas {png}',
           bare(cmd or ''))

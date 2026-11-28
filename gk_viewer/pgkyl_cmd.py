@@ -371,16 +371,19 @@ def target_power(run, tg):
 def balance(run, energy=False):
   """postgkyl's own particle (each species) or energy balance of the run (per radian)."""
   mb = '' if run.single else ' -m -1'  # -1: every block
+  cmd = f'gk_balance -n {run.stem} -p ./{mb}'
   if energy:
     return _cmd(run, [
-        f'gk_energy_balance -n {run.stem} {" ".join(f"-s {s}" for s in run.species)} -p ./{mb}'
+        f'{cmd} -q energy {" ".join(f"-s {s}" for s in run.species)} --source_moments M0M1M2'
     ], [
         f'{run.name}: postgkyl\'s energy balance, per radian (the chart: x full device)',
-        'it takes the source file\'s M2 for its Hamiltonian; this driver writes M0M1M2 there, so its '
-        'source energy is off by the mass (the chart uses m M2 / 2)', NO_DISPLAY
+        'source: with --source_moments M0M1M2 it takes m M2 / 2 of an older library\'s '
+        'source_integrated_moms, as the chart does; it does not read the current library\'s '
+        'source_integrated_M0M1M2 yet, so there its source term is missing',
+        NO_DISPLAY
     ])
   return '\n\n'.join(
-      _cmd(run, [f'gk_particle_balance -n {run.stem} -s {s} -p ./{mb}'], [
+      _cmd(run, [f'{cmd} -q particle -s {s}'], [
           f'{run.name}: postgkyl\'s {gv.species_tag(s)[0]} particle balance, per radian '
           '(the chart: x full device)', NO_DISPLAY
       ]) for s in run.species)
