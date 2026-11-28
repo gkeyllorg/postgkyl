@@ -843,8 +843,9 @@ class PostgkylSession:
         ``<moment>`` holding the quantity (or the older
         ``<kind>integrated_moms.gkyl``): the density is the first component of
         ``M0``, ``M0M1M2``, ``M0M1M2parM2perp`` and ``HamiltonianMoments``, the
-        energy the third of ``HamiltonianMoments``. ``<kind>`` is ``fdot_``
-        (required) and, if present, ``source_``, ``source_bgk_`` and
+        energy the third of ``HamiltonianMoments`` or, for a source, ``m/2 M2`` of
+        ``M0M1M2`` (``M2par + M2perp`` of ``M0M1M2parM2perp``). ``<kind>`` is
+        ``fdot_`` (required) and, if present, ``source_``, ``source_bgk_`` and
         ``bflux_<direction><side>_``. The energy balance also requires
         ``<name>-field_energy_dot.gkyl`` and reads ``<name>-apar_energy_dot.gkyl``
         if present. ``relative_error`` also requires the moments of ``f`` (no
