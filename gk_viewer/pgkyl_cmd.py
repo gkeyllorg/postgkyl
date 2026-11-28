@@ -377,9 +377,8 @@ def balance(run, energy=False):
         f'{cmd} -q energy {" ".join(f"-s {s}" for s in run.species)} --source_moments M0M1M2'
     ], [
         f'{run.name}: postgkyl\'s energy balance, per radian (the chart: x full device)',
-        'source: with --source_moments M0M1M2 it takes m M2 / 2 of an older library\'s '
-        'source_integrated_moms, as the chart does; it does not read the current library\'s '
-        'source_integrated_M0M1M2 yet, so there its source term is missing',
+        'source: m M2 / 2, as the chart takes it, from the current library\'s source_integrated_M0M1M2 '
+        'or, with --source_moments M0M1M2, an older library\'s source_integrated_moms',
         NO_DISPLAY
     ])
   return '\n\n'.join(
