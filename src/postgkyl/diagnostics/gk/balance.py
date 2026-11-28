@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import glob
 import os
-from typing import Literal
+from typing import Literal, get_args
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -108,41 +108,56 @@ def _read(
   return time, values.reshape(time.size, -1)[:, comp]
 
 
-def _moment_file(stem: str, quantity: str) -> str:
-  """The first existing ``<stem>integrated_<moment>.gkyl`` holding the
-  quantity (or the older ``<stem>integrated_moms.gkyl``), else the first
-  candidate."""
-  names = [
-      f"{stem}integrated_{m}.gkyl" for m in (*_MOMENTS[quantity][0], "moms")
-  ]
-  return next((n for n in names if glob.glob(n)), names[0])
-
-
 SourceMoments = Literal["HamiltonianMoments", "M0M1M2", "M0M1M2parM2perp"]
+
+
+def _held_moments(kind: str, quantity: str) -> tuple[str, ...]:
+  """The moments a ``<kind>`` file may hold the quantity in, by preference.
+
+  A source's energy is also ``m/2 M2`` of its ``M0M1M2`` or
+  ``M0M1M2parM2perp`` moments (``_source_rate``); every other energy is the
+  Hamiltonian's.
+  """
+  if quantity == "energy" and kind.startswith("source"):
+    return get_args(SourceMoments)
+  return _MOMENTS[quantity][0]
+
+
+def _moment_file(stem: str, moments: tuple[str, ...]) -> str:
+  """The first existing ``<stem>integrated_<moment>.gkyl`` of ``moments``
+  (or the older ``<stem>integrated_moms.gkyl``), else the first
+  candidate."""
+  names = [f"{stem}integrated_{m}.gkyl" for m in (*moments, "moms")]
+  return next((n for n in names if glob.glob(n)), names[0])
 
 
 def _source_rate(file_name: str, quantity: str,
                  source_moments: SourceMoments) -> np.ndarray | None:
   """A source's rate of the quantity, or ``None`` if the file is absent.
 
-  An older ``<kind>integrated_moms.gkyl`` file does not say which moments it
-  integrates (the app names it so whatever the input chose), so for the
-  energy ``source_moments`` says: the Hamiltonian's third component, or
-  ``m/2`` times ``M2`` (``M0M1M2``) or ``M2par + M2perp``
-  (``M0M1M2parM2perp``), with the species mass from the file's metadata.
-  The latter two leave out ``int q phi S``, which vanishes for a
-  quasineutral source.
+  The energy is the Hamiltonian's third component, or ``m/2`` times ``M2``
+  (``M0M1M2``) or ``M2par + M2perp`` (``M0M1M2parM2perp``), with the
+  species mass from the file's metadata; the latter two leave out
+  ``int q phi S``, which vanishes for a quasineutral source. A file named
+  for its moments says which. An older ``<kind>integrated_moms.gkyl`` file
+  does not (the app names it so whatever the input chose), so
+  ``source_moments`` says. Any other name (a path override) is read as
+  Hamiltonian moments.
   """
   comp = _MOMENTS[quantity][1]
-  legacy = file_name.endswith("integrated_moms.gkyl")
-  if quantity != "energy" or source_moments == "HamiltonianMoments" or not legacy:
+  if file_name.endswith("integrated_moms.gkyl"):
+    moments = source_moments
+  else:
+    moments = next((m for m in get_args(SourceMoments)
+                    if file_name.endswith(f"integrated_{m}.gkyl")),
+                   "HamiltonianMoments")
+  if quantity != "energy" or moments == "HamiltonianMoments":
     return _read(file_name, comp)[1]
   if not os.path.exists(file_name):
     return None
   grid, values, gdata = utils.read_gfile(file_name)
   values = np.asarray(values).reshape(np.atleast_1d(grid[0]).size, -1)
-  m2 = values[:, 2] + (values[:, 3]
-                       if source_moments == "M0M1M2parM2perp" else 0.0)
+  m2 = values[:, 2] + (values[:, 3] if moments == "M0M1M2parM2perp" else 0.0)
   return 0.5 * float(gdata.ctx["mass"]) * m2
 
 
@@ -163,9 +178,10 @@ def _moment_file_traces(
   has_field = quantity == "energy"
 
   def moment(block_prefix, kind, sp, block):
-    return _resolve(path, overrides.get(kind),
-                    _moment_file(f"{block_prefix}{sp}_{kind}", quantity), block,
-                    sp)
+    return _resolve(
+        path, overrides.get(kind),
+        _moment_file(f"{block_prefix}{sp}_{kind}",
+                     _held_moments(kind, quantity)), block, sp)
 
   def field(block_prefix, kind, block):
     return _resolve(path, overrides.get(kind), f"{block_prefix}{kind}.gkyl",
@@ -174,7 +190,7 @@ def _moment_file_traces(
   fdot_file = overrides.get("fdot_")
   blocks = utils.get_block_indices(
       multib, path + fdot_file if fdot_file else _moment_file(
-          f"{file_prefix}{species[0]}_fdot_", quantity))
+          f"{file_prefix}{species[0]}_fdot_", _held_moments("fdot_", quantity)))
   sums, found, time = {}, set(), None
 
   def add(key, values):
@@ -404,8 +420,9 @@ def balance(
   ``<moment>`` holding the quantity (or the older
   ``<kind>integrated_moms.gkyl``): the density is the first component of
   ``M0``, ``M0M1M2``, ``M0M1M2parM2perp`` and ``HamiltonianMoments``, the
-  energy the third of ``HamiltonianMoments``. ``<kind>`` is ``fdot_``
-  (required) and, if present, ``source_``, ``source_bgk_`` and
+  energy the third of ``HamiltonianMoments`` or, for a source, ``m/2 M2`` of
+  ``M0M1M2`` (``M2par + M2perp`` of ``M0M1M2parM2perp``). ``<kind>`` is
+  ``fdot_`` (required) and, if present, ``source_``, ``source_bgk_`` and
   ``bflux_<direction><side>_``. The energy balance also requires
   ``<name>-field_energy_dot.gkyl`` and reads ``<name>-apar_energy_dot.gkyl``
   if present. ``relative_error`` also requires the moments of ``f`` (no
@@ -513,7 +530,7 @@ def balance(
     balance_names = {None: f"{file_prefix}balance_{quantity}.gkyl"}
   # The rate files the balance is computed from when they are all present.
   moment_files = [
-      _moment_file(f"{file_prefix}{sp}_fdot_", quantity)
+      _moment_file(f"{file_prefix}{sp}_fdot_", _held_moments("fdot_", quantity))
       for sp in species or []
   ]
   if species and has_field:

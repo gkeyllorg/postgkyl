@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib
 import os
+from typing import get_args
 
 import matplotlib
 
@@ -1447,5 +1448,39 @@ def test_source_moments_leaves_named_and_particle_files_alone(stub, tmp_path):
                             quantity="energy",
                             path=path,
                             source_moments="M0M1M2")
+  plt.close(fig)
+  np.testing.assert_allclose(traces["src"], 0.1, rtol=1e-15)
+
+
+@pytest.mark.parametrize("source_moments", get_args(bal.SourceMoments))
+@pytest.mark.parametrize("moments, columns, energy", [
+    ("M0M1M2", (0.0, 0.0, 4.0), 0.5 * 2.0 * 4.0),
+    ("M0M1M2parM2perp", (0.0, 0.0, 3.0, 1.0), 0.5 * 2.0 * (3.0 + 1.0)),
+])
+def test_energy_source_of_a_file_named_for_m0m1m2(stub, tmp_path, moments,
+                                                  columns, energy,
+                                                  source_moments):
+  # A source file named for M0M1M2 moments (the only source file of such a
+  # run) gives the energy m/2 M2 (mass 2 here), whatever source_moments says.
+  path = _build_energy_sim(stub, tmp_path, with_src=False)
+  time = np.linspace(0.0, 1.0, 5)
+  stub.add(f"{path}sim-ion_source_integrated_{moments}.gkyl", time,
+           np.tile(columns, (5, 1)), {"mass": 2.0})
+  fig, traces = bal.balance("sim", ["ion"],
+                            quantity="energy",
+                            path=path,
+                            source_moments=source_moments)
+  plt.close(fig)
+  np.testing.assert_allclose(traces["src"], energy, rtol=1e-15)
+
+
+def test_energy_source_prefers_the_hamiltonian_moments(stub, tmp_path):
+  # With both, the Hamiltonian moments (H = 0.1), which keep int q phi S, give
+  # the source energy rather than m/2 M2 = 4 of the M0M1M2 file.
+  path = _build_energy_sim(stub, tmp_path)
+  time = np.linspace(0.0, 1.0, 5)
+  stub.add(f"{path}sim-ion_source_integrated_M0M1M2.gkyl", time,
+           np.tile((0.0, 0.0, 4.0), (5, 1)), {"mass": 2.0})
+  fig, traces = bal.balance("sim", ["ion"], quantity="energy", path=path)
   plt.close(fig)
   np.testing.assert_allclose(traces["src"], 0.1, rtol=1e-15)
