@@ -4437,21 +4437,30 @@ def part_browser(chrome, shots):
 
 
 # ---------------------------------------------------------------------------------------------------- LivePlot alone
-async def drive_liveplot(page, dbg, n_ev=60):
-  import websockets
-  info = None
-  for _ in range(100):
+def in_chrome(chrome, page, drive):
+  """drive(page, dbg) against a headless Chrome of its own (a static page: no server), stopped whatever happens."""
+  dbg = str(9100 + os.getpid() % 300)
+  chr_ = subprocess.Popen([
+      chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
+      f'--remote-debugging-port={dbg}', '--window-size=1500,1400',
+      f'--user-data-dir={tempfile.mkdtemp(prefix="check_viewer_chrome_")}',
+      '--allow-file-access-from-files', 'about:blank'
+  ],
+                          stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,
+                          start_new_session=True)
+  try:
+    asyncio.run(drive(page, dbg))
+  finally:
     try:
-      info = json.load(
-          urllib.request.urlopen(f'http://127.0.0.1:{dbg}/json/list'))
-      break
-    except OSError:
-      await asyncio.sleep(0.2)
-  ws_url = [t for t in info if t['type'] == 'page'][0]['webSocketDebuggerUrl']
-  async with websockets.connect(ws_url, max_size=50_000_000) as ws:
-    c = CDP(ws)
-    await c.call('Page.enable')
-    await c.call('Page.navigate', url='file://' + page)
+      os.killpg(chr_.pid, signal.SIGTERM)
+      chr_.wait(timeout=20)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+      pass
+
+
+async def drive_liveplot(page, dbg, n_ev=60):
+  async with opened('file://' + page, dbg) as c:
     ready = await c.until('window.__ready', 60)
     send = lambda f: c.js(
         f"window.dispatchEvent(new CustomEvent('gkv:frame', {{detail: {{frame: {f}}}}}))"
@@ -4522,7 +4531,7 @@ def part_liveplot(chrome):
   import movie_widget as mm
   import viewer_plots as vp
   lab, d, dflt, _ = gv.SIMS[1]
-  run = gv.open_run(os.path.join(gv.BASE, d, 'runs', dflt), lab)
+  run = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab)
   summ = dict(gv.summary(run))
   frames = [int(f) for f in summ['frames']]
   K, hole, tg = frames[-1], frames[len(frames) // 2], run.layout.targets[0]
@@ -4553,24 +4562,227 @@ await mod.default.render({{model: model({json.dumps(w.fig)}), el: document.getEl
 await mod.default.render({{model: model({json.dumps(spline)}), el: document.getElementById('b')}});
 window.__ready = true;
 </script>""")
-  dbg = str(9100 + os.getpid() % 300)
-  chr_ = subprocess.Popen([
-      chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
-      f'--remote-debugging-port={dbg}', '--window-size=1500,1400',
-      f'--user-data-dir={tempfile.mkdtemp(prefix="check_viewer_chrome_")}',
-      '--allow-file-access-from-files', 'about:blank'
-  ],
-                          stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL,
-                          start_new_session=True)
-  try:
-    asyncio.run(drive_liveplot(page, dbg))
-  finally:
-    try:
-      os.killpg(chr_.pid, signal.SIGTERM)
-      chr_.wait(timeout=20)
-    except (ProcessLookupError, subprocess.TimeoutExpired):
-      pass
+  in_chrome(chrome, page, drive_liveplot)
+
+
+PICKED = (['x', 'x2', 'x5'], [
+    'x4'
+])  # the sets of panels the kernel lays out in part_picks ('x3': it does not)
+
+
+def part_picks(chrome, shots=None):
+  """(2026-11-28) Ticking panels of a chart (the time traces of Sim 2: six panels) in a LivePlot alone in a page, its
+    kernel stood in for by the replies LivePlot._picked makes to PICKED: a box in each panel's corner, the downloads
+    as shown and for a slide taking the ticked panels as a chart of their own (none ticked: the whole chart), a box
+    clicked, a toolbar button's file, a set the kernel does not lay out said under the chart."""
+  import plotly.offline
+  import gkview as gv
+  import movie_widget as mm
+  import viewer_plots as vp
+  lab, d, dflt, _ = gv.SIMS[1]
+  run = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab)
+  summ = gv.summary(run)
+  frames = [int(f) for f in summ['frames']]
+  K, pal = frames[-1], vp.LOOKS['light']
+  fig = vp.timetraces_figure(run,
+                             summ,
+                             gv.dt_history(run),
+                             gv.integrated(run),
+                             gv.field_energy(run),
+                             run.time(K),
+                             pal=pal)
+  w = mm.live_plot(fig, summ, K, frames, pal, 'checkpicks')
+  answers, sent = {}, []
+  w.send = sent.append  # what the kernel sends back, as LivePlot._picked makes it
+  for refs in PICKED:
+    w._picked(w, dict(kind='pick', key=','.join(refs), refs=refs), [])
+    answers[','.join(refs)] = sent[-1]
+  w._picked(w, dict(kind='pick', key='none', refs=['x99']), [])
+  check(
+      w.panels == vp.subplot_refs(fig) and len(w.panels) == 6
+      and 'error' in sent[-1] and all('specs' in a for a in answers.values()),
+      f'the kernel lays out ticked panels ({", ".join(answers)}) and says why it does not ({sent[-1].get("error")})'
+  )
+  tmp = tempfile.mkdtemp(prefix='check_viewer_picks_')
+  page = os.path.join(tmp, 'picks.html')
+  state = dict(fig=w.fig,
+               live=w.live,
+               frame=w.frame,
+               slides=w.slides,
+               name=w.name,
+               panels=w.panels)
+  with open(page, 'w') as f:
+    f.write(
+        f"""<!doctype html><meta charset="utf-8"><style>{mm.LivePlot._css}</style>
+<body style="width: 1400px"><div id="a"></div>
+<script>{plotly.offline.get_plotlyjs()}</script>
+<script type="module">
+const answers = {json.dumps(answers)}, state = {json.dumps(state)}, on = {{}};
+window.__sent = []; window.__dl = [];
+HTMLAnchorElement.prototype.click = function () {{ window.__dl.push({{file: this.download, n: this.href.length}}); }};
+const model = {{get: k => state[k], on(ev, f) {{ on[ev] = f; }}, off() {{}}, set() {{}}, save_changes() {{}},
+  send(msg) {{ window.__sent.push(msg); setTimeout(() => on['msg:custom'](answers[msg.key] ||
+    {{kind: 'pick', key: msg.key, error: 'ValueError: not laid out here'}}), 100); }}}};
+const mod = await import(URL.createObjectURL(new Blob([{json.dumps(mm.LivePlot._esm)}], {{type: 'text/javascript'}})));
+await mod.default.render({{model, el: document.getElementById('a')}});
+window.__ready = true;
+</script>""")
+  n_all = len(w.fig['data'])
+  want = {
+      k: (len(a['specs']['page']['indices']), a['specs']['page']['height'])
+      for k, a in answers.items()
+  }
+  in_chrome(
+      chrome, page,
+      lambda page, dbg: drive_picks(page, dbg, w.name, n_all, want, shots))
+  # the same in the viewer itself: the page's request through marimo to LivePlot._picked and back
+  with served(chrome, ['--sim', lab, '--tab', 'Time traces']) as (url, dbg):
+    check(url is not None, 'ticking panels: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_picks_served(url, dbg))
+  page = r.get('page') or {}
+  check(
+      r.get('boxes', 0) >= 6
+      and (page.get('n'), page.get('h')) == want['x,x2,x5']
+      and page.get('xs') == ['x', 'x2', 'x3'] and r.get('px', [0])[0] == 3600,
+      f'in the viewer ({r.get("name")}): {r.get("boxes")} boxes; panels 1, 2, 5 ticked, laid out by the kernel in '
+      f'{r.get("ms", 0):.0f} ms: {page.get("n")} traces on {page.get("xs")}, {page.get("h")} px tall; full width '
+      f'{r.get("px")} px')
+
+
+# a figure's traces, its subplots' x axes, its height and width; a PNG's pixel size (part_picks)
+PICK_FIG = "(f => ({n: f.data.length, xs: [...new Set(f.data.map(t => t.xaxis || 'x'))].sort(), " \
+    "h: f.layout.height, w: f.layout.width}))"
+PICK_PNG = "(async u => { const i = new Image(); i.src = u; await i.decode(); " \
+    "return [i.naturalWidth, i.naturalHeight]; })"
+
+
+async def _drive_picks_served(url, dbg):
+  """The viewer's page on the time traces: panels 1, 2 and 5 of their chart ticked, then its downloads."""
+  find = "Object.keys(window.__gkvPicks || {}).find(k => k.includes('_time_traces_'))"
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    name = None
+    for _ in range(90):  # the tab's charts are drawn once scrolled into view
+      await c.js(
+          "(__deep('.gkv-live')[0] || __deep('[role=tablist]')[0] || document.body).scrollIntoView({block: 'start'})"
+      )
+      name = await c.js(find)
+      if name:
+        break
+      await asyncio.sleep(2)
+    if not name:
+      return {}
+    P = f'window.__gkvPicks[{json.dumps(name)}]'
+    await c.strict(f'{P}.set(["x", "x2", "x5"])')
+    t0 = time.time()
+    page = await c.strict(
+        f'(async () => {PICK_FIG}(await {P}.figure("page")))()')
+    ms = (time.time() - t0) * 1e3
+    px = await c.strict(f'(async () => {PICK_PNG}(await {P}.image("full")))()')
+    return dict(name=name,
+                page=page,
+                ms=ms,
+                px=px,
+                boxes=await c.js("__deep('.gkv-pick').length"))
+
+
+async def drive_picks(page, dbg, name, n_all, want, shots):
+  P = f'window.__gkvPicks[{json.dumps(name)}]'
+  FIG, PNG = PICK_FIG, PICK_PNG
+  NOTE = "document.querySelectorAll('#a .gkv-live-note')[1].textContent"
+  async with opened('file://' + page, dbg) as c:
+    await c.until('window.__ready', 60)
+    await c.until("document.querySelector('#a .main-svg')", 30)
+    await asyncio.sleep(1)
+    boxes = await c.strict(
+        """(() => { const d = document.querySelector('#a .js-plotly-plot'), fl = d._fullLayout;
+      return [...document.querySelectorAll('#a .gkv-pick')].map(l => { const r = l.querySelector('input').dataset.ref,
+        xa = fl['xaxis' + r.slice(1)], ya = fl['yaxis' + xa.anchor.slice(1)];
+        return [r, l.offsetLeft - xa._offset, l.offsetTop - ya._offset, +getComputedStyle(l).opacity]; }); })()"""
+    )
+    titles = await c.js(
+        "[...document.querySelectorAll('#a .modebar-btn')].map(b => b.getAttribute('data-title'))"
+    )
+    check(
+        len(boxes) == 6 and all(
+            abs(b[1] - 3) <= 1 and abs(b[2] - 3) <= 1 and b[3] == 0
+            for b in boxes)
+        and sum(str(t).startswith('Download') for t in titles) == 3
+        and not any('plot as a png' in str(t) for t in titles),
+        f'a box in each of the 6 panels\' top-left corner, hidden until the pointer is over the chart; the toolbar\'s '
+        f'downloads: {[t for t in titles if str(t).startswith("Download")]}, plotly\'s own camera gone'
+    )
+    whole = {
+        s: await c.strict(f'(async () => {FIG}(await {P}.figure({s!r})))()')
+        for s in ('page', 'full')
+    }
+    width = await c.js(
+        "document.querySelector('#a .js-plotly-plot')._fullLayout.width")
+    check(
+        whole['page']['n'] == n_all and whole['full']['n'] == n_all
+        and whole['page']['w'] == width and not await c.js('__sent.length'),
+        f'nothing ticked: the downloads take the whole chart ({n_all} traces; as shown at its {width} px), the '
+        'kernel not asked')
+    got = {}
+    for refs in (['x', 'x2', 'x5'], ['x4']):
+      key = ','.join(refs)
+      if refs == ['x4']:  # a click on a box, the others cleared
+        await c.strict(f'{P}.set([])')
+        await c.strict(
+            "document.querySelector('#a .gkv-pick input[data-ref=\"x4\"]').click()"
+        )
+      else:
+        await c.strict(f'{P}.set({json.dumps(refs)})')
+      note = await c.until(f"(t => t.includes('panel') ? t : null)({NOTE})", 10)
+      fp = await c.strict(f'(async () => {FIG}(await {P}.figure("page")))()')
+      ff = await c.strict(f'(async () => {FIG}(await {P}.figure("full")))()')
+      px = await c.strict(f'(async () => {PNG}(await {P}.image("full")))()')
+      got[key] = (note, fp, ff, px)
+    sent = await c.js('__sent.map(m => m.key)')
+    a, b = got['x,x2,x5'], got['x4']
+    check(
+        'panels 1, 2, 5' in a[0] and 'panel 4' in b[0]
+        and (a[1]['n'], a[1]['h']) == want['x,x2,x5']
+        and (b[1]['n'], b[1]['h']) == want['x4']
+        and a[1]['xs'] == ['x', 'x2', 'x3'] and b[1]['xs'] == ['x']
+        and a[1]['w'] == width and a[2]['n'] == a[1]['n'] and a[3][0] == 3600
+        and b[3][0] == 3600 and sent == ['x,x2,x5', 'x4'],
+        f'ticked panels 1, 2, 5 (set) and 4 (a click): "{a[0]}", "{b[0]}"; as shown {a[1]["n"]} and '
+        f'{b[1]["n"]} traces, {a[1]["h"]:.0f} and {b[1]["h"]:.0f} px tall at the chart\'s width, on axes '
+        f'{a[1]["xs"]} and {b[1]["xs"]}; full width {a[3][0]} x {a[3][1]} and {b[3][0]} x {b[3][1]} px; '
+        f'the kernel asked once per set ({sent})')
+    await c.strict(
+        "[...document.querySelectorAll('#a .modebar-btn')].find(b => (b.getAttribute('data-title') || '')"
+        ".startsWith('Download for a slide, full width')).click()")
+    dl = await c.until('__dl.length && __dl', 10)
+    await c.strict(f'{P}.set(["x3"])')
+    await asyncio.sleep(0.5)
+    await c.strict(
+        "[...document.querySelectorAll('#a .modebar-btn')].find(b => (b.getAttribute('data-title') || '')"
+        ".startsWith('Download as shown')).click()")
+    bad = await c.until(
+        f"(t => t.includes('Not downloaded') ? t : null)({NOTE})", 10)
+    check(
+        bool(dl) and len(dl) == 1
+        and dl[0]['file'] == f'{name}_panels4_slide_full.png' and bool(bad)
+        and 'not laid out here' in bad and await c.js('__dl.length') == 1,
+        f'the toolbar\'s full-width button saves {dl and dl[0]["file"]}; a set the kernel does not lay out: '
+        f'"{bad}", no file')
+    if shots:  # the page with the pointer over the chart (panel 3 ticked), and panels 1, 2, 5 for a full slide
+      await c.strict(f'{P}.set(["x3"])')
+      await c.call('Input.dispatchMouseEvent', type='mouseMoved', x=700, y=300)
+      await asyncio.sleep(0.5)
+      shot = await c.call('Page.captureScreenshot', format='png')
+      with open(os.path.join(shots, 'picks_page.png'), 'wb') as f:
+        f.write(base64.b64decode(shot['data']))
+      await c.strict(f'{P}.set(["x", "x2", "x5"])')
+      url = await c.strict(f'{P}.image("full")')
+      with open(os.path.join(shots, 'picks_panels1-2-5_slide_full.png'),
+                'wb') as f:
+        f.write(base64.b64decode(url.split(',', 1)[1]))
 
 
 if __name__ == '__main__':
@@ -4610,6 +4822,7 @@ if __name__ == '__main__':
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),
+      'picks': lambda: a.browser and part_picks(a.browser, a.shots),
   }
   chosen = a.parts.split(',') if a.parts else list(parts)
   unknown = [p for p in chosen if p not in parts]

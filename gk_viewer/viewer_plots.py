@@ -749,7 +749,13 @@ SLIDE_SIZES = {
 SLIDE_PT = 16
 SLIDE_LW = 2.0
 SLIDE_DPI = 300
-SLIDE_NAMES = {'full': 'slide, full width', 'half': 'slide, half width'}
+PAGE_DPI = 192  # a chart downloaded as shown: the page's pixels, twice over
+# a chart's downloads, in its toolbar's order: as shown on the page, then laid out for a slide (SLIDE_SIZES)
+EXPORT_NAMES = {
+    'page': 'as shown',
+    'full': 'for a slide, full width',
+    'half': 'for a slide, half width'
+}
 
 
 def mpl_fonts(pal):
@@ -2041,27 +2047,71 @@ def _merged_template(t):
   return _TEMPLATES[key]
 
 
-def panel_figure(fig, x):
-  """One subplot of a chart (x: its x axis ref) as a chart of its own: its traces, the legend keys, its lines, its
-    end labels, its axes, its title. Returns (figure, the traces' indices in the chart, its shapes' indices). Built
-    from the layout's JSON, taken once, and the panel's traces' (the figure's own JSON would hold the arrays as
+def panels_figure(fig, refs):
+  """Some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a chart of their own: their traces,
+    the legend keys, their lines, end labels, axes and titles, filling in that order a grid of the chart's column
+    count (fewer panels than columns: one row). The columns are the chart's where all are filled, else even, with its
+    gaps; the rows are as tall as the chart's, with its gaps, and the height follows them (the legend keeping its gap
+    above). One panel's title is the chart's. Returns (figure, the traces' indices in the chart, its shapes' indices).
+    Built from the layout's JSON, taken once, and the panels' traces' (the figure's own JSON would hold the arrays as
     base64), with the chart's template merged into the default once per template (_merged_template: it was ~0.2 of
     the ~0.25 s a panel took)."""
   lay, data = fig.layout.to_plotly_json(), fig.data
-  xn = 'xaxis' + x[1:]
-  yn = 'yaxis' + ((
-      (lay.get(xn) or {}).get('anchor') or 'y')[1:] if xn in lay else '')
-  y = 'y' + yn[5:]
+  ys = {
+      x: (lay.get('xaxis' + x[1:]) or {}).get('anchor') or 'y'
+      for x in subplot_refs(fig)
+  }  # each subplot's y axis
+  name = lambda a, k: a + (str(k + 1) if k else '')  # noqa: E731
+  new = {x: (name('x', k), name('y', k)) for k, x in enumerate(refs)}
+  axis = {
+      **{
+          x: n[0]
+          for x, n in new.items()
+      },
+      **{
+          ys[x]: n[1]
+          for x, n in new.items()
+      }
+  }  # an axis ref of the chart -> of the figure
+  # the grid: the chart's columns and rows (paper fractions), its plot area's height (px)
+  dom = lambda n: tuple(
+      (lay.get(n) or {}).get('domain') or (0, 1))  # noqa: E731
+  rnd = lambda d: (round(d[0], 4), round(d[1], 4))  # noqa: E731
+  mean = lambda v: sum(v) / len(v) if v else 0.0  # noqa: E731
+  cols = sorted({rnd(dom('xaxis' + x[1:])) for x in ys})
+  rows = sorted({rnd(dom('yaxis' + y[1:]))
+                 for y in ys.values()},
+                key=lambda d: -d[1])
+  c = min(len(refs), len(cols))
+  r = -(-len(refs) // c)
+  gap = mean([b[0] - a[1] for a, b in zip(cols, cols[1:])])
+  w = (1 - (c - 1) * gap) / c
+  xdom = cols if 1 < c == len(cols) else [(j * (w + gap), j * (w + gap) + w)
+                                          for j in range(c)]
+  margin, height = lay.get('margin') or {}, lay.get('height') or 450
+  top, bottom = margin.get('t', 100), margin.get('b', 80)
+  P = height - top - bottom
+  rh = mean([d[1] - d[0] for d in rows]) * P
+  vgap = mean([a[0] - b[1] for a, b in zip(rows, rows[1:])]) * P
+  P2 = r * rh + (r - 1) * vgap
+  ydom = [(max(0.0, 1 - (i * (rh + vgap) + rh) / P2), 1 - i * (rh + vgap) / P2)
+          for i in range(r)]
+  place = {x: (xdom[k % c], ydom[k // c]) for k, x in enumerate(refs)}
   idx = [
       i for i, tr in enumerate(data)
-      if (tr.xaxis or 'x') == x or tr.legendgroup == 'key'
+      if (tr.xaxis or 'x') in new or tr.legendgroup == 'key'
   ]
+  group = lambda t: t.legendgroup or t.name  # noqa: E731
+  listed = {group(t)
+            for t in data
+            if t.showlegend is not False}  # the groups the page's legend names
   traces, seen = [], set()
   for i in idx:
-    tr = dict(data[i].to_plotly_json(), xaxis='x', yaxis='y')
-    g = tr.get('legendgroup') or tr.get('name')
-    if g != 'key':  # each legend group once (on the page its entry sits on the first column's trace)
-      tr['showlegend'] = bool(tr.get('name')) and g not in seen
+    nx, ny = new.get(data[i].xaxis or 'x', new[refs[0]])
+    tr = dict(data[i].to_plotly_json(), xaxis=nx, yaxis=ny)
+    g = group(data[i])
+    if g != 'key':  # each listed group once (on the page its entry sits on the first column's trace)
+      tr['showlegend'] = bool(tr.get('name')) and g in listed and g not in seen
       seen.add(g)
     traces.append(tr)
   out = {
@@ -2074,33 +2124,62 @@ def panel_figure(fig, x):
       for k, v in (d or {}).items()
       if k not in ('domain', 'anchor', 'matches', 'overlaying')
   }  # noqa
-  out.update(xaxis=strip(lay.get(xn)), yaxis=strip(lay.get(yn)))
-  ref = lambda r: (
-      r.replace(x, 'x', 1) if r and r.split(' ')[0] == x else  # noqa: E731
-      r.replace(y, 'y', 1) if r and r.split(' ')[0] == y else None)
+  for x, (nx, ny) in new.items():
+    dx, dy = place[x]
+    out['xaxis' + nx[1:]] = dict(strip(lay.get('xaxis' + x[1:])),
+                                 domain=list(dx),
+                                 anchor=ny)
+    out['yaxis' + ny[1:]] = dict(strip(lay.get('yaxis' + ys[x][1:])),
+                                 domain=list(dy),
+                                 anchor=nx)
+  first = lambda r: r.split(' ')[0] if r else None  # noqa: E731
+  ref = lambda r: axis[first(r)] + r[len(first(r)):] if first(
+      r) in axis else None  # noqa: E731
   sidx, shapes = [], []
   for i, sh in enumerate(lay.get('shapes', ())):
     xr, yr = ref(sh.get('xref') or 'x'), ref(sh.get('yref') or 'y')
     if xr and yr:
       shapes.append(dict(sh, xref=xr, yref=yr))
       sidx.append(i)
-  dom_x = (lay.get(xn) or {}).get('domain') or (0, 1)
-  dom_y = (lay.get(yn) or {}).get('domain') or (0, 1)
   anns = []
   for a in lay.get('annotations', ()):
     xr, yr = ref(a.get('xref')), ref(a.get('yref'))
-    if xr and yr:  # in the panel's coordinates (its data, or its domain: the note of a panel left with no curve)
+    if xr and yr:  # in a panel's coordinates (its data, or its domain: the note of a panel left with no curve)
       anns.append(dict(a, xref=xr, yref=yr))
-    elif a.get('xref') == 'paper' and a.get('yref') == 'paper' and \
-            dom_x[0] - 1e-6 <= a.get('x', 0) <= dom_x[1] + 1e-6 and \
-            abs(a.get('y', 0) - dom_y[1]) < 0.02:   # its subplot title: the chart's title
-      out['title'] = dict(
-          out.get('title') or {}, text=a.get('text'), x=0,
-          xanchor='left')  # into the chart's title, as update_layout merges
-  out.update(shapes=shapes, annotations=anns)
+      continue
+    if a.get('xref') != 'paper' or a.get('yref') != 'paper':
+      continue
+    for x in refs:  # a panel's subplot title: at the top of its new place (one panel: the chart's title)
+      (x0, x1), y1 = dom('xaxis' + x[1:]), dom('yaxis' + ys[x][1:])[1]
+      if x0 - 1e-6 <= a.get('x', 0) <= x1 + 1e-6 and abs(a.get('y', 0) -
+                                                         y1) < 0.02:
+        (n0, n1), (_, m1) = place[x]
+        if len(refs) == 1:
+          out['title'] = dict(
+              out.get('title') or {}, text=a.get('text'), x=0,
+              xanchor='left')  # into the chart's title, as update_layout merges
+        else:
+          anns.append(
+              dict(a,
+                   x=n0 + (a.get('x', 0) - x0) / ((x1 - x0) or 1) * (n1 - n0),
+                   y=m1 + (a.get('y', 0) - y1) * P / P2))
+        break
+  out.update(shapes=shapes, annotations=anns, height=P2 + top + bottom)
+  legend = out.get('legend') or {}
+  if (legend.get('y') or 0) > 1:  # its gap above the plots kept in px
+    out['legend'] = dict(legend, y=1 + (legend['y'] - 1) * P / P2)
   if 'template' in lay:
     out['template'] = _merged_template(lay['template'])
   return go.Figure(dict(data=traces, layout=out)), idx, sidx
+
+
+def panel_figure(fig, x):
+  """One subplot of a chart (x: its x axis ref) as a chart of its own (panels_figure), as tall as the chart: the panel
+    pointed at, downloaded for a half-width slide. Returns (figure, the traces' indices in the chart, its shapes'
+    indices)."""
+  pf, idx, sidx = panels_figure(fig, [x])
+  pf.update_layout(height=fig.layout.height, legend_y=fig.layout.legend.y)
+  return pf, idx, sidx
 
 
 def _no_arrays(d):
@@ -2114,30 +2193,57 @@ def _no_arrays(d):
 
 
 def slide_spec(fig, size, pal, name):
-  """What the page needs to download a chart for a slide: the slide layout (slide_figure), each trace's slide style
-    (SLIDE_KEYS and its axes; no data: the page's current data is drawn), the traces and shapes it takes from the page
-    (indices), the size in px at 96 per inch, the PNG's dpi, a file name. At half width a chart of several subplots
-    gives one spec per subplot ('panels', keyed by x axis ref: the page downloads the one last pointed at); a
-    whole chart of them goes full width."""
+  """What the page needs to download a chart (size: one of EXPORT_NAMES). As shown ('page'): the PNG's dpi and file
+    name; the page draws its own layout, at its width and zoom. For a slide: the slide layout (slide_figure), each
+    trace's slide style (SLIDE_KEYS and its axes; no data: the page's current data is drawn), the traces and shapes it
+    takes from the page (indices), the size in px at 96 per inch, the PNG's dpi, a file name. At half width a chart of
+    several subplots gives one spec per subplot ('panels', keyed by x axis ref: the page downloads the one last
+    pointed at); a whole chart of them goes full width."""
+  if size == 'page':
+    return dict(dpi=PAGE_DPI, file=f'{name}.png', label=EXPORT_NAMES[size])
   refs = subplot_refs(fig)
   if size == 'half' and len(refs) > 1:
-    panels = {}
-    for k, x in enumerate(refs):
-      pf, idx, sidx = panel_figure(fig, x)
-      panels[x] = _spec(slide_figure(pf, size, pal), idx, sidx,
-                        f'{name}_panel{k + 1}_slide_{size}.png')
+    panels = {
+        x:
+        _size_spec(*panel_figure(fig, x), size, pal,
+                   f'{name}_panel{k + 1}_slide_{size}.png')
+        for k, x in enumerate(refs)
+    }
     return dict(panels=panels,
                 first=refs[0],
                 dpi=SLIDE_DPI,
-                label=SLIDE_NAMES[size] + ' (the panel pointed at)')
-  sf = slide_figure(fig, size, pal)
-  return dict(_spec(sf, list(range(len(fig.data))),
-                    list(range(len(fig.layout.shapes))),
-                    f'{name}_slide_{size}.png'),
-              label=SLIDE_NAMES[size])
+                label=EXPORT_NAMES[size] + ' (the panel pointed at)')
+  return _size_spec(fig, list(range(len(fig.data))),
+                    list(range(len(fig.layout.shapes))), size, pal,
+                    f'{name}_slide_{size}.png')
 
 
-def _spec(sf, idx, sidx, file):
+def selection_spec(fig, refs, pal, name):
+  """What the page needs to download some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a
+    chart of their own (panels_figure), for each of EXPORT_NAMES: as shown (the page's look; the page sets the width)
+    and laid out for a slide. The files are named for the panels' numbers (subplot_refs order, from 1)."""
+  pf, idx, sidx = panels_figure(fig, refs)
+  every = subplot_refs(fig)
+  tag = '-'.join(str(every.index(x) + 1) for x in refs)
+  return {
+      size:
+      _size_spec(
+          pf, idx, sidx, size, pal, f'{name}_panels{tag}' +
+          ('' if size == 'page' else f'_slide_{size}') + '.png')
+      for size in EXPORT_NAMES
+  }
+
+
+def _size_spec(f, idx, sidx, size, pal, file):
+  """The download of a chart f (on the page: its traces idx and shapes sidx) for a size of EXPORT_NAMES: f as it is
+    ('page') or laid out for a slide (slide_figure)."""
+  if size == 'page':
+    return dict(_spec(f, idx, sidx, file, PAGE_DPI), label=EXPORT_NAMES[size])
+  return dict(_spec(slide_figure(f, size, pal), idx, sidx, file, SLIDE_DPI),
+              label=EXPORT_NAMES[size])
+
+
+def _spec(sf, idx, sidx, file, dpi):
   import json
   j = json.loads(sf.to_json())
   lay = j['layout']
@@ -2154,9 +2260,9 @@ def _spec(sf, idx, sidx, file):
               traces=traces,
               indices=idx,
               shapes=sidx,
-              width=lay['width'],
+              width=lay.get('width'),
               height=lay['height'],
-              dpi=SLIDE_DPI,
+              dpi=dpi,
               file=file)
 
 

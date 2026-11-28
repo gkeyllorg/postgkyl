@@ -230,7 +230,7 @@ answers to is on (`viewer_plots.Curves`; each trace's tag, `curve_tag`; `shown_c
   has one), a field (φ, the field energy) and a sum over the species (q_par, λq and the peak heat
   flux at the targets, q_perp, the energy budget, the target power, a D shared by every species), and the time step.
 
-Every line chart follows them, on the page and in its downloads (the toolbar's slide buttons and plotly's own: the
+Every line chart follows them, on the page and in its downloads (the toolbar's buttons, as shown and for a slide: the
 page's curves): Midplane profiles, Targets, Time traces, Probe, both charts of Balance & power, Diffusivity, the
 overlay's curves in each. A label goes with its curves (the time traces' region names); a legend entry whose curve
 goes moves to the next curve of its group. A panel left with no curve says which choices emptied it ('ions not
@@ -361,6 +361,22 @@ Limits: the limits exist at frames only; overlays are not drawn; a neutral speci
 not rebuilt; ω<sub>H</sub> needs the field energy at a frame's time. Checked (`check_viewer.py` part_dtlimits): Sim 1
 and Sim 2 reproduced (each frame after the first within 5 %), their leading terms, ω<sub>H</sub> binding at none, one
 W per run, a frame rebuilt again equal to its cached row, the 2025 re-run flagged, the empty run's reason.
+
+## Downloading some panels of a chart (2026-11-28)
+A line chart's toolbar downloads it as a PNG of the frame it shows, three ways: **as shown** (the camera, in place of
+plotly's own: the chart as the page draws it, at its width and zoom, its fonts embedded, twice its pixels: 192 dpi),
+and laid out **for a slide, full width** or **half width** (300 dpi; half width: the panel last pointed at). A chart
+of several panels has a box to tick in each panel's top-left corner, shown while the pointer is over the chart (all
+of them once one is ticked). With any ticked, all three buttons take those panels as a chart of their own
+(`viewer_plots.panels_figure`): in the chart's order, row by row, on a grid of its column count (fewer panels than
+columns: one row), each row as tall as the chart's, and for a slide laid out as a whole chart is. The note under the
+chart says which panels the downloads take; untick them all for the whole chart again. The kernel lays a set out when
+the boxes change (`LivePlot._picked`, a widget message: ~0.1 s, no cell runs again). Files:
+`<run>_<chart>_frame<k>_panels1-2-5.png` and `..._panels1-2-5_slide_full.png` / `_slide_half.png`, numbered as the
+panels are, from the top left. A download's legend lists only what the page's does: the time step's and the field
+energy's panels downloaded alone no longer add an entry for their own curve. Checked: `check_viewer.py --parts picks
+--browser <chrome>` (a box in each of the time traces' six panels, the downloads whole and ticked, a click on a box,
+a button's file, a set not laid out said under the chart).
 
 ## Other devices' runs (2026-11-16)
 The four regression runs of `research/tokamak/regr_devices_20261116` (ASDEX Upgrade, STEP, TCV, DIII-D) open with

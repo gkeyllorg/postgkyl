@@ -978,16 +978,49 @@ class LivePlot(anywidget.AnyWidget):
     plotly's axis maps: ~1 ms a frame); when playback stops it hands plotly the shown frame (Plotly.restyle /
     relayout), so hover and a resize agree with the drawing. Where plotly's SVG is not laid out as expected it uses
     those calls throughout, at most a third of the time. fig: the figure's JSON; frame: the notebook's frame.
-    slides: viewer_plots.slide_spec for 'full' and 'half': two buttons in the chart's toolbar download it laid out for
-    a slide, as a PNG (300 dpi) of the frame it shows, its fonts embedded (window.__gkvSlides[name](size): the same
-    image as a data URL; (size, true): the slide figure)."""
+    slides: viewer_plots.slide_spec for each of viewer_plots.EXPORT_NAMES: buttons in the chart's toolbar download it as
+    shown or laid out for a slide, as a PNG of the frame it shows, its fonts embedded (window.__gkvSlides[name](size):
+    the same image as a data URL; (size, true): the figure drawn). panels: the chart's subplots (viewer_plots.
+    subplot_refs; none for a single plot), each with a box to tick: with any ticked, the buttons download those panels
+    as a chart of their own, laid out by the kernel when the boxes change (_picked; source and pal: the chart and its
+    look, kept for it; window.__gkvPicks[name]: set(refs), figure(size), image(size), for the checks)."""
   fig = traitlets.Dict().tag(sync=True)
   slides = traitlets.Dict().tag(sync=True)
   name = traitlets.Unicode('chart').tag(sync=True)
   live = traitlets.Dict().tag(sync=True)
   frame = traitlets.Int(-1).tag(sync=True)
+  panels = traitlets.List().tag(sync=True)
+
+  def __init__(self, *, source=None, pal=None, **traits):
+    super().__init__(**traits)
+    self._source, self._pal = source, pal
+    self.on_msg(self._picked)
+
+  def _picked(self, _, content, buffers):
+    """The page's ticked panels (content: kind 'pick', a key, their x axis refs): their downloads
+      (viewer_plots.selection_spec), sent back under the key, or what went wrong (said under the chart)."""
+    del buffers
+    if not isinstance(content, dict) or content.get('kind') != 'pick':
+      return
+    refs = [x for x in self.panels if x in (content.get('refs') or ())]
+    try:
+      if not refs or self._source is None:
+        raise ValueError('no panel of this chart is ticked')
+      out = dict(
+          specs=vp.selection_spec(self._source, refs, self._pal, self.name))
+    except Exception as e:
+      out = dict(error=f'{type(e).__name__}: {e}')
+    self.send(dict(out, kind='pick', key=content.get('key')))
+
   _css = CMD_CSS + """.gkv-live { width: 100%; }
-.gkv-live .gkv-live-note { min-height: 1.3em; font-size: 12px; opacity: 0.75; padding-left: 60px; }"""
+.gkv-live .gkv-live-note { min-height: 1.3em; font-size: 12px; opacity: 0.75; padding-left: 60px; }
+.gkv-live .gkv-wrap { position: relative; }
+.gkv-live .gkv-picks { position: absolute; inset: 0; pointer-events: none; }
+.gkv-live .gkv-pick { position: absolute; pointer-events: auto; line-height: 0; padding: 2px; border-radius: 3px;
+  background: rgba(127, 127, 127, 0.15); opacity: 0; transition: opacity 0.15s; cursor: pointer; }
+.gkv-live .gkv-pick input { margin: 0; width: 13px; height: 13px; cursor: pointer; }
+.gkv-live:hover .gkv-pick, .gkv-live .gkv-picks.any .gkv-pick { opacity: 0.85; }
+.gkv-live .gkv-pick.on { opacity: 1; }"""
   _esm = CMD_JS + r"""
 function plotlyReady() {
   return new Promise((ok, fail) => {
@@ -1069,7 +1102,7 @@ function merge(a, b) {
 function slideFigure(gd, spec) {
   // spec.indices / spec.shapes: the page's traces and shapes it draws (a whole chart, or one subplot of it)
   const data = spec.indices.map((i, k) => merge(structuredClone(gd.data[i]), spec.traces[k] || {}));
-  const layout = structuredClone(spec.layout);
+  const layout = Object.assign(structuredClone(spec.layout), { width: spec.width, height: spec.height });
   (layout.shapes || []).forEach((s, k) => { const c = (gd.layout.shapes || [])[spec.shapes[k]]; if (c) for (const q of ['x0', 'x1', 'y0', 'y1']) s[q] = c[q]; });
   return { data, layout };
 }
@@ -1094,22 +1127,96 @@ async function slideImage(gd, spec) {
     return c.toDataURL('image/png');
   } finally { URL.revokeObjectURL(src); }
 }
+function sized(spec, gd) {   // a download as shown: the chart's width on the page; no layout of its own: the page's
+  const fl = gd._fullLayout;
+  if (spec.layout) return spec.width ? spec : { ...spec, width: fl.width };
+  return { ...spec, layout: gd.layout, traces: [], indices: gd.data.map((_, i) => i),
+           shapes: (gd.layout.shapes || []).map((_, i) => i), width: fl.width, height: fl.height };
+}
+const within = (p, ms, what = 'update timed out') =>
+  Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what)), ms))]);
 const SLIDE_ICON = {   // a slide (outlined), the figure filling all of it or its left half
   full: { width: 24, height: 24, path: 'M1 4H23V20H1Z M3 6V18H21V6Z M5 8H19V16H5Z' },
   half: { width: 24, height: 24, path: 'M1 4H23V20H1Z M3 6V18H21V6Z M5 8H11V16H5Z' },
 };
-function slideButtons(model, gd) {
+// the toolbar's downloads (model 'slides', viewer_plots.EXPORT_NAMES): as shown (in place of plotly's own camera),
+// then for a slide; each takes the ticked panels if any (picks.spec)
+function exportButtons(model, gd, picks) {
   const sl = model.get('slides') || {};
   return Object.entries(sl).map(([size, spec]) => ({
-    name: `gkv-slide-${size}`, title: `Download for a ${spec.label} (PNG, ${spec.dpi} dpi)`, icon: SLIDE_ICON[size],
+    name: size === 'page' ? 'gkv-snapshot' : `gkv-slide-${size}`,
+    title: `Download ${spec.label} (PNG, ${spec.dpi} dpi)` + (picks.n ? '; tick panels to take only those' : ''),
+    icon: size === 'page' ? (window.Plotly.Icons || {}).camera || SLIDE_ICON.full : SLIDE_ICON[size],
     click: async () => {
       try {
-        const a = document.createElement('a'), sp = pick(spec, gd);
+        const a = document.createElement('a'), sp = sized(await picks.spec(size, spec), gd);
         a.href = await slideImage(gd, sp); a.download = sp.file;
         document.body.appendChild(a); a.click(); a.remove();
-      } catch (e) { console.error('gkv: slide download', e); }
+      } catch (e) { picks.say(`Not downloaded: ${(e && e.message) || e}`); console.error('gkv: download', e); }
     },
   }));
+}
+// A box to tick in each subplot's top-left corner (model 'panels', viewer_plots.subplot_refs order; shown while the
+// pointer is over the chart, or all of them once one is ticked). With any ticked, the downloads take those panels as
+// a chart of their own, laid out by the kernel (LivePlot._picked: viewer_plots.selection_spec), asked for as the boxes
+// change and kept per set; none ticked: the whole chart (half width: the panel pointed at).
+function picker(model, div, wrap) {
+  const refs = model.get('panels') || [], note = document.createElement('div');
+  note.className = 'gkv-live-note';
+  const box = document.createElement('div');
+  box.className = 'gkv-picks';
+  if (refs.length) wrap.append(box);
+  const asked = new Map(), waiting = new Map();
+  const picked = () => boxes.filter(b => b.cb.checked).map(b => b.ref);
+  function ask(list) {   // the downloads of a set of panels: asked of the kernel once
+    const key = list.join(',');
+    if (!asked.has(key))
+      asked.set(key, new Promise((ok, no) => { waiting.set(key, { ok, no }); model.send({ kind: 'pick', key, refs: list }); }));
+    return asked.get(key);
+  }
+  function changed() {
+    const list = picked();
+    for (const b of boxes) b.lab.classList.toggle('on', b.cb.checked);
+    box.classList.toggle('any', list.length > 0);
+    note.textContent = list.length ? `The downloads take panel${list.length > 1 ? 's' : ''} `
+      + `${list.map(r => refs.indexOf(r) + 1).join(', ')} (untick them all for the whole chart).` : '';
+    if (list.length) ask(list).catch(e => { note.textContent = `The ticked panels were not laid out: ${e.message}`; });
+  }
+  const boxes = refs.map((ref, k) => {
+    const lab = document.createElement('label'), cb = document.createElement('input');
+    lab.className = 'gkv-pick';
+    lab.title = `Panel ${k + 1}: tick panels to download only those (the toolbar's buttons)`;
+    cb.type = 'checkbox'; cb.dataset.ref = ref;
+    cb.addEventListener('change', changed);
+    lab.append(cb); box.append(lab);
+    return { ref, lab, cb };
+  });
+  const onMsg = msg => {
+    const w = msg && msg.kind === 'pick' && waiting.get(msg.key);
+    if (!w) return;
+    waiting.delete(msg.key);
+    if (msg.error) { asked.delete(msg.key); w.no(new Error(msg.error)); } else w.ok(msg.specs);
+  };
+  model.on('msg:custom', onMsg);
+  return {
+    n: refs.length, note,
+    place() {   // each box at its subplot's top-left corner, inside the plot (plotly's axis offsets, px)
+      const fl = div._fullLayout;
+      for (const { ref, lab } of boxes) {
+        const xa = fl && fl['xaxis' + ref.slice(1)], ya = xa && fl['yaxis' + String(xa.anchor || 'y').slice(1)];
+        lab.style.display = xa && ya ? '' : 'none';
+        if (xa && ya) { lab.style.left = `${xa._offset + 3}px`; lab.style.top = `${ya._offset + 3}px`; }
+      }
+    },
+    async spec(size, whole) {   // what a button downloads: the ticked panels at that size, else the whole chart's
+      const list = picked();
+      if (!list.length) return pick(whole, div);
+      return (await within(ask(list), 30000, 'the kernel did not answer within 30 s'))[size];
+    },
+    set(list) { for (const b of boxes) b.cb.checked = list.includes(b.ref); changed(); },
+    say(text) { note.textContent = text; },
+    dispose() { model.off('msg:custom', onMsg); },
+  };
 }
 
 async function render({ model, el }) {
@@ -1117,17 +1224,20 @@ async function render({ model, el }) {
   if (el.__gkvDone) el.__gkvDone();
   for (const k of ['frame', 'updates', 'path', 'ms', 'error']) delete el.dataset[k];
   el.classList.add('gkv-live');
-  const div = document.createElement('div'), note = document.createElement('div');
+  const wrap = document.createElement('div'), div = document.createElement('div'), note = document.createElement('div');
+  wrap.className = 'gkv-wrap';
   note.className = 'gkv-live-note';
-  el.append(div, note);
+  wrap.append(div);
+  const picks = picker(model, div, wrap);
+  el.append(wrap, note, picks.note);
   const cmd = cmdBox(el);
   let gone = false, stop = () => {};
   const done = () => {
     if (gone) return;
-    gone = true; stop();
+    gone = true; stop(); picks.dispose();
     if (el.__gkvDone === done) el.__gkvDone = null;
     if (window.Plotly) window.Plotly.purge(div);
-    div.remove(); note.remove(); cmd.el.remove();
+    wrap.remove(); note.remove(); picks.note.remove(); cmd.el.remove();
   };
   el.__gkvDone = done;
   let Plotly;
@@ -1145,7 +1255,6 @@ async function render({ model, el }) {
   // data-frame / data-updates / data-path (svg | plotly) / data-ms / data-error: for the tests
   let plotted = model.get('frame'), shown = plotted, last = plotted, want = null;
   let F = null, sched = false, busy = false, updates = 0, nextOK = 0, idle = null;
-  const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('update timed out')), ms))]);
   async function plotlyTo(j, frame) {   // plotly's own data and drawing to frame j
     plotted = frame;
     if (traces.length) {
@@ -1193,9 +1302,10 @@ async function render({ model, el }) {
     try { await plotlyTo(j, shown); } catch (e) { el.dataset.error = String((e && e.message) || e); }
     finally { busy = false; if (want !== null && want !== shown) schedule(); }
   }
-  await Plotly.newPlot(div, Fg.data, Fg.layout, { responsive: true, displaylogo: false,
-                                                   modeBarButtonsToAdd: slideButtons(model, div) });
   const sl = model.get('slides') || {};
+  await Plotly.newPlot(div, Fg.data, Fg.layout, { responsive: true, displaylogo: false,
+                                                   modeBarButtonsToAdd: exportButtons(model, div, picks),
+                                                   modeBarButtonsToRemove: sl.page ? ['toImage'] : [] });
   // the subplot last pointed at (hover or click): what a half-width download takes
   const point = ev => { const p = ev && ev.points && ev.points[0]; if (p) div.__gkvPanel = p.data.xaxis || 'x'; };
   div.on('plotly_hover', point);
@@ -1204,11 +1314,19 @@ async function render({ model, el }) {
   // x axis ref to take instead of the one last pointed at (checks)
   (window.__gkvSlides = window.__gkvSlides || {})[model.get('name')] = (size, figure, panel) => {
     if (panel) div.__gkvPanel = panel;
-    const sp = pick(sl[size], div);
+    const sp = sized(pick(sl[size], div), div);
     return figure ? slideFigure(div, sp) : slideImage(div, sp);
+  };
+  // window.__gkvPicks[name]: tick a set of panels (set), then what a button downloads (figure / image of a size)
+  const picked = async size => sized(await picks.spec(size, sl[size]), div);
+  (window.__gkvPicks = window.__gkvPicks || {})[model.get('name')] = {
+    set: list => picks.set(list),
+    figure: async size => slideFigure(div, await picked(size)),
+    image: async size => slideImage(div, await picked(size)),
   };
   if (gone) return done;
   const rebind = () => {   // every redraw by plotly (a resize, settle) draws plotly's data: bind again, redraw ours
+    picks.place();
     F = bind(div, traces, L.shapes);
     el.dataset.path = F ? 'svg' : 'plotly';
     shown = plotted;
@@ -1252,17 +1370,22 @@ export default { render };
 def live_plot(fig, summ, frame, frames=None, pal=None, name='chart'):
   """A LivePlot of a plotly figure built by viewer_plots: its tagged parts follow the movie in the page (the y
     axes they move on fixed to their span over frames, the movie's: viewer_plots.live_spec, on a copy of fig), and it
-    downloads for a slide (pal: its look; name: the files' stem)."""
+    downloads as shown or for a slide, whole or the panels ticked (pal: its look, none: plotly's own camera only;
+    name: the files' stem)."""
   import json
   import plotly.graph_objects as go
   fig = go.Figure(fig)
   live = vp.live_spec(fig, summ, frames, shown=frame)
   slides = {} if pal is None else {
       size: vp.slide_spec(fig, size, pal, name)
-      for size in vp.SLIDE_SIZES
+      for size in vp.EXPORT_NAMES
   }
+  refs = vp.subplot_refs(fig)
   return LivePlot(fig=json.loads(fig.to_json()),
                   live=live,
                   frame=-1 if frame is None else int(frame),
                   slides=slides,
-                  name=name)
+                  name=name,
+                  panels=refs if slides and len(refs) > 1 else [],
+                  source=fig,
+                  pal=pal)
