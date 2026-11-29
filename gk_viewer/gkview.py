@@ -1110,6 +1110,23 @@ def sim_runs(simdir):
   return runs_in(runs_root(simdir))
 
 
+def run_started(path):
+  """When the run in directory path began: the modification time of its first frame's field file (block 0's), which
+    the frames after it leave as it is."""
+  stem, single = find_stem(path)
+  pre = stem if single else f'{stem}_b0'
+  return os.path.getmtime(
+      os.path.join(path,
+                   f'{pre}-field_{dir_index(path)["frames"][pre][0]}.gkyl'))
+
+
+def newest_run(root):
+  """(name, start) of the run in directory root that began last (run_started), or (None, -inf) when it holds none."""
+  return max(((r, run_started(os.path.join(root, r))) for r in runs_in(root)),
+             key=lambda rt: rt[1],
+             default=(None, float('-inf')))
+
+
 def discovered_sims(patterns, base, sims):
   """The simulations viewer.json's "discover" patterns find that its "sims" (the file's entries, sims) do not offer
     yet, as new "sims" entries [label, directory, default run, description]. A pattern is a glob of directories under

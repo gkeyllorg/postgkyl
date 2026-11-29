@@ -83,8 +83,9 @@ the defaults, then a saved view, then the command line, then the page's address,
 page writes the current view into its address, so a reload or a bookmark comes back to it (the address carries the
 access token too: do not share it while the server runs). A
 value that no longer fits (a run removed, a frame past the last) falls back to the default with a note at the top.
-Save & export shows the `./view.sh` line for the current view. With no key the page opens light, on the default
-device's first simulation (viewer.json's `device`; here Sim 1, NSTX-U), in that device's theme (2026-11-17).
+Save & export shows the `./view.sh` line for the current view. With no key the page opens light, on the simulation
+whose newest run began last, on that run (`gkview.newest_run`, 2026-11-29; before, the default device's first
+simulation), in that simulation's device's theme (2026-11-17).
 
 In a VS Code terminal the page opens on your own machine (`$BROWSER` is VS Code's opener; it forwards the port), in
 Chrome: a workspace's `.vscode/settings.json` can set `"workbench.externalBrowser": "chrome"` (it applies to every
@@ -466,8 +467,8 @@ and selector). `viewer.json`'s `theme_files` names the JSON files, and `check_vi
 fonts with them. No logo or picture of the institutions is used. Roboto and Merriweather (ASDEX Upgrade) are free and
 tracked in `fonts/`. Merriweather lacks Greek, so Viewer Symbols now carries the Greek letters too (fonts/README.md).
 
-**Launch defaults.** A fresh launch opens light, on the default device's first simulation (Sim 1 here), in its theme,
-whatever the session before ended on. Nothing persists between launches but what is given. The view comes from the
+**Launch defaults.** A fresh launch opens light, on the simulation whose newest run began last (since 2026-11-29), in
+its device's theme, whatever the session before ended on. Nothing persists between launches but what is given. The view comes from the
 defaults, then a saved view (`--state`), the command line and the page's address, all read once when the page starts
 (`viewer_state.merge`). There is no preferences file, and each launch has a new access token, so an address from an
 earlier server does not open the new one. A reload of an open page keeps its address's view (dark, the simulation, a
@@ -475,7 +476,9 @@ theme chosen). What changed:
 - `viewer_state.DEFAULTS`: dark is False (was True; the dark switch now reads it); theme is '' (was 'NSTX-U'), meaning
   the device's.
 - `pyproject.toml`: marimo's first paint is light (was dark).
-- With no `sim` asked, the page opens the default device's first simulation (was the first listed).
+- With no `sim` asked, the page opens the default device's first simulation (was the first listed). Since
+  2026-11-29: the simulation whose newest run began last, on that run (New simulations at each launch; The sidebar,
+  below).
 
 ## The sidebar, the title, the floating bar (2026-11-29)
 - **Dropdowns.** Every choice of one of a few is a dropdown: show (value / change since the first frame / change
@@ -487,6 +490,9 @@ theme chosen). What changed:
   600 px wide), then "run viewer". The logo is black on a light page and white on a dark one. Both are in every
   theme's page CSS (`viewer_plots.logo`, `page_css`), and `body.dark` (marimo's) picks one, so the dark mode switch
   changes it at once.
+- **The default simulation.** At launch, with no `sim` asked, the page opens the simulation whose newest run began
+  last, on that run. A run begins when its first frame's field file is written (`gkview.run_started`, its mtime;
+  later frames leave it). Picking a simulation in the sidebar still opens its viewer.json default run.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
@@ -518,7 +524,7 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
 ## What it shows
 - **Sidebar:** the Gkeyll logo and "run viewer" (black on a light page, white on a dark one), shot (searchable: type
   `203899`), the directory field, run (every run directory of that simulation with a topology file and at least one
-  frame; viewer.json's default run), **draw another run over it** (the overlay, see
+  frame; viewer.json's default run, or at launch the newest run), **draw another run over it** (the overlay, see
   below), frame (slider + number box; it moves the movie too),
   movie frames (a frame range for the movie and the exported movie: `:`, `::2`, `-50:`, `0:60`), probe cell
   (block,i,j, or a click on the movie), quantity, value / change since the first frame / change since the previous

@@ -62,8 +62,8 @@
     theme (TCV, ASDEX Upgrade, STEP and DIII-D runs in theirs, NSTX-U's in NSTX-U's); the brand themes (TCV, ASDEX
     Upgrade, STEP: no PowerPoint file) == their cited JSON files, colours and fonts, and open light and dark with every
     tab built; a theme asked for wins and only it goes into the view; a device without a theme opens in the default
-    device's; a fresh launch is light, on Sim 1, in NSTX-U's theme, after a session dark on TCV in another theme;
-    --browser: the page fresh, then TCV by its address, the theme dropdown, the simulation changed in the
+    device's; a fresh launch is light, on the newest run's simulation, in its device's theme, after a session dark on
+    TCV in another theme; --browser: the page fresh, then TCV by its address, the theme dropdown, the simulation changed in the
     sidebar, a reload. The browser parts that were written for the dark default ask for it (layout, blank), and the
     layout audit adds each device's first view light.
 15. (2026-11-19) what sets the time step (part_dtlimits): the CFL and omega_H limits rebuilt from Sim 1's and Sim
@@ -1365,8 +1365,9 @@ def part_devices(chrome=None, shots=None):
   """The theme follows the shown simulation's device (each simulation in its device's theme: part_headless): a
   theme asked for wins (a launch key; the address and a saved view are the same prefs) and only a theme asked for goes
   into the view; a name of no theme is none; a device without a theme of its own opens in the default device's; a
-  fresh launch opens light (marimo's first paint too), on the default device's first simulation, in its theme, also
-  in a process whose last session ended dark on another simulation and another theme. --browser: the page (_drive_devices)."""
+  fresh launch opens light (marimo's first paint too), on the simulation whose newest run began last, in its
+  device's theme, also in a process whose last session ended dark on another simulation and another theme. --browser:
+  the page (_drive_devices)."""
   import tomllib
   import gkview as gv
   import viewer_plots as vp
@@ -1417,17 +1418,19 @@ def part_devices(chrome=None, shots=None):
   # a fresh launch after a session that ended dark, on another simulation, in a theme asked for
   headless({'sim': 'TCV', 'dark': 'true', 'theme': 'STEP'})
   d, _ = headless({})
-  first = next(lab for lab, *_ in gv.SIMS
-               if gv.sim_settings(lab).device == gv.DEVICE)
+  # the simulation whose newest run began last (part_sidebar), in its device's theme
+  newest = {lab: gv.newest_run(gv.runs_root(sd))[1] for lab, sd, *_ in gv.SIMS}
+  first = max(newest, key=newest.get)
+  theme = vp.device_theme(gv.sim_settings(first).device, gv.DEVICE)
   with open(os.path.join(HERE, 'pyproject.toml'), 'rb') as f:
     paint = tomllib.load(f)['tool']['marimo']['display']['theme']
   check(
-      d['run'].sim == first == 'Sim 1' and d['pal'] is vp.LOOKS['light']
-      and d['theme_pick'].value == 'NSTX-U' and not d['dark_pick'].value
+      d['run'].sim == first and d['pal'] is vp.look(theme, False)
+      and d['theme_pick'].value == theme and not d['dark_pick'].value
       and (d['view']['dark'], d['view']['theme']) == (False, '')
       and vs.DEFAULTS['dark'] is False and paint == 'light',
-      f'a fresh launch, after a session dark on TCV in STEP\'s theme: {d["run"].sim} (the default device '
-      f'{gv.DEVICE}\'s first), {d["pal"].name} ({d["theme_pick"].value}), dark {d["view"]["dark"]}; marimo\'s '
+      f'a fresh launch, after a session dark on TCV in STEP\'s theme: {d["run"].sim} (the simulation whose newest '
+      f'run began last: {first}), {d["pal"].name} ({d["theme_pick"].value}), dark {d["view"]["dark"]}; marimo\'s '
       f'first paint {paint}')
   if chrome is None:
     return
@@ -1463,12 +1466,11 @@ def part_devices(chrome=None, shots=None):
   surf = ','.join(
       str(int(vp.LOOKS['tcv-dark'].surf[i:i + 2], 16)) for i in (1, 3, 5))
   check(
-      fresh and (fresh['checked'], fresh['style'], fresh['dark'],
-                 fresh['bg']) == ('NSTX-U', 'NSTX-U', False, '255,255,255')
-      and 'sim=Sim' in fresh['search'] and 'theme=' not in fresh['search']
-      and 'dark=false' in fresh['search'] and tcv
-      and (tcv['checked'], tcv['style'],
-           tcv['primary'].upper()) == ('TCV', 'TCV', '#FF0000')
+      fresh and (fresh['checked'], fresh['style'], fresh['dark'], fresh['bg'])
+      == (theme, theme, False, '255,255,255') and 'sim=' in fresh['search']
+      and 'theme=' not in fresh['search'] and 'dark=false' in fresh['search']
+      and tcv and (tcv['checked'], tcv['style'],
+                   tcv['primary'].upper()) == ('TCV', 'TCV', '#FF0000')
       and 'theme=' not in tcv['search'] and tcv_dark
       and (tcv_dark['style'], tcv_dark['bg']) == ('TCV', surf) and chosen and
       (chosen['checked'], chosen['style']) == ('ASDEX Upgrade', 'ASDEX Upgrade')
@@ -1477,7 +1479,7 @@ def part_devices(chrome=None, shots=None):
       and 'sim=STEP' in moved['search'] and reloaded
       and (reloaded['checked'], reloaded['style']) == ('ASDEX Upgrade',
                                                        'ASDEX Upgrade'),
-      'the page: a fresh launch light, on Sim 1, in NSTX-U\'s theme, the address naming no theme; TCV (the '
+      f'the page: a fresh launch light, on {first}, in {theme}\'s theme, the address naming no theme; TCV (the '
       'address) in TCV\'s, red controls, and dark on its Taupe; ASDEX Upgrade chosen in the theme dropdown re-themes the page, the address keeps '
       f'it, and it stays when the simulation changes (STEP) and on a reload: '
       f'{ {k: [(v or {}).get(f) for f in ("checked", "style", "dark", "bg", "primary")] for k, v in st.items()} }; '

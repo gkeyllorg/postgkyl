@@ -181,11 +181,13 @@ def _(HERE, boot, gv, mo, os, path_text, prefs, vs):
     _pick = next((_k for _k in _keys if f"#{prefs['shot']} " in _k), None)
     if _pick is None:
       boot['notes'].append(f"no simulation of shot {prefs['shot']}")
+  if _keys and _pick is None:
+    # none asked for: the simulation whose newest run began last (gkview.newest_run), on that run
+    _newest = {_k: gv.newest_run(sim_info[_k][1]) for _k in _keys}
+    _pick = max(_keys, key=lambda _k: _newest[_k][1])
+    if prefs.get('run') is None:
+      prefs['run'] = _newest[_pick][0]
   if _keys:
-    # none asked for: the first simulation of viewer.json's default device (else the first offered)
-    _pick = _pick or next(
-        (_k for _k in _keys
-         if gv.sim_settings(sim_info[_k][0]).device == gv.DEVICE), _keys[0])
     prefs['sim'] = sim_info[_pick][0]
   # another simulation: its default run, from its last frame
   sim_pick = mo.ui.dropdown(
