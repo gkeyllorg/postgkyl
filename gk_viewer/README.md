@@ -493,6 +493,25 @@ theme chosen). What changed:
 - **The default simulation.** At launch, with no `sim` asked, the page opens the simulation whose newest run began
   last, on that run. A run begins when its first frame's field file is written (`gkview.run_started`, its mtime;
   later frames leave it). Picking a simulation in the sidebar still opens its viewer.json default run.
+- **The floating bar.** The movie's bar (play, step, the frame scrubber, the time, speed, loop, interpolate) floats
+  once its place in the movie is off screen: a tile at the bottom of the window, over the movie's column. Its controls
+  work there, so the movie plays while the tabs below are read, and the charts follow it. It goes back to its place
+  when the page scrolls up to it. The space-time choice stays in the movie (it is about one of its panels).
+  `movie_widget.Movie`: an IntersectionObserver on the bar's place; its height is kept while the bar floats, so the
+  page does not jump.
+
+Checked: `check_viewer.py --parts sidebar --browser <chrome-headless-shell>` (new, on this data directory's own
+simulations), 6 of 6:
+- a fresh launch opens Sim 2 (drifts, run E) on prod_drifts_m4_cfl34, the newest run;
+- the four choices are dropdowns;
+- every theme's page CSS has the black logo, and the white one under `body.dark`;
+- in the page, the title, shot, run, the overlay and the frame come in that order;
+- the bar stays in its place at first; scrolled 1500 px, it is a tile at the bottom of the window, and its play button
+  drew 51 frames there; it is back in its place when the page scrolls up.
+
+`part_devices` now reads and picks the theme in its dropdown, and expects a fresh launch on the newest run's
+simulation; it needs the device runs, which are not on Stellar-AI. `--parts themes,fonts,discover` pass. Screenshots,
+light and dark, looked right.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that

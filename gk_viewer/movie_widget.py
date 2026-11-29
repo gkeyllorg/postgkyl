@@ -358,7 +358,13 @@ class Movie(anywidget.AnyWidget):
   _css = CMD_CSS + """
 .gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 10px 12px 12px;
   border-radius: 8px; outline: none; box-sizing: border-box; width: 100%; }
-.gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+.gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.gkv-movie .bar-slot { margin-bottom: 10px; }
+/* the bar while its place is off screen: a tile at the bottom of the window, over the movie's column */
+.gkv-movie .bar.floating { position: fixed; bottom: 14px; z-index: 40; box-sizing: border-box; padding: 8px 12px;
+  border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
+.gkv-movie .bar.floating .ring-pick { display: none; }
 .gkv-movie button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px;
   border-radius: 6px; border: 1px solid var(--nm-axis); background: var(--nm-grid); color: var(--nm-ink); cursor: pointer;
   padding: 0; }
@@ -411,7 +417,7 @@ function render({ model, el }) {
   let playing = false, raf = 0, last = 0, ring = 0, lastSent = null;
 
   el.classList.add('gkv-movie'); el.tabIndex = 0;
-  el.innerHTML = `<div class="bar">
+  el.innerHTML = `<div class="bar-slot"><div class="bar">
       <button class="play" title="play / pause (space)"></button>
       <button class="prev" title="previous frame (left arrow)">${ICON.prev}</button>
       <button class="next" title="next frame (right arrow)">${ICON.next}</button>
@@ -420,8 +426,8 @@ function render({ model, el }) {
       <label>speed <select class="fps">${[2, 5, 10, 20, 30, 60].map(f => `<option value="${f}"${f === 10 ? ' selected' : ''}>${f} frames/s</option>`).join('')}</select></label>
       <label><input type="checkbox" class="loop"> loop</label>
       <label title="blend neighbouring frames for display: smoother motion, but the in-between images are not simulation output"><input type="checkbox" class="interp"> interpolate</label>
-      <label>space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
-    </div>
+      <label class="ring-pick">space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
+    </div></div>
     <div class="grid"><div class="left"><canvas class="rz"></canvas><canvas class="prof"></canvas></div>
       <div class="right"><canvas class="strips"></canvas><canvas class="st"></canvas></div></div>
     <div class="hint"></div>`;
@@ -444,6 +450,27 @@ function render({ model, el }) {
               { name: 'the cell at every frame', text: fillT(D.pg.hist, v) }],
              `· block ${b}, cell i = ${i} (psi, the file's), j = ${j} (theta)`);
   }
+  // the bar floats while its place is off screen (the page scrolled past the movie's top, or not down to it): a tile at
+  // the bottom of the window over the movie's column, back in its place once that is in view; its place keeps the
+  // bar's height meanwhile, so the page does not jump
+  const bar = $('.bar'), slot = $('.bar-slot');
+  function placeBar() {
+    if (!bar.classList.contains('floating')) return;
+    const r = el.getBoundingClientRect(), left = Math.max(r.left, 0);
+    bar.style.left = `${left + 8}px`;
+    bar.style.width = `${Math.min(r.right, innerWidth) - left - 16}px`;
+  }
+  function floatBar(on) {
+    on = on && el.getClientRects().length > 0;   // a movie not shown (display: none) floats nothing
+    if (on === bar.classList.contains('floating')) return;
+    slot.style.height = on ? `${slot.offsetHeight}px` : '';
+    bar.classList.toggle('floating', on);
+    if (on) placeBar(); else bar.style.left = bar.style.width = '';
+  }
+  const io = new IntersectionObserver(es => floatBar(!es[es.length - 1].isIntersecting));   // the newest entry
+  io.observe(slot);
+  window.addEventListener('scroll', placeBar, true);   // capture: the page scrolls inside marimo's own containers
+  window.addEventListener('resize', placeBar);
   const btn = $('.play'), scrub = $('.scrub'), tlab = $('.time'), fpsSel = $('.fps'), loop = $('.loop'),
         interp = $('.interp'), ringSel = $('.ring'), hint = $('.hint');
   const cv = { rz: $('.rz'), prof: $('.prof'), strips: $('.strips'), st: $('.st') };
@@ -855,8 +882,9 @@ function render({ model, el }) {
     pending = requestAnimationFrame(() => { pending = 0; width = el.clientWidth; layout(); draw(); });
   });
   ro.observe(el);
-  return () => { ro.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
-                 window.removeEventListener('gkv:background', onBackground); };
+  return () => { ro.disconnect(); io.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
+                 window.removeEventListener('gkv:background', onBackground);
+                 window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar); };
 }
 export default { render };
 """

@@ -74,9 +74,13 @@
     directory field (part_path; --browser: a directory typed into the field opens it).
 17. (2026-11-29) discover (part_discover): viewer.json's "discover" patterns add the simulations new under them to its
     "sims" at each launch, in a stand-in base (no data needed).
+18. (2026-11-29) sidebar (part_sidebar, on this data directory's own simulations): a fresh launch on the newest run;
+    dropdowns for the choices of one of a few; the logo black on light pages and white on dark ones; --browser: the
+    run drawn over another under the run; the movie's bar floating at the bottom of the window once the page scrolls
+    past it, and back in its place.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, browser, layout, liveplot,
-picks).
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, browser, layout,
+liveplot, picks).
 Exit status: the number of failures.
 """
 import argparse
@@ -3933,6 +3937,127 @@ def part_discover():
     check(refused, 'a "discover" that is no list of patterns is refused')
 
 
+# ------------------------------------------------------------------ the sidebar, the title, the floating bar (11-29)
+# the movie's bar: whether it floats, where it is, where its place in the movie is, the frames drawn; and a scroll of
+# the page's own scroller (marimo's #App)
+BAR_STATE = (
+    "(e => { const b = e.querySelector('.bar'), r = b.getBoundingClientRect(); return {floating: "
+    "b.classList.contains('floating'), top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: "
+    "innerHeight, slot: e.querySelector('.bar-slot').getBoundingClientRect().top, draws: "
+    "+(e.dataset.draws || 0)}; })(__deep('.gkv-movie')[0])")
+SCROLL_PAGE = "(y => { (document.getElementById('App') || document.scrollingElement).scrollTo(0, y); return true; })"
+
+
+async def _drive_sidebar(url, dbg, shots):
+  """The page fresh: its controls' labels and how far down the page each is (the sidebar's order); the movie's bar in
+  its place, after the page scrolled down, after its play button was pressed there for 2 s and pressed again, and after
+  the page scrolled back up."""
+  out = {}
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(
+        "__deep('.gkv-movie')[0] && +(__deep('.gkv-movie')[0].dataset.draws || 0) > 0",
+        180)
+    await asyncio.sleep(1)
+    # the title, then each control's label (marimo's data-label: the label's HTML, as JSON), with its height: of the
+    # first box in it (the element holding the label draws none of its own)
+    out['labels'] = await c.js(
+        "(top => [[JSON.stringify('run viewer'), top(__deep('.gkv-title')[0])]].concat(__deep('[data-label]')"
+        ".map(e => [e.getAttribute('data-label'), top(e)])))(e => { if (!e) return null; for (const x of [e, "
+        "...(e.shadowRoot ? e.shadowRoot.querySelectorAll('*') : []), ...e.querySelectorAll('*')]) { "
+        "const r = x.getBoundingClientRect(); if (r.height > 0) return r.top; } return null; })"
+    )
+    out['placed'] = await c.js(BAR_STATE)
+    await c.strict(f'{SCROLL_PAGE}(1500)')
+    await c.until(f'{BAR_STATE}.floating', 20)
+    out['scrolled'] = await c.js(BAR_STATE)
+    if shots:
+      await c.shot(os.path.join(shots, 'sidebar_bar_floating.png'))
+    await c.strict(
+        "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
+    await asyncio.sleep(2)
+    await c.strict(
+        "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
+    out['played'] = await c.js(BAR_STATE)
+    await c.strict(f'{SCROLL_PAGE}(0)')
+    await c.until(f'!{BAR_STATE}.floating', 20)
+    out['back'] = await c.js(BAR_STATE)
+    if shots:
+      await c.shot(os.path.join(shots, 'sidebar_top.png'))
+  return out
+
+
+def part_sidebar(chrome=None, shots=None):
+  """The sidebar (2026-11-29), on this data directory's own simulations: a fresh launch opens the simulation whose
+  newest run began last (gkview.newest_run), on that run; the choices of one of a few are dropdowns (theme, show,
+  profile x axis, colour scale); every theme's page CSS puts the Gkeyll logo in the title, black on a light page and
+  white on a dark one. --browser: the run drawn over another sits under the run (before the frame); the movie's bar
+  stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
+  scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up."""
+  import marimo as mo
+  import gkview as gv
+  import viewer_plots as vp
+  newest = {lab: gv.newest_run(gv.runs_root(d)) for lab, d, *_ in gv.SIMS}
+  want = max(newest, key=lambda lab: newest[lab][1])
+  d, built = headless({})
+  picks = {
+      n: type(d[n]).__name__
+      for n in ('theme_pick', 'mode_pick', 'x_pick', 'scale_pick')
+  }
+  check(
+      d['run'].sim == want and d['run'].name == newest[want][0]
+      and all(v == 'ok' for v in built.values()),
+      f'a fresh launch opens the simulation whose newest run began last: {d["run"].sim} / {d["run"].name} '
+      f'(newest runs: { {k: v[0] for k, v in newest.items()} })')
+  check(all(isinstance(d[n], mo.ui.dropdown) for n in picks),
+        f'the choices of one of a few are dropdowns: {picks}')
+  black, white = vp.logo('black')[0], vp.logo('white')[0]
+  css = {t: vp.page_css(t) for t in vp.THEME_LOOKS}
+  check(
+      all(
+          re.search(r'\.gkv-logo \{[^}]*' + re.escape(black), c) and re.search(
+              r'body\.dark\) \.gkv-logo \{ background-image: url\(' +
+              re.escape(white), c) for c in css.values()),
+      f'every theme\'s page CSS ({len(css)}) puts the black logo in the title of a light page, the white one in a dark'
+  )
+  if chrome is None:
+    return
+  with served(chrome, []) as (url, dbg):
+    check(url is not None, 'the sidebar: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_sidebar(url, dbg, shots))
+  tops = {}
+  for lab, top in r.get('labels') or []:
+    try:
+      tops.setdefault(re.sub(r'<[^>]+>', '', json.loads(lab)).strip(), top)
+    except (TypeError, ValueError):
+      continue
+  at = [
+      tops.get(t)
+      for t in ('run viewer', 'shot (type to search)', 'run',
+                'draw another run over it (type to search)', 'frame')
+  ]
+  check(
+      None not in at and at == sorted(at),
+      f'the sidebar\'s order: title, shot, run, the run drawn over it, frame (heights {at})'
+  )
+  placed, scrolled, played, back = (r.get(k) or {}
+                                    for k in ('placed', 'scrolled', 'played',
+                                              'back'))
+  check(
+      placed.get('floating') is False and scrolled.get('floating') is True
+      and 0 < scrolled['top'] < scrolled['bottom'] <= scrolled['h']
+      and scrolled['bottom'] > scrolled['h'] - 60 and scrolled['slot'] < 0
+      and played.get('floating') is True
+      and played['draws'] > scrolled['draws'] + 5
+      and back.get('floating') is False and back['slot'] >= 0,
+      f'the movie\'s bar: in its place at first ({placed}); scrolled past, a tile at the bottom of the window '
+      f'({scrolled}), its play button drawing frames ({scrolled.get("draws")} -> {played.get("draws")}); back in its '
+      f'place when the page scrolls up ({back})')
+
+
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
 def part_fluxsheath():
   """psi_N, L_theta and the sheath entrance (2026-11-19; Churchill et al. 2017's coordinates and Figs. 5 and 6).
@@ -4472,7 +4597,8 @@ async def drive(url, dbg, shots):
 
 @contextlib.contextmanager
 def served(chrome, args, env=None):
-  """./view.sh args (OPEN=0, a port of its own; env: more variables for it) and a headless Chrome to drive the page:
+  """./view.sh args (OPEN=0, a port of its own, IDLE_STOP=0: stopped here, not when a page closes; env: more
+  variables for it) and a headless Chrome to drive the page:
   yields (url, the DevTools port), url None when the server printed none in 60 s; both stopped by process group
   afterwards, whatever happens."""
   port, dbg = str(27300 + os.getpid() % 200), str(9500 + os.getpid() % 400)
@@ -4483,6 +4609,7 @@ def served(chrome, args, env=None):
                          env=dict(os.environ,
                                   OPEN='0',
                                   PORT=port,
+                                  IDLE_STOP='0',
                                   **(env or {})),
                          stdout=log,
                          stderr=subprocess.STDOUT,
@@ -4909,6 +5036,7 @@ if __name__ == '__main__':
       'fluxsheath': part_fluxsheath,
       'path': lambda: part_path(a.browser),
       'discover': part_discover,
+      'sidebar': lambda: part_sidebar(a.browser, a.shots),
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),
