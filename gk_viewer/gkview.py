@@ -19,6 +19,8 @@ Definitions follow sims_20261022/poster_progress.py and movie_density.py:
   midplane profiles: per cell row, linear in theta between the two cells whose centres bracket Z = 0 (at a reflecting
   midplane: the cell next to it), at the row's Z = 0 radius.
 """
+import datetime
+import glob
 import os
 import re
 import struct
@@ -1106,6 +1108,105 @@ def path_simulation(path):
 def sim_runs(simdir):
   """Run directories of a simulation (runs_in its runs_root)."""
   return runs_in(runs_root(simdir))
+
+
+def discovered_sims(patterns, base, sims):
+  """The simulations viewer.json's "discover" patterns find that its "sims" (the file's entries, sims) do not offer
+    yet, as new "sims" entries [label, directory, default run, description]. A pattern is a glob of directories under
+    base (or absolute) that may hold a simulation's runs (runs_root: its runs/ when it has one); one starting with !
+    leaves out the directories it matches. A directory found holds a run with a frame (runs_in), and no entry offers
+    its runs. Its directory is its path relative to base (absolute outside base); its label that path without a last
+    run/ or runs/ (the whole path when another simulation has that label); its default run the last of its runs, as
+    path_simulation opens; its description the first heading of the README.md in the directory its label names,
+    else the pattern that found it and the day."""
+
+  def matched(p):
+    return [
+        d for d in sorted(glob.glob(os.path.join(base, p))) if os.path.isdir(d)
+    ]
+
+  left_out = {
+      os.path.realpath(d)
+      for p in patterns if p.startswith('!') for d in matched(p[1:])
+  }
+  entries = [
+      e for e in sims if isinstance(e, list) and len(e) >= 2 and all(
+          isinstance(v, str) for v in e[:2])
+  ]
+  offered = {
+      os.path.realpath(runs_root(os.path.join(base, e[1])))
+      for e in entries
+  }
+  labels = {e[0] for e in entries}
+  found = []
+  for p in (p for p in patterns if not p.startswith('!')):
+    for d in matched(p):
+      root = os.path.realpath(runs_root(d))
+      if os.path.realpath(d) in left_out or root in offered:
+        continue
+      try:
+        runs = runs_in(root)
+      except OSError:  # a directory this user cannot list
+        continue
+      rel = os.path.relpath(d, base)
+      rel = d if rel == os.pardir or rel.startswith(os.pardir + os.sep) else rel
+      head, tail = os.path.split(rel)
+      label = head if head and tail in ('run', 'runs') else rel
+      label = rel if label in labels else label
+      if not runs or label in labels:
+        continue
+      try:
+        with open(os.path.join(base, label, 'README.md')) as f:
+          title = next(
+              (ln.lstrip('#').strip() for ln in f if ln.startswith('#')), '')
+      except OSError:
+        title = ''
+      found.append([
+          label, rel, runs[-1], title
+          or f'found by "discover" {p} on {datetime.date.today()}'
+      ])
+      offered.add(root)
+      labels.add(label)
+  return found
+
+
+def config_text(cfg):
+  """viewer.json's text for its settings cfg (as json.load reads them): a line for each "sims" entry, every other
+    key on one line, or indented as json.dumps indents it when its value takes more than 80 characters."""
+
+  def text(k, v):
+    if k == 'sims':
+      return '[\n' + ',\n'.join(f'    {json.dumps(e, ensure_ascii=False)}'
+                                for e in v) + '\n  ]'
+    one = json.dumps(v, ensure_ascii=False)
+    return one if len(one) <= 80 else json.dumps(
+        v, indent=2, ensure_ascii=False).replace('\n', '\n  ')
+
+  return '{\n' + ',\n'.join(f'  {json.dumps(k)}: {text(k, v)}'
+                            for k, v in cfg.items()) + '\n}\n'
+
+
+def add_discovered(path):
+  """Add the simulations its "discover" patterns find (discovered_sims) to the "sims" of the viewer.json at path, the
+    rest of the file's settings kept (written out by config_text): the entries added. view.sh runs this at every
+    launch, before the page reads the file. A file that does not read, names no "discover", or finds nothing new is
+    left as it is; a "discover" that is not a list of strings raises ValueError."""
+  cfg, base, *_ = load_config(path)
+  patterns = cfg.get('discover') or []
+  if not (isinstance(patterns, list)
+          and all(isinstance(p, str) for p in patterns)):
+    raise ValueError(
+        f'{path}: "discover" must be a list of glob patterns (strings)')
+  sims = cfg.get('sims') or []
+  if not isinstance(sims, list):
+    return []
+  found = discovered_sims(patterns, base, sims)
+  if found:
+    tmp = f'{path}.tmp'
+    with open(tmp, 'w') as f:
+      f.write(config_text(dict(cfg, sims=sims + found)))
+    os.replace(tmp, path)
+  return found
 
 
 def geqdsk_named(path, options):

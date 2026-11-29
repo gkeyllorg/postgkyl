@@ -75,6 +75,10 @@ while [ $# -gt 0 ]; do
 done
 cd "$HERE"
 mkdir -p runs "$GK_VIEWER_DATA/runs"
+# simulations new under viewer.json's "discover" patterns join its "sims" before the page reads it (gkview.add_discovered)
+"$BIN/python" -c 'import gkview as gv
+for e in gv.add_discovered(gv.CONFIG_FILE): print(f"viewer.json: added {e[0]!r} ({e[1]}, run {e[2]}): {e[3]}")' ||
+    echo "viewer.json's \"discover\" failed (above): the page opens with the simulations it names" >&2
 SERVER= TAIL= LOG= FLUX_DIR= SYNC_DIR= REMOTE=
 cleanup() {
     [ -n "$SERVER" ] && kill $SERVER 2>/dev/null

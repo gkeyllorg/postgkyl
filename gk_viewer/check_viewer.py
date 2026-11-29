@@ -72,14 +72,18 @@
     The curves shown (12.) are a dropdown of four choices since, its notes '<choice> not chosen'.
 16. (2026-11-19) psi_N, L_theta and the sheath entrance (part_fluxsheath); gk-viewer --path DIR and the sidebar's
     directory field (part_path; --browser: a directory typed into the field opens it).
+17. (2026-11-29) discover (part_discover): viewer.json's "discover" patterns add the simulations new under them to its
+    "sims" at each launch, in a stand-in base (no data needed).
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, browser, layout, liveplot).
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, browser, layout, liveplot,
+picks).
 Exit status: the number of failures.
 """
 import argparse
 import asyncio
 import base64
 import contextlib
+import datetime
 import io
 import glob
 import importlib.util
@@ -3844,6 +3848,81 @@ def part_path(chrome=None):
   )
 
 
+# ----------------------------------------------------------------------- new simulations at each launch (11-29)
+def part_discover():
+  """viewer.json's "discover" (gkview.add_discovered, view.sh at every launch), in a stand-in base: the directories
+  its patterns match that hold a run and that "sims" does not offer join "sims" (a run/ directory under its
+  package's name, the last of its runs, its README's first heading; a runs/ directory's package through runs_root,
+  the pattern and the day), and no other (one offered already, one left out by !, one whose run has no frame, one
+  with no run); every other setting stays, each "sims" entry on a line; a second launch adds nothing and leaves the
+  file as it is; no "discover" adds nothing; a "discover" that is no list of patterns is refused."""
+  import gkview as gv
+  with tempfile.TemporaryDirectory() as tmp:
+    base = os.path.join(tmp, 'base')
+
+    def run(
+        d,
+        frame=True
+    ):  # a run directory as run discovery reads it: a topology file and block 0's field frames
+      os.makedirs(os.path.join(base, d))
+      names = ['x-block_topo.gkyl'] + (['x_b0-field_0.gkyl'] if frame else [])
+      for n in names:
+        open(os.path.join(base, d, n), 'w').close()
+
+    for d in ('pkg/run/r1', 'pkg/run/r2', 'other/runs/a', 'listed/run/b',
+              'skipme/run/c'):
+      run(d)
+    run('noframe/run/d', frame=False)
+    os.makedirs(os.path.join(base, 'norun', 'run', 'e'))
+    with open(os.path.join(base, 'pkg', 'README.md'), 'w') as f:
+      f.write('no heading\n# Package one: a test\n## Later\n')
+    path = os.path.join(tmp, 'viewer.json')
+
+    def write(cfg):
+      with open(path, 'w') as f:
+        json.dump(cfg, f)
+      return open(path).read()
+
+    cfg = {
+        'base': 'base',
+        'device': 'Test',
+        'sims': [['Listed', 'listed/run', 'b', 'offered already']],
+        'discover': ['*', '*/run', '!skipme/run'],
+        'theme_files': {
+            'X': 'x.json'
+        }
+    }
+    write(cfg)
+    added = gv.add_discovered(path)
+    want = [[
+        'other', 'other', 'a',
+        f'found by "discover" * on {datetime.date.today()}'
+    ], ['pkg', 'pkg/run', 'r2', 'Package one: a test']]
+    text = open(path).read()
+    _, _, sims, _, problems = gv.load_config(path)
+    check(
+        added == want and json.loads(text) == dict(cfg, sims=cfg['sims'] + want)
+        and len(sims) == 3 and not problems
+        and sum(ln.startswith('    ["') for ln in text.splitlines()) == 3,
+        f'"discover" adds {[e[:3] for e in added]} to "sims" and no other '
+        'directory (offered, left out, no frame, no run); the other settings stay, an entry a line'
+    )
+    again = gv.add_discovered(path)
+    check(again == [] and open(path).read() == text,
+          'a second launch adds nothing and leaves viewer.json as it is')
+    none = write({k: v for k, v in cfg.items() if k != 'discover'})
+    check(
+        gv.add_discovered(path) == [] and open(path).read() == none,
+        'without "discover" nothing is added and the file stays')
+    write(dict(cfg, discover='*'))
+    try:
+      gv.add_discovered(path)
+      refused = False
+    except ValueError:
+      refused = True
+    check(refused, 'a "discover" that is no list of patterns is refused')
+
+
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
 def part_fluxsheath():
   """psi_N, L_theta and the sheath entrance (2026-11-19; Churchill et al. 2017's coordinates and Figs. 5 and 6).
@@ -4819,6 +4898,7 @@ if __name__ == '__main__':
       'dtlimits': part_dtlimits,
       'fluxsheath': part_fluxsheath,
       'path': lambda: part_path(a.browser),
+      'discover': part_discover,
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),

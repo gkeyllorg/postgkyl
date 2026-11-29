@@ -31,6 +31,9 @@ below).
     run's own does (the header says which was used, and when the two disagree: the run's own wins). A simulation's
     runs are the run directories (a topology file, or a single-block run's files, and a frame) in its `runs/`, else
     in it;
+  - `discover` (optional): glob patterns of simulation directories (relative to `base`, or absolute; `!pattern`
+    leaves out what it matches). At every launch `view.sh` adds to `sims` each matching directory that holds a run
+    and whose runs no entry offers yet, and prints what it added (New simulations at each launch, below);
   - `device` (optional): the device runs simulate unless their simulation names its own, named in a run's title
     before its shot (`NSTX-U #203899 @ 325 ms`; none: `#203899 @ 325 ms`);
   - `devices` (optional): per device (by the name `device` gives), `{"device_image": <as below>, "wall": <a
@@ -268,6 +271,26 @@ beside the field and leaves the page as it is, unless the page was on the direct
 goes (as when the field is emptied), and the default simulation opens. The view keeps the path (the address, a saved view, the
 `./view.sh` line). Checked: part_path (the link's help, the three kinds of directory and two wrong paths, the notebook
 launched with one; --browser: a directory typed into the field opens it, the address saying so).
+
+## New simulations at each launch (2026-11-29)
+A new run in a simulation `viewer.json` offers shows up by itself (a simulation's runs are read from its directory),
+and so do new frames of a run. A new simulation directory needs a `sims` entry. With `discover` in `viewer.json`,
+`view.sh` writes those entries at every launch, before the page opens (`gkview.add_discovered`). On Stellar-AI
+(`base` = `research/nstxu`, whose packages keep their runs in `<package>/run/`):
+```json
+"discover": ["*", "*/run"]
+```
+`*` finds a package with `runs/` (through `gkview.runs_root`), and `*/run` one with `run/`. A matching directory is
+added when it holds a run with a frame and no entry offers its runs; one whose first job has not written a frame waits
+for a later launch. The added entry is `[label, directory, default run, description]`:
+- label: the directory under `base`, without a last `run/` or `runs/`;
+- default run: its last run;
+- description: the first heading of that package's `README.md`, else the pattern and the day.
+
+Rename the label or edit the description by hand: an entry is never changed once it is there. A simulation taken out of
+`sims` comes back at the next launch unless a `!pattern` leaves it out (`"!stellar_debug_*"`). The file is written
+again only when something is added, with each `sims` entry on one line. Checked: part_discover (a stand-in base, no
+data).
 
 ## What the poloidal plane draws: one dropdown (2026-11-19)
 Six sidebar switches of what the poloidal plane draws are one dropdown, **drawn on the poloidal plane**, its choices

@@ -7,6 +7,7 @@
     ["Sim 3", "sims/sim3", "rt_2x2v_p1", "another device's run, whose files name no geqdsk",
      {"device": "other-tokamak", "geqdsk": "equilibria/other.geqdsk"}]
   ],
+  "discover": ["sims/*", "!sims/old_*"],
   "device_image": {"file": "pictures/my_tokamak_section.png", "extent": [0.0, 2.5, -2.7, 2.7], "opacity": 1.0},
   "devices": {
     "other-tokamak": {
