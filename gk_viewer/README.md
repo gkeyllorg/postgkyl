@@ -483,6 +483,10 @@ theme chosen). What changed:
   the theme's six names took six lines.
 - **The overlay under the run.** **Draw another run over it** sits under the run (and its reload and sync buttons),
   before the frame: what is shown, then where in it.
+- **The title.** The sidebar's title is the Gkeyll logo (`logo/`: the project's black and white versions, cropped and
+  600 px wide), then "run viewer". The logo is black on a light page and white on a dark one. Both are in every
+  theme's page CSS (`viewer_plots.logo`, `page_css`), and `body.dark` (marimo's) picks one, so the dark mode switch
+  changes it at once.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
@@ -512,9 +516,10 @@ on exit. Not yet run against a real second machine (and not on macOS: its rsync,
 Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetch_flux.sh`), not the mirror.
 
 ## What it shows
-- **Sidebar:** shot (searchable: type `203899`), the directory field, run (every run directory of that simulation
-  with a topology file and at least one frame; viewer.json's default run), **draw another run over it** (the overlay,
-  see below), frame (slider + number box; it moves the movie too),
+- **Sidebar:** the Gkeyll logo and "run viewer" (black on a light page, white on a dark one), shot (searchable: type
+  `203899`), the directory field, run (every run directory of that simulation with a topology file and at least one
+  frame; viewer.json's default run), **draw another run over it** (the overlay, see
+  below), frame (slider + number box; it moves the movie too),
   movie frames (a frame range for the movie and the exported movie: `:`, `::2`, `-50:`, `0:60`), probe cell
   (block,i,j, or a click on the movie), quantity, value / change since the first frame / change since the previous
   frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,

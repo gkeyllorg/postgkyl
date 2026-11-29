@@ -16,6 +16,7 @@ Validated with the data-viz validator on each look's surface (white; #1B262B):
 - regions: core accent1, SOL accent3 D50 (dark: D40), private flux hlink: dark passes all-pairs; light has
   crimson/gold at CVD 7.9 (the 6-8 band), so the region lines also carry direct end labels.
 """
+import base64
 import colorsys
 import functools
 import itertools
@@ -695,10 +696,24 @@ def _page(theme):
 # starts from these, so a heading property of another theme's sheet cannot outlive it under the same rule.
 HEADING_RESET = 'color: inherit; background: none; padding: 0; border-radius: 0; text-transform: none;'
 
+# The Gkeyll logo at the top of the sidebar (gk_viewer.py), black on a light page and white on a dark one
+LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logo')
+
+
+@functools.cache
+def logo(colour):
+  """The logo in black or white (logo/gkeyll_<colour>.png): (its data URI, width, height in pixels)."""
+  with open(os.path.join(LOGO_DIR, f'gkeyll_{colour}.png'), 'rb') as f:
+    png = f.read()
+  w, h = int.from_bytes(png[16:20],
+                        'big'), int.from_bytes(png[20:24],
+                                               'big')  # the IHDR chunk
+  return 'data:image/png;base64,' + base64.b64encode(png).decode('ascii'), w, h
+
 
 def page_css(theme=DEFAULT_THEME):
   """CSS for the marimo page in a theme (_page): its fonts and headings, its light-mode accents, and in dark mode
-    its surfaces (body.dark is marimo's). The page puts the chosen theme's into the document at run time
+    its surfaces (body.dark is marimo's); the sidebar's title, its logo black or white by the mode (logo). The page puts the chosen theme's into the document at run time
     (gk_viewer.py); view.sh writes DEFAULT_THEME's to runs/viewer.css, the first paint, which stays in the page.
     Every theme sets every rule, and every heading rule every heading property (HEADING_RESET), so neither that
     sheet nor a theme switched from leaves anything behind."""
@@ -708,6 +723,7 @@ def page_css(theme=DEFAULT_THEME):
   head = lambda style: f'{HEADING_RESET} {style}'  # noqa: E731
   dark = dict(t['dark'])
   dark['card_foreground'] = dark['popover_foreground'] = dark['foreground']
+  black, white = logo('black'), logo('white')
   return f"""/* Gkeyll run viewer, {theme} theme ({os.path.basename(t['src'])}), written by viewer_plots.page_css */
 :root {{
   --marimo-text-font: {t['text']};
@@ -724,6 +740,12 @@ def page_css(theme=DEFAULT_THEME):
 }}
 :root:has(body.dark) .markdown :is(h1, h3) {{ {head(t['h_dark'])} }}
 :root:has(body.dark) .markdown h2 {{ {head(t['h2'] or t['h_dark'])} }}
+.gkv-title {{ display: flex; align-items: flex-end; gap: 0.5rem; margin: 0.2rem 0 0.5rem; }}
+.gkv-logo {{ flex: none; width: 9.5rem; aspect-ratio: {black[1]} / {black[2]};
+  background: url({black[0]}) left bottom / contain no-repeat; }}
+:root:has(body.dark) .gkv-logo {{ background-image: url({white[0]}); }}
+.gkv-title-text {{ font-family: {t['head']}; font-size: 1.75rem; font-weight: 700; line-height: 1;
+  white-space: nowrap; margin-bottom: 0.55rem; color: var(--foreground); }}
 """
 
 

@@ -802,23 +802,44 @@ def _(
 ):
   mo.sidebar(
       [
-          mo.md('### Gkeyll run viewer'), sim_pick, path_text, path_note
-          or mo.md(''), run_pick,
+          # the Gkeyll logo (black or white by the mode, viewer_plots.page_css), then the rest of the title
+          mo.Html(
+              '<div class="gkv-title"><span class="gkv-logo" role="img" aria-label="Gkeyll"></span>'
+              '<span class="gkv-title-text">run viewer</span></div>'),
+          sim_pick,
+          path_text,
+          path_note or mo.md(''),
+          run_pick,
           mo.hstack([reload_btn] + ([sync_btn] if sync_btn is not None else []),
-                    justify='start'), sync_note, cmp_pick,
+                    justify='start'),
+          sync_note,
+          cmp_pick,
           mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')
           if cmp_err else mo.md(''),
-          mo.md('---'), frame_pick,
+          mo.md('---'),
+          frame_pick,
           mo.
           md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
-             'pauses)</small>'), frames_text, frames_msg or mo.md(''),
+             'pauses)</small>'),
+          frames_text,
+          frames_msg or mo.md(''),
           probe_text,
-          mo.md('---'), qty_pick, mode_pick, log_pick, zoom_pick,
-          mirror_pick if mirror_pick is not None else mo.md(''), layers_pick,
-          bg_opacity if bg_opacity is not None else mo.md(''), bg_note,
+          mo.md('---'),
+          qty_pick,
+          mode_pick,
+          log_pick,
+          zoom_pick,
+          mirror_pick if mirror_pick is not None else mo.md(''),
+          layers_pick,
+          bg_opacity if bg_opacity is not None else mo.md(''),
+          bg_note,
           blocks_pick,
-          mo.md('---'), curves_pick, x_pick,
-          mo.md('---'), theme_pick, dark_pick
+          mo.md('---'),
+          curves_pick,
+          x_pick,
+          mo.md('---'),
+          theme_pick,
+          dark_pick
       ],
       footer=mo.
       md('<small>gkview.py reads the frames; layout, λq and profiles follow the progress posters.</small>'
