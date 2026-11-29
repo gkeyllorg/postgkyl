@@ -160,13 +160,16 @@ elif [ "${OPEN:-1}" = 1 ]; then
     echo "No \$BROWSER here (not a VS Code terminal). On your machine:"
     echo "  ssh -L $PORTNUM:localhost:$PORTNUM $(hostname)    then open in Chrome:  $URL"
 fi
-# The viewer stops when its last page has closed: an open page holds a websocket to the server, and uvicorn closes
-# idle HTTP connections after 5 s, so the server's port has an established connection exactly while a page is open
-# (or loading). After the first page connected, IDLE_STOP seconds with none (a reload reconnects within a second or
-# two) stop it as Ctrl-C does (cleanup). Without ss (Linux) or lsof (macOS) no page is ever seen: only Ctrl-C stops it.
+# The viewer stops when its last page has closed. An open page holds a websocket to the server, which marimo pings
+# every second (ws_ping_interval=1); the HTTP connections a browser keeps for reuse sit idle, and marimo keeps them for
+# 300 s (timeout_keep_alive), after the tab is closed too. So a page is open while a connection to the server's port
+# has sent within 5 s (ss -i: lastsnd, in ms). After the first page connected, IDLE_STOP seconds with none (a reload
+# reconnects within a second or two) stop it as Ctrl-C does (cleanup). Without ss (macOS: lsof) any established
+# connection counts, and a closed page is seen once the browser drops its idle ones; with neither, only Ctrl-C stops it.
 page_open() {
     if command -v ss >/dev/null; then
-        [ -n "$(ss -Htn state established "( sport = :$PORTNUM )" 2>/dev/null)" ]
+        ss -Htin state established "( sport = :$PORTNUM )" 2>/dev/null |
+            grep -o 'lastsnd:[0-9]*' | awk -F: '$2 < 5000 { open = 1 } END { exit !open }'
     else
         lsof -nP -iTCP:"$PORTNUM" -sTCP:ESTABLISHED >/dev/null 2>&1
     fi

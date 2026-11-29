@@ -96,15 +96,21 @@ prints the URL. The access token stays on: anyone on a shared login node can rea
 
 **Stopping it (2026-11-29).** Close the page (its tab, or the browser), and `view.sh` stops the viewer 15 s later
 (`IDLE_STOP=60 ./view.sh` for 60 s). It cleans up as Ctrl-C does: it logs out of Flux, removes the mirror's login and
-the server log, and gives the terminal back (exit status 0). An open page holds a websocket to the server, and uvicorn
-closes idle HTTP connections after 5 s. So the server's port has an established connection (`ss`; `lsof` on macOS)
-exactly while a page is open or loading. The countdown starts only after a page has connected, and a reload reconnects
-within a second or two. A laptop that sleeps longer than `IDLE_STOP` also stops the viewer; `IDLE_STOP=0` keeps it
-until Ctrl-C, as before. Ctrl-C still stops it at once. Checked by hand with headless Chrome on Stellar-AI
-(`IDLE_STOP=8`):
-- no connection while no page was open;
-- 7 connections with the page open, and still 7 after a reload;
-- it stopped 8 s after the browser closed, exit 0, with no marimo process left and the port free;
+the server log, and gives the terminal back (exit status 0). An open page holds a websocket to the server, which marimo
+pings every second. The HTTP connections a browser keeps for reuse sit idle, and marimo holds them for 300 s, also after
+the tab is closed. So a page counts as open while a connection to the server's port has sent something within 5 s
+(`ss -i`'s `lastsnd`). On macOS (`lsof`) any established connection counts, so a closed page is seen only once the
+browser drops its idle connections. The countdown starts only after a page has connected, and a reload reconnects
+within a second or two. A laptop that sleeps longer than `IDLE_STOP` also stops the viewer, and so does Chrome's
+Memory Saver discarding the tab; `IDLE_STOP=0` keeps it until Ctrl-C, as before. Ctrl-C still stops it at once.
+
+Checked by hand with headless Chrome on Stellar-AI (`IDLE_STOP=8`):
+- with the page open, its websocket had sent 0.6 s before and the other six connections 21-25 s before;
+- with one extra idle keep-alive connection held open (as Chrome's pool holds it after a tab closes), a reload did
+  not stop the viewer;
+- closing the tab stopped it 8 s later, exit 0, with no marimo process left and the port free. That idle connection
+  was still established during the countdown, which is why the first version (any established connection) did not
+  stop when a tab was closed in Chrome (2026-11-29);
 - Ctrl-C (SIGINT to the group) stopped it in 1 s with nothing left.
 
 Python: the venv of Setup (marimo 0.25.2, plotly 7.1.0, anywidget 0.11.0, imageio-ffmpeg 0.6.0,
