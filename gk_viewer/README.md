@@ -453,8 +453,8 @@ drawn in Chrome. Left: TCV's topology; a run's geqdsk when its files name only a
 The theme follows the shown simulation's device. A device's theme is the theme of the same name (NSTX-U, TCV, ASDEX
 Upgrade, DIII-D, STEP; `viewer_plots.device_theme`, names compared as written). A device without one opens in the
 default device's (viewer.json's `device`), and with none there either in NSTX-U's. Picking another simulation in the
-sidebar re-themes the page. A theme asked for wins: `--theme`, the page's address, a saved view, or a click on the
-sidebar's radio, which then holds for every simulation of the session. Only such a theme goes into the view (the
+sidebar re-themes the page. A theme asked for wins: `--theme`, the page's address, a saved view, or a choice in the
+sidebar's theme dropdown, which then holds for every simulation of the session. Only such a theme goes into the view (the
 address, a saved view, the `./view.sh` line), so a reload of a device-themed page follows the device again.
 
 TCV, ASDEX Upgrade and STEP have no public PowerPoint template. EPFL's and the Max Planck Society's are behind their
@@ -476,6 +476,13 @@ theme chosen). What changed:
   the device's.
 - `pyproject.toml`: marimo's first paint is light (was dark).
 - With no `sim` asked, the page opens the default device's first simulation (was the first listed).
+
+## The sidebar, the title, the floating bar (2026-11-29)
+- **Dropdowns.** Every choice of one of a few is a dropdown: show (value / change since the first frame / change
+  since the previous frame), profile x axis, theme, and the colour scale of the map figures. They were radio lists;
+  the theme's six names took six lines.
+- **The overlay under the run.** **Draw another run over it** sits under the run (and its reload and sync buttons),
+  before the frame: what is shown, then where in it.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
@@ -505,8 +512,9 @@ on exit. Not yet run against a real second machine (and not on macOS: its rsync,
 Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetch_flux.sh`), not the mirror.
 
 ## What it shows
-- **Sidebar:** shot (searchable: type `203899`), run (every run directory of that simulation with a topology file
-  and at least one frame; the production run by default), frame (slider + number box; it moves the movie too),
+- **Sidebar:** shot (searchable: type `203899`), the directory field, run (every run directory of that simulation
+  with a topology file and at least one frame; viewer.json's default run), **draw another run over it** (the overlay,
+  see below), frame (slider + number box; it moves the movie too),
   movie frames (a frame range for the movie and the exported movie: `:`, `::2`, `-50:`, `0:60`), probe cell
   (block,i,j, or a click on the movie), quantity, value / change since the first frame / change since the previous
   frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,
@@ -514,8 +522,7 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   quantity, the grid, the separatrix, the wall, the block boundaries, the device background, the full domain of a
   half domain), **background opacity** (when `viewer.json` names a picture of the shown run's device: behind the
   poloidal plane, in the movie and every map figure), **blocks drawn** (none chosen:
-  every block; see below), **draw another run over it**
-  (the overlay, see below), **curves on the line charts** (a dropdown of four choices, Electrons, Ions, Simulation
+  every block; see below), **curves on the line charts** (a dropdown of four choices, Electrons, Ions, Simulation
   and Experiment, all chosen by default; The curves shown, below), profile x axis (distance from the separatrix or R),
   **theme** (NSTX-U, PPPL, DIII-D, TCV, ASDEX Upgrade or STEP: the shown simulation's device's until one is
   clicked; see Look and Device themes) and **dark mode** (off by default since 2026-11-17; on = the theme's dark look,
@@ -623,7 +630,7 @@ a rule of it that the chosen theme leaves empty still applies: until 2026-11-18 
 (`color: inherit`, more specific than a title bar's own rule) put dark text on DIII-D's and STEP's navy title bars.
 Every heading rule now sets every heading property a theme sets (`viewer_plots.HEADING_RESET`), then the theme's own.
 
-**Six themes** (`--theme`, the sidebar's radio; `viewer_plots.THEME_LOOKS`), each a PowerPoint theme, or a device's
+**Six themes** (`--theme`, the sidebar's theme dropdown; `viewer_plots.THEME_LOOKS`), each a PowerPoint theme, or a device's
 brand where no template is public (Device themes, below), each light and dark, the same roles throughout (targets orange outer / blue-teal inner; electrons and PF the
 inner hue; ions and core red; SOL a third hue), every role group checked with the data-viz palette validator (all
 pairs under protan / deutan, normal vision, 3:1 against its own surface):

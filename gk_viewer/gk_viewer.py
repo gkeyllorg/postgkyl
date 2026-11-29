@@ -89,11 +89,12 @@ def _(gv, mo, prefs, sim_pick, vp, vs):
     prefs.pop('theme', None)  # a name of no theme: none chosen
   _device = gv.sim_settings(
       sim_pick.value[0]).device if sim_pick.value else gv.DEVICE
-  # a list, not a row: six names do not fit the sidebar's width side by side
-  theme_pick = mo.ui.radio(_themes,
-                           value=_chosen or vp.device_theme(_device, gv.DEVICE),
-                           label='theme',
-                           on_change=lambda v: prefs.update(theme=v))
+  theme_pick = mo.ui.dropdown(_themes,
+                              value=_chosen
+                              or vp.device_theme(_device, gv.DEVICE),
+                              label='theme',
+                              full_width=True,
+                              on_change=lambda v: prefs.update(theme=v))
   return (theme_pick, )
 
 
@@ -503,15 +504,16 @@ def _(
       'change since the previous frame': 'step'
   }
   _m = _first('mode', set(_modes.values()), 'change')
-  mode_pick = mo.ui.radio(_modes,
-                          value=next(lab for lab, v in _modes.items()
-                                     if v == _m),
-                          label='show',
-                          on_change=lambda v: prefs.update(mode=v))
-  scale_pick = mo.ui.radio(['this frame', 'whole run'],
-                           value='this frame',
-                           label='colour scale (the movie: '
-                           'always over the frames it plays)')
+  mode_pick = mo.ui.dropdown(_modes,
+                             value=next(lab for lab, v in _modes.items()
+                                        if v == _m),
+                             label='show',
+                             full_width=True,
+                             on_change=lambda v: prefs.update(mode=v))
+  scale_pick = mo.ui.dropdown(['this frame', 'whole run'],
+                              value='this frame',
+                              label='colour scale (the movie: '
+                              'always over the frames it plays)')
   log_pick = mo.ui.switch(value=vs.as_bool(prefs.get('log', False)),
                           label='log scale (positive values)',
                           on_change=lambda v: prefs.update(log=v))
@@ -523,10 +525,11 @@ def _(
                              on_change=lambda v: prefs.update(zoom=v))
   _xs = {'distance from the separatrix': 'distance', 'R': 'R'}
   _x = _first('x', set(_xs.values()), 'distance')
-  x_pick = mo.ui.radio(_xs,
-                       value=next(lab for lab, v in _xs.items() if v == _x),
-                       label='profile x axis',
-                       on_change=lambda v: prefs.update(x=v))
+  x_pick = mo.ui.dropdown(_xs,
+                          value=next(lab for lab, v in _xs.items() if v == _x),
+                          label='profile x axis',
+                          full_width=True,
+                          on_change=lambda v: prefs.update(x=v))
   return log_pick, mode_pick, qty_pick, scale_pick, x_pick, zoom_pick
 
 
@@ -802,7 +805,10 @@ def _(
           mo.md('### Gkeyll run viewer'), sim_pick, path_text, path_note
           or mo.md(''), run_pick,
           mo.hstack([reload_btn] + ([sync_btn] if sync_btn is not None else []),
-                    justify='start'), sync_note, frame_pick,
+                    justify='start'), sync_note, cmp_pick,
+          mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')
+          if cmp_err else mo.md(''),
+          mo.md('---'), frame_pick,
           mo.
           md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
              'pauses)</small>'), frames_text, frames_msg or mo.md(''),
@@ -811,9 +817,6 @@ def _(
           mirror_pick if mirror_pick is not None else mo.md(''), layers_pick,
           bg_opacity if bg_opacity is not None else mo.md(''), bg_note,
           blocks_pick,
-          mo.md('---'), cmp_pick,
-          mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')
-          if cmp_err else mo.md(''),
           mo.md('---'), curves_pick, x_pick,
           mo.md('---'), theme_pick, dark_pick
       ],

@@ -63,7 +63,7 @@
     Upgrade, STEP: no PowerPoint file) == their cited JSON files, colours and fonts, and open light and dark with every
     tab built; a theme asked for wins and only it goes into the view; a device without a theme opens in the default
     device's; a fresh launch is light, on Sim 1, in NSTX-U's theme, after a session dark on TCV in another theme;
-    --browser: the page fresh, then TCV by its address, the theme radio clicked, the simulation changed in the
+    --browser: the page fresh, then TCV by its address, the theme dropdown, the simulation changed in the
     sidebar, a reload. The browser parts that were written for the dark default ask for it (layout, blank), and the
     layout audit adds each device's first view light.
 15. (2026-11-19) what sets the time step (part_dtlimits): the CFL and omega_H limits rebuilt from Sim 1's and Sim
@@ -1478,7 +1478,7 @@ def part_devices(chrome=None, shots=None):
       and (reloaded['checked'], reloaded['style']) == ('ASDEX Upgrade',
                                                        'ASDEX Upgrade'),
       'the page: a fresh launch light, on Sim 1, in NSTX-U\'s theme, the address naming no theme; TCV (the '
-      'address) in TCV\'s, red controls, and dark on its Taupe; the theme radio clicked (ASDEX Upgrade) re-themes the page, the address keeps '
+      'address) in TCV\'s, red controls, and dark on its Taupe; ASDEX Upgrade chosen in the theme dropdown re-themes the page, the address keeps '
       f'it, and it stays when the simulation changes (STEP) and on a reload: '
       f'{ {k: [(v or {}).get(f) for f in ("checked", "style", "dark", "bg", "primary")] for k, v in st.items()} }; '
       f'the addresses: { {k: (v or {}).get("search", "")[:40] for k, v in st.items()} }'
@@ -1489,10 +1489,13 @@ def part_devices(chrome=None, shots=None):
 CSS_RGB = (
     "(c => { const k = document.createElement('canvas').getContext('2d'); k.fillStyle = c; k.fillRect(0, 0, 1, 1); "
     "return [...k.getImageData(0, 0, 1, 1).data].slice(0, 3).join(','); })")
+THEME_SELECT = "__deep('select').find(e => [...e.options].some(o => names.includes(o.textContent.trim())))"
 THEME_STATE = (
-    "(names => { const r = __deep('[role=radio]').map(b => [((b.parentElement || {}).textContent || '').trim(), "
-    "b.getAttribute('aria-checked') === 'true' || b.dataset.state === 'checked']).filter(([t]) => names.includes(t)); "
-    "const st = document.getElementById('gkv-theme'); return {checked: (r.find(([, c]) => c) || [null])[0], "
+    "(names => { const sel = " + THEME_SELECT +
+    "; const r = sel ? [...sel.options].map(o => o.textContent.trim())"
+    ".filter(t => names.includes(t)) : []; "
+    "const st = document.getElementById('gkv-theme'); return {checked: sel && sel.selectedIndex >= 0 ? "
+    "sel.options[sel.selectedIndex].textContent.trim() : null, "
     "n: r.length, style: st ? ((st.textContent.match(/viewer, (.*?) theme \\(/) || [])[1] || null) : null, "
     "dark: document.body.classList.contains('dark'), bg: " + CSS_RGB +
     "(getComputedStyle(document.body).backgroundColor), "
@@ -1510,6 +1513,13 @@ HEADING_STATE = (
     "const rgb = " + CSS_RGB +
     "; return {text: rgb(cs.color), bg: bg.map(rgb), case: cs.textTransform, "
     "title: h.textContent.trim().slice(0, 30)}; })()")
+# a theme chosen in the sidebar's theme dropdown (a <select>), as picking its option does: the change event React reads
+CHOOSE_THEME = (
+    "((names, name) => { const sel = " + THEME_SELECT +
+    "; const o = sel && [...sel.options].find(o => "
+    "o.textContent.trim() === name); if (!o) throw new Error('no theme ' + name + ' in the dropdown'); "
+    "sel.value = o.value; sel.dispatchEvent(new Event('change', {bubbles: true})); return true; })"
+)
 
 
 def contrast(a, b):
@@ -1525,7 +1535,7 @@ def contrast(a, b):
 
 
 async def _drive_devices(url, dbg, shots):
-  """The page fresh (no launch key); on TCV by its address; the theme radio's ASDEX Upgrade clicked; the simulation
+  """The page fresh (no launch key); on TCV by its address; ASDEX Upgrade chosen in the theme dropdown; the simulation
   changed to STEP in the sidebar's list; reloaded: {step: THEME_STATE}; screenshots in shots."""
   from urllib.parse import urlencode
   import viewer_plots as vp
@@ -1563,10 +1573,8 @@ async def _drive_devices(url, dbg, shots):
     await shot('tcv_dark')
     await c.js("__switch('dark mode').click()")
     await settle("!s.dark")
-    radio = (
-        "__deep('[role=radio]').find(b => ((b.parentElement || {}).textContent || '').trim() === "
-        "'ASDEX Upgrade')")
-    await c.press(radio)
+    await c.strict(
+        f"{CHOOSE_THEME}({json.dumps(list(vp.THEME_LOOKS))}, 'ASDEX Upgrade')")
     out['chosen'] = await settle(
         "s.style === 'ASDEX Upgrade' && s.search.includes('theme=')")
     await shot('chosen')
@@ -1585,12 +1593,12 @@ async def _drive_devices(url, dbg, shots):
     await c.call('Page.reload')
     await asyncio.sleep(3)
     out['reloaded'] = await settle("s.style !== null && s.checked !== null")
-    # every theme by its radio, light and dark: the run's title as drawn (HEADING_STATE)
+    # every theme by its dropdown, light and dark: the run's title as drawn (HEADING_STATE)
     out['headings'] = {}
     for name in vp.THEME_LOOKS:
-      await c.press(
-          "__deep('[role=radio]').find(b => ((b.parentElement || {}).textContent || '').trim() === "
-          f"{json.dumps(name)})")
+      await c.strict(
+          f"{CHOOSE_THEME}({json.dumps(list(vp.THEME_LOOKS))}, {json.dumps(name)})"
+      )
       for dark in (False, True):
         if dark:
           await c.js("__switch('dark mode').click()")
