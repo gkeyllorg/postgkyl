@@ -504,6 +504,10 @@ theme chosen). What changed:
   its height: it seemed to vanish for a moment as the page scrolled past the movie's top. It now floats unless its
   whole place is in view (the observer's 99 % threshold: a place in view up to a sub-pixel), so it is always wholly in
   the window, in its place or as the tile.
+- **The player's options are kept.** Speed, loop, interpolate and the space-time surface outlive the movie: a change
+  in the sidebar makes a new movie (the movie cell runs again), which starts with the options of the one before
+  instead of 10 frames/s, no loop. They are kept in the tab's `sessionStorage` (`gkv-movie-options`), so a reload of
+  the tab keeps them too; another tab, or a new launch, starts from the defaults.
 
 Checked: `check_viewer.py --parts sidebar --browser <chrome-headless-shell>` (new, on this data directory's own
 simulations), 6 of 6:
@@ -514,9 +518,11 @@ simulations), 6 of 6:
 - the bar stays in its place at first; scrolled 1500 px, it is a tile at the bottom of the window, and its play button
   drew 51 frames there; it is back in its place when the page scrolls up.
 
-Later on 2026-11-29 the part has 7 checks, and passed 7 of 7:
+Later on 2026-11-29 the part has 8 checks, and passed 8 of 8 three times in a row:
 - 24 scroll positions 8 px apart across the window's top edge: the bar is wholly in the window at every one. Before the
   fix, 8 of them showed it cut off, as did a 670 px window at the bottom edge.
+- 30 frames/s, loop, interpolate and the third surface chosen, then the sidebar's show changed: the new movie starts
+  with them. A reload kept them too (checked by hand).
 
 The tabs below the movie load lazily, once scrolled to, so the part now scrolls to the bottom until the page is tall
 enough before scrolling 1500 px. Before, a page that had not loaded them yet stopped at 412 px, and the bar, rightly,

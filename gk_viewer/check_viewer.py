@@ -3946,12 +3946,29 @@ BAR_STATE = (
     "innerHeight, slot: e.querySelector('.bar-slot').getBoundingClientRect().top, draws: "
     "+(e.dataset.draws || 0)}; })(__deep('.gkv-movie')[0])")
 SCROLL_PAGE = "(y => { (document.getElementById('App') || document.scrollingElement).scrollTo(0, y); return true; })"
+# the movie's player options (speed, loop, interpolate, the space-time surface), and a choice of them made on the page
+MOVIE_OPTIONS = (
+    "(m => ({render: m.dataset.render, fps: m.querySelector('.fps').value, loop: "
+    "m.querySelector('.loop').checked, interp: m.querySelector('.interp').checked, ring: "
+    "m.querySelector('.ring').value}))(__deep('.gkv-movie').slice(-1)[0])")
+SET_OPTIONS = (
+    "(m => { const set = (s, v) => { const e = m.querySelector(s); if (e.type === 'checkbox') e.checked = v; "
+    "else e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }; set('.fps', '30'); "
+    "set('.loop', true); set('.interp', true); set('.ring', '2'); return true; })(__deep('.gkv-movie')[0])"
+)
+# the sidebar's 'show' dropdown set to 'value': the movie cell runs again, a new movie
+SHOW_VALUE = (
+    "(s => { const o = [...s.options].find(x => x.textContent.trim() === 'value'); s.value = o.value; "
+    "s.dispatchEvent(new Event('change', {bubbles: true})); return true; })(__deep('select').find(e => "
+    "[...e.options].some(x => x.textContent.trim() === 'change since the previous frame')))"
+)
 
 
 async def _drive_sidebar(url, dbg, shots):
   """The page fresh: its controls' labels and how far down the page each is (the sidebar's order); the movie's bar in
   its place, after the page scrolled down, after its play button was pressed there for 2 s and pressed again, after
-  the page scrolled back up, and at each of 24 scroll positions 8 px apart across the top edge of the window."""
+  the page scrolled back up, and at each of 24 scroll positions 8 px apart across the top edge of the window; the
+  player's options chosen on the page, and those of the new movie after the sidebar's 'show' changed."""
   out = {}
   async with opened(url, dbg) as c:
     await asyncio.sleep(3)
@@ -4001,6 +4018,14 @@ async def _drive_sidebar(url, dbg, shots):
                                  min(b['bottom'], b['h']) - max(b['top'], 0)) /
            (b['bottom'] - b['top'])))
     await c.strict(f'{SCROLL_PAGE}(0)')
+    # the player's options chosen, then a new movie (the sidebar's 'show' changed)
+    await c.strict(SET_OPTIONS)
+    out['chosen'] = await c.js(MOVIE_OPTIONS)
+    await c.strict(SHOW_VALUE)
+    await c.until(
+        f"(o => o && o.render !== {json.dumps(out['chosen']['render'])})({MOVIE_OPTIONS})",
+        180)
+    out['rebuilt'] = await c.js(MOVIE_OPTIONS)
   return out
 
 
@@ -4011,7 +4036,8 @@ def part_sidebar(chrome=None, shots=None):
   white on a dark one. --browser: the run drawn over another sits under the run (before the frame); the movie's bar
   stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
   scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up; it is
-  never cut off at the window's edge (it floats unless all of its place is in view)."""
+  never cut off at the window's edge (it floats unless all of its place is in view); the player's options (speed, loop,
+  interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar."""
   import marimo as mo
   import gkview as gv
   import viewer_plots as vp
@@ -4081,6 +4107,20 @@ def part_sidebar(chrome=None, shots=None):
       len(edge) >= 20 and not cut,
       f'the bar\'s place crossing the window\'s edge, {len(edge)} scroll positions 8 px apart: the bar wholly in the '
       f'window at every one, in its place or floating (cut off: {cut})')
+  chosen, rebuilt = r.get('chosen') or {}, r.get('rebuilt') or {}
+  check(
+      chosen.get('fps') == '30'
+      and rebuilt.get('render') != chosen.get('render')
+      and {k: rebuilt.get(k)
+           for k in ('fps', 'loop', 'interp', 'ring')} == {
+               'fps': '30',
+               'loop': True,
+               'interp': True,
+               'ring': '2'
+           },
+      f'the player\'s options outlive the movie: 30 frames/s, loop, interpolate and the third space-time surface '
+      f'chosen ({chosen}), the sidebar\'s show changed: the new movie starts with them ({rebuilt})'
+  )
 
 
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)

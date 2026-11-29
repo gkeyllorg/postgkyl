@@ -476,6 +476,23 @@ function render({ model, el }) {
   window.addEventListener('resize', placeBar);
   const btn = $('.play'), scrub = $('.scrub'), tlab = $('.time'), fpsSel = $('.fps'), loop = $('.loop'),
         interp = $('.interp'), ringSel = $('.ring'), hint = $('.hint');
+  // the player's options outlive the player: a change in the sidebar makes a new movie, which starts with the speed,
+  // loop, interpolation and space-time surface of the one before (kept in this tab's sessionStorage, so a reload keeps
+  // them too)
+  const OPTIONS = 'gkv-movie-options';
+  try {
+    const o = JSON.parse(sessionStorage.getItem(OPTIONS) || '{}');
+    if ([...fpsSel.options].some(x => x.value === o.fps)) fpsSel.value = o.fps;
+    loop.checked = !!o.loop; interp.checked = !!o.interp;
+    if ([...ringSel.options].some(x => x.value === o.ring)) { ringSel.value = o.ring; ring = +o.ring; }
+  } catch (e) { /* none kept, or no storage here: the defaults */ }
+  const keepOptions = () => {
+    try {
+      sessionStorage.setItem(OPTIONS, JSON.stringify({ fps: fpsSel.value, loop: loop.checked, interp: interp.checked,
+                                                       ring: ringSel.value }));
+    } catch (e) { /* no storage here: the next movie starts with the defaults */ }
+  };
+  for (const c of [fpsSel, loop, interp, ringSel]) c.addEventListener('change', keepOptions);
   const cv = { rz: $('.rz'), prof: $('.prof'), strips: $('.strips'), st: $('.st') };
   btn.innerHTML = ICON.play;
   let ctx = {}, geo = {};
