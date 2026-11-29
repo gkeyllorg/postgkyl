@@ -92,8 +92,22 @@ external link opened from this window; delete the line to go back to the system 
 it as a workspace setting, put the same line in your user settings. Outside VS Code, view.sh prints the `ssh -L`
 line to run on your machine. A terminal that VS Code revived after a window reload keeps the old window's socket
 (`$VSCODE_IPC_HOOK_CLI`, gone): view.sh then opens the page through another live VS Code socket on this login node, or
-prints the URL. The access token stays on: anyone on a shared login node can reach 127.0.0.1. Ctrl-C
-stops the server. Python: the venv of Setup (marimo 0.25.2, plotly 7.1.0, anywidget 0.11.0, imageio-ffmpeg 0.6.0,
+prints the URL. The access token stays on: anyone on a shared login node can reach 127.0.0.1.
+
+**Stopping it (2026-11-29).** Close the page (its tab, or the browser), and `view.sh` stops the viewer 15 s later
+(`IDLE_STOP=60 ./view.sh` for 60 s). It cleans up as Ctrl-C does: it logs out of Flux, removes the mirror's login and
+the server log, and gives the terminal back (exit status 0). An open page holds a websocket to the server, and uvicorn
+closes idle HTTP connections after 5 s. So the server's port has an established connection (`ss`; `lsof` on macOS)
+exactly while a page is open or loading. The countdown starts only after a page has connected, and a reload reconnects
+within a second or two. A laptop that sleeps longer than `IDLE_STOP` also stops the viewer; `IDLE_STOP=0` keeps it
+until Ctrl-C, as before. Ctrl-C still stops it at once. Checked by hand with headless Chrome on Stellar-AI
+(`IDLE_STOP=8`):
+- no connection while no page was open;
+- 7 connections with the page open, and still 7 after a reload;
+- it stopped 8 s after the browser closed, exit 0, with no marimo process left and the port free;
+- Ctrl-C (SIGINT to the group) stopped it in 1 s with nothing left.
+
+Python: the venv of Setup (marimo 0.25.2, plotly 7.1.0, anywidget 0.11.0, imageio-ffmpeg 0.6.0,
 h5py 3.16.0, numpy 2.5.4, matplotlib 3.11.0, and postgkyl's scipy 1.17.1, tables 3.11.1, msgpack 1.2.0; full list in
 `requirements.lock.txt`).
 

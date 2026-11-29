@@ -20,13 +20,15 @@
 #   ./view.sh --help                             every key
 #   OPEN=0 ./view.sh      do not open a browser: print the URL only
 #   PORT=2750 ./view.sh   a fixed port (default: marimo picks a free one)
+#   IDLE_STOP=60 ./view.sh   stop 60 s after the last page closed (default 15; 0: only Ctrl-C stops the viewer)
 #   GK_VIEWER_DATA=DIR   the data directory: viewer.json (the simulations), flux.env, runs/ (default: here)
 #   GK_VIEWER_VENV=DIR   the Python environment with the viewer's packages, requirements.lock.txt (default: ./.venv,
 #                           made on the first run with PYTHON, default python3.12 or python3; 3.12 or newer)
 # In a VS Code terminal, $BROWSER is VS Code's opener: the page opens on your own machine through the port VS Code
 # forwards, in the browser named by the VS Code setting workbench.externalBrowser ("chrome" in this workspace's
 # .vscode/settings.json). Elsewhere: forward the port with ssh -L and open the printed URL in Chrome.
-# The access token stays on: anyone on a shared login node can reach 127.0.0.1. Ctrl-C stops the server.
+# The access token stays on: anyone on a shared login node can reach 127.0.0.1. Closing the page (its tab, or the
+# browser) stops the viewer IDLE_STOP seconds later and gives the terminal back; Ctrl-C stops it at once.
 set -euo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)  # through a link too: gk-viewer -> .../gk_viewer/view.sh
 export GK_VIEWER_DATA=$(cd "${GK_VIEWER_DATA:-$HERE}" && pwd)
@@ -81,7 +83,8 @@ for e in gv.add_discovered(gv.CONFIG_FILE): print(f"viewer.json: added {e[0]!r} 
     echo "viewer.json's \"discover\" failed (above): the page opens with the simulations it names" >&2
 SERVER= TAIL= LOG= FLUX_DIR= SYNC_DIR= REMOTE=
 cleanup() {
-    [ -n "$SERVER" ] && kill $SERVER 2>/dev/null
+    # the server stopped and gone before the terminal is back (its status, 143 after the kill, is not the viewer's)
+    if [ -n "$SERVER" ]; then kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; fi
     [ -n "$TAIL" ] && kill $TAIL 2>/dev/null
     [ -n "$LOG" ] && rm -f "$LOG"
     if [ -n "$FLUX_DIR" ]; then bash "$HERE/fetch_flux.sh" --logout "$FLUX_DIR/cm" || true; rm -rf "$FLUX_DIR"; fi
@@ -134,6 +137,7 @@ for _ in $(seq 600); do   # up to 60 s for the server to print its URL
     sleep 0.1
 done
 [ -n "$URL" ] || { echo "no URL from marimo after 60 s" >&2; exit 1; }
+PORTNUM=$(echo "$URL" | sed -E 's|http://[^:]+:([0-9]+).*|\1|')
 # VS Code's $BROWSER asks the window through the socket $VSCODE_IPC_HOOK_CLI. A terminal that VS Code revived after a
 # window reload keeps the socket of the window before, gone since: then this user's other VS Code sockets here, newest
 # first (one that is alive belongs to a window connected to this login node)
@@ -153,8 +157,33 @@ open_url() {
 if [ "${OPEN:-1}" = 1 ] && [ -n "${BROWSER:-}" ]; then
     open_url "$URL" || echo "could not open a browser (a new VS Code terminal may): open $URL" >&2
 elif [ "${OPEN:-1}" = 1 ]; then
-    PORTNUM=$(echo "$URL" | sed -E 's|http://[^:]+:([0-9]+).*|\1|')
     echo "No \$BROWSER here (not a VS Code terminal). On your machine:"
     echo "  ssh -L $PORTNUM:localhost:$PORTNUM $(hostname)    then open in Chrome:  $URL"
 fi
+# The viewer stops when its last page has closed: an open page holds a websocket to the server, and uvicorn closes
+# idle HTTP connections after 5 s, so the server's port has an established connection exactly while a page is open
+# (or loading). After the first page connected, IDLE_STOP seconds with none (a reload reconnects within a second or
+# two) stop it as Ctrl-C does (cleanup). Without ss (Linux) or lsof (macOS) no page is ever seen: only Ctrl-C stops it.
+page_open() {
+    if command -v ss >/dev/null; then
+        [ -n "$(ss -Htn state established "( sport = :$PORTNUM )" 2>/dev/null)" ]
+    else
+        lsof -nP -iTCP:"$PORTNUM" -sTCP:ESTABLISHED >/dev/null 2>&1
+    fi
+}
+IDLE_STOP=${IDLE_STOP:-15}
+seen=0 idle=0
+while kill -0 $SERVER 2>/dev/null; do
+    sleep 1
+    [ "$IDLE_STOP" = 0 ] && continue
+    if page_open; then
+        seen=1 idle=0
+    elif [ $seen = 1 ]; then
+        idle=$((idle + 1))
+        if [ $idle -ge "$IDLE_STOP" ]; then
+            echo "no page open for $IDLE_STOP s: the viewer stops (IDLE_STOP=0 ./view.sh keeps it until Ctrl-C)"
+            exit 0
+        fi
+    fi
+done
 wait $SERVER
