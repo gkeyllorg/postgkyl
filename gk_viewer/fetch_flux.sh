@@ -46,7 +46,10 @@ RECONNECT="A NEW ssh connection from the laptop forwards it, to the login node t
 reload keeps the old connection: close the remote connection, or open a plain ssh from a laptop terminal)."
 NO_SOCK="no $FLUX_SOCK on $(hostname).
 $RECONNECT
-(laptop ~/.ssh/config, Perlmutter host entry: RemoteForward $FLUX_SOCK flux.pppl.gov:22)"
+Either keep a forward open from a laptop terminal while you use Flux:
+    ssh -N -o ExitOnForwardFailure=yes -R $FLUX_SOCK:flux.pppl.gov:22 $USER@$(hostname)
+or add this line to the laptop's ~/.ssh/config entry that logs in to $(hostname) (the one VS Code uses):
+    RemoteForward $FLUX_SOCK flux.pppl.gov:22"
 
 # The laptop's forward is there and answers. sshd does not remove the socket when the laptop disconnects, and a later
 # connection landing on this node cannot make it again while the file is there ("Connection refused" from socat):
