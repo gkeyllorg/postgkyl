@@ -499,6 +499,11 @@ theme chosen). What changed:
   when the page scrolls up to it. The space-time choice stays in the movie (it is about one of its panels).
   `movie_widget.Movie`: an IntersectionObserver on the bar's place; its height is kept while the bar floats, so the
   page does not jump.
+- **Never cut off (later on 2026-11-29).** The bar floated only once its place was wholly off screen. While the place
+  crossed the window's top or bottom edge (63 px of scrolling each way), the bar stayed in it, cut off down to 5 % of
+  its height: it seemed to vanish for a moment as the page scrolled past the movie's top. It now floats unless its
+  whole place is in view (the observer's 99 % threshold: a place in view up to a sub-pixel), so it is always wholly in
+  the window, in its place or as the tile.
 
 Checked: `check_viewer.py --parts sidebar --browser <chrome-headless-shell>` (new, on this data directory's own
 simulations), 6 of 6:
@@ -508,6 +513,16 @@ simulations), 6 of 6:
 - in the page, the title, shot, run, the overlay and the frame come in that order;
 - the bar stays in its place at first; scrolled 1500 px, it is a tile at the bottom of the window, and its play button
   drew 51 frames there; it is back in its place when the page scrolls up.
+
+Later on 2026-11-29 the part has 7 checks, and passed 7 of 7:
+- 24 scroll positions 8 px apart across the window's top edge: the bar is wholly in the window at every one. Before the
+  fix, 8 of them showed it cut off, as did a 670 px window at the bottom edge.
+
+The tabs below the movie load lazily, once scrolled to, so the part now scrolls to the bottom until the page is tall
+enough before scrolling 1500 px. Before, a page that had not loaded them yet stopped at 412 px, and the bar, rightly,
+did not float. Also checked by hand, with nothing failing: the bar on top at 22 positions down the whole page; while
+playing, after a pause (the kernel re-runs the frame's cells), with the Time traces tab opened, and after the movie was
+rebuilt while scrolled down.
 
 `part_devices` now reads and picks the theme in its dropdown, and expects a fresh launch on the newest run's
 simulation; it needs the device runs, which are not on Stellar-AI. `--parts themes,fonts,discover` pass. Screenshots,

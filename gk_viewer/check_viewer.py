@@ -3950,8 +3950,8 @@ SCROLL_PAGE = "(y => { (document.getElementById('App') || document.scrollingElem
 
 async def _drive_sidebar(url, dbg, shots):
   """The page fresh: its controls' labels and how far down the page each is (the sidebar's order); the movie's bar in
-  its place, after the page scrolled down, after its play button was pressed there for 2 s and pressed again, and after
-  the page scrolled back up."""
+  its place, after the page scrolled down, after its play button was pressed there for 2 s and pressed again, after
+  the page scrolled back up, and at each of 24 scroll positions 8 px apart across the top edge of the window."""
   out = {}
   async with opened(url, dbg) as c:
     await asyncio.sleep(3)
@@ -3969,6 +3969,11 @@ async def _drive_sidebar(url, dbg, shots):
         "const r = x.getBoundingClientRect(); if (r.height > 0) return r.top; } return null; })"
     )
     out['placed'] = await c.js(BAR_STATE)
+    # the page tall enough to scroll 1500 px: the tabs below the movie load once they are scrolled to (marimo's lazy
+    # tabs), so the page is scrolled to its bottom until they have
+    await c.until(
+        f"{SCROLL_PAGE}(1e9) && (a => a.scrollHeight - a.clientHeight >= 1500)(document.getElementById('App') || "
+        "document.scrollingElement)", 120)
     await c.strict(f'{SCROLL_PAGE}(1500)')
     await c.until(f'{BAR_STATE}.floating', 20)
     out['scrolled'] = await c.js(BAR_STATE)
@@ -3985,6 +3990,17 @@ async def _drive_sidebar(url, dbg, shots):
     out['back'] = await c.js(BAR_STATE)
     if shots:
       await c.shot(os.path.join(shots, 'sidebar_top.png'))
+    # the bar's place crossing the window's top edge, 8 px at a time: how much of the bar is in the window at each
+    top0, out['edge'] = round(out['back']['slot']), []
+    for y in range(top0 - 96, top0 + 96, 8):
+      await c.strict(f'{SCROLL_PAGE}({y})')
+      await asyncio.sleep(0.25)
+      b = await c.js(BAR_STATE)
+      out['edge'].append(
+          (y, b['floating'], max(0,
+                                 min(b['bottom'], b['h']) - max(b['top'], 0)) /
+           (b['bottom'] - b['top'])))
+    await c.strict(f'{SCROLL_PAGE}(0)')
   return out
 
 
@@ -3994,7 +4010,8 @@ def part_sidebar(chrome=None, shots=None):
   profile x axis, colour scale); every theme's page CSS puts the Gkeyll logo in the title, black on a light page and
   white on a dark one. --browser: the run drawn over another sits under the run (before the frame); the movie's bar
   stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
-  scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up."""
+  scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up; it is
+  never cut off at the window's edge (it floats unless all of its place is in view)."""
   import marimo as mo
   import gkview as gv
   import viewer_plots as vp
@@ -4056,6 +4073,14 @@ def part_sidebar(chrome=None, shots=None):
       f'the movie\'s bar: in its place at first ({placed}); scrolled past, a tile at the bottom of the window '
       f'({scrolled}), its play button drawing frames ({scrolled.get("draws")} -> {played.get("draws")}); back in its '
       f'place when the page scrolls up ({back})')
+  edge = r.get('edge') or []
+  # cut off: more than a pixel of the bar's 63 out of the window (its place counts as in view from 99 %: sub-pixel
+  # positions)
+  cut = [(y, f, round(v, 3)) for y, f, v in edge if v < 0.984]
+  check(
+      len(edge) >= 20 and not cut,
+      f'the bar\'s place crossing the window\'s edge, {len(edge)} scroll positions 8 px apart: the bar wholly in the '
+      f'window at every one, in its place or floating (cut off: {cut})')
 
 
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)

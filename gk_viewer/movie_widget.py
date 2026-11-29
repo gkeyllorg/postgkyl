@@ -450,9 +450,10 @@ function render({ model, el }) {
               { name: 'the cell at every frame', text: fillT(D.pg.hist, v) }],
              `· block ${b}, cell i = ${i} (psi, the file's), j = ${j} (theta)`);
   }
-  // the bar floats while its place is off screen (the page scrolled past the movie's top, or not down to it): a tile at
-  // the bottom of the window over the movie's column, back in its place once that is in view; its place keeps the
-  // bar's height meanwhile, so the page does not jump
+  // the bar floats unless all of its place is in view (the page scrolled past the movie's top, not down to it, or the
+  // place across the window's edge, where the bar would be cut off): a tile at the bottom of the window over the
+  // movie's column, back in its place once that is wholly in view; its place keeps the bar's height meanwhile, so the
+  // page does not jump
   const bar = $('.bar'), slot = $('.bar-slot');
   function placeBar() {
     if (!bar.classList.contains('floating')) return;
@@ -467,7 +468,9 @@ function render({ model, el }) {
     bar.classList.toggle('floating', on);
     if (on) placeBar(); else bar.style.left = bar.style.width = '';
   }
-  const io = new IntersectionObserver(es => floatBar(!es[es.length - 1].isIntersecting));   // the newest entry
+  // the newest entry: how much of the place is in view (0.99: a place wholly in view, give or take a sub-pixel)
+  const io = new IntersectionObserver(es => floatBar(es[es.length - 1].intersectionRatio < 0.99),
+                                      { threshold: [0, 0.99] });
   io.observe(slot);
   window.addEventListener('scroll', placeBar, true);   // capture: the page scrolls inside marimo's own containers
   window.addEventListener('resize', placeBar);
