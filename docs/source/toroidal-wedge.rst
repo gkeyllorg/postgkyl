@@ -19,6 +19,8 @@ they meet. Geometry is inferred from
 the simulation prefix as for ``map_to_torus_rz``. Build
 ``pg.resolve_torus_projection(data, geometry, ...)`` once and pass it as
 ``data.map_to_torus_3d(projection=projection)`` to reuse the wedge for other
-fields or frames on the same computational grid.
+fields or frames on the same computational grid. As for ``map_to_torus_rz``,
+flux surfaces follow Gkeyll's tangents between the geometry's points unless
+``no_spline=True``.
 
 .. include:: _pairs/14_map_to_torus.inc

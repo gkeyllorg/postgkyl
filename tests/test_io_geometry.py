@@ -4,13 +4,6 @@ import pytest
 from postgkyl.io import geometry as file_geometry
 
 
-def test_gauss_nodes_are_ordered_inside_each_cell():
-  nodes = file_geometry._gauss_nodes(np.array([0.0, 2.0, 4.0]))
-  assert nodes.shape == (4, )
-  assert np.all(np.diff(nodes) > 0.0)
-  assert nodes[0] > 0.0 and nodes[-1] < 4.0
-
-
 def test_geometry_components_support_cartesian_and_rz_layouts():
   mapc2p = {"geometry_type": file_geometry._MAPC2P_IDX}
   values = np.array([[[3.0, 4.0, 2.0], [0.0, 2.0, 5.0]]])

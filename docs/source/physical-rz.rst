@@ -24,6 +24,11 @@ binormal domain covers are exact. When that domain is not a whole fraction of
 the torus, the rest of the plane repeats it, and the copies meet with a jump
 along field lines.
 
+Between Gkeyll's geometry points, flux surfaces follow cubic pieces matching
+the tangents in ``geo_int_dxdz``. ``no_spline=True`` (CLI ``--no_spline``)
+uses straight lines; runs without ``geo_int_dxdz`` fall back to them with a
+notice. ``geo_corn_nodes``, when present, closes both parallel ends.
+
 ``data.map_to_torus_phitheta(x_idx=...)`` (CLI verb ``map_to_torus_phitheta``) samples one
 flux surface the same way over a full toroidal turn, on its (phi, theta) plane.
 For scripts using the former flux-surface API, replace

@@ -10,10 +10,10 @@ import numpy as np
 
 from postgkyl.dg import eval_at_points
 from postgkyl.gdatastate.gdatastate import GDataState
-from postgkyl.numerics.resample import resample_grid
 from postgkyl.numerics.rz import binormal_fraction
 from .geometry import (Geometry, on_data_grid, resolve_geometry,
                        _validate_geometry)
+from ._flux_surfaces import follows_tangents, poloidal_rz, toroidal_angle
 from ._mapping import (
     DEFAULT_NZ_INTERP,
     _component_coefficients,
@@ -51,24 +51,34 @@ def resolve_rz_projection(first: "GDataState",
                           geo: Geometry,
                           *,
                           z_axis: float = 0.0,
-                          nz_interp: int = DEFAULT_NZ_INTERP) -> RzProjection:
+                          nz_interp: int = DEFAULT_NZ_INTERP,
+                          no_spline: bool = False) -> RzProjection:
   """Build an R-Z projection for ``first``'s grid and ``geo``.
 
   Only the computational grid and DG metadata are read from ``first``;
   projection construction never evaluates or selects its field values.
   ``z_axis`` is a vertical geometry offset in meters. A geometry read from
-  file maps on its own grid, onto which ``first``'s grid is placed.
+  file maps on its own grid, onto which ``first``'s grid is placed. Flux
+  surfaces follow the geometry's tangents unless ``no_spline``.
   """
+  return _rz_projection(first,
+                        geo,
+                        z_axis=z_axis,
+                        nz_interp=nz_interp,
+                        spline=follows_tangents(geo, no_spline))
+
+
+def _rz_projection(first: "GDataState", geo: Geometry, *, z_axis: float,
+                   nz_interp: int, spline: bool) -> RzProjection:
+  """Build the R-Z projection, following the tangents if ``spline``."""
   _validate_modal_data(first, "map_to_torus_rz", (2, 3))
   nz_interp = _validate_positive_int(nz_interp, "nz_interp")
   _validate_geometry(geo, first.num_dims)
   geo = on_data_grid(geo, first.grid)
   edges, centers = _interpolation_grid(first)
-  vert_z = geo.vert_z + float(z_axis)
 
   if first.num_dims == 2:
-    r = resample_grid(geo.major_r, geo.coords, edges)
-    z = resample_grid(vert_z, geo.coords, edges)
+    r, z = poloidal_rz(geo, edges[0], edges[1], z_axis=z_axis, spline=spline)
     return RzProjection(num_dims=2,
                         r=r,
                         z=z,
@@ -84,41 +94,15 @@ def resolve_rz_projection(first: "GDataState",
   zf_edges = np.linspace(zn[0], zn[-1], nz_interp * (zn.size - 1) + 1)
   zf = 0.5 * (zf_edges[:-1] + zf_edges[1:])
   # The angle is linear in y, so its values on both binormal edges locate
-  # every angle along y. Edges past the outer geometry nodes extrapolate.
-  phi = np.unwrap(np.unwrap(np.unwrap(geo.phi, axis=2), axis=1), axis=0)
-  ends = resample_grid(phi, geo.coords, [centers[0], yn[[0, -1]], zf])
+  # every angle along y.
+  ends = toroidal_angle(geo, centers[0], yn[[0, -1]], zf, spline=spline)
   phi_lo = ends[:, 0, :]
   span = ends[:, 1, :] - phi_lo
   if not np.all(np.isfinite(span)) or np.any(np.isclose(span, 0.0)):
     raise ValueError(
         "Toroidal geometry has a zero or non-finite binormal angular span.")
 
-  gx, _, gz = geo.coords
-  r2d = geo.major_r[:, 0, :]
-  z2d = vert_z[:, 0, :]
-  gz_rz = gz
-  if geo.corner is not None:
-    corner_coords, corner_r, corner_z = geo.corner
-    if len(corner_coords) != 3:
-      raise ValueError(
-          "Corner geometry must be three-dimensional for 3-D map_to_torus_rz.")
-    cx, cz = corner_coords[0], corner_coords[2]
-    corner_r = corner_r[:, 0, :]
-    corner_z = corner_z[:, 0, :] + float(z_axis)
-    r2d = np.concatenate([
-        np.interp(gx, cx, corner_r[:, 0])[:, None], r2d,
-        np.interp(gx, cx, corner_r[:, -1])[:, None]
-    ],
-                         axis=1)
-    z2d = np.concatenate([
-        np.interp(gx, cx, corner_z[:, 0])[:, None], z2d,
-        np.interp(gx, cx, corner_z[:, -1])[:, None]
-    ],
-                         axis=1)
-    gz_rz = np.concatenate([[cz[0]], gz, [cz[-1]]])
-
-  r = resample_grid(r2d, [gx, gz_rz], [xn, zf_edges])
-  z = resample_grid(z2d, [gx, gz_rz], [xn, zf_edges])
+  r, z = poloidal_rz(geo, xn, zf_edges, z_axis=z_axis, spline=spline)
   return RzProjection(num_dims=3,
                       r=r,
                       z=z,
@@ -202,6 +186,7 @@ def map_to_torus_rz(
     z_axis: float = 0.0,
     phi_tor: float = 0.0,
     nz_interp: int = DEFAULT_NZ_INTERP,
+    no_spline: bool = False,
     comp: int = 0,
     inplace: bool = False,
     tag: str | None = None,
@@ -215,8 +200,9 @@ def map_to_torus_rz(
   repeats; unless it spans a whole fraction of the torus, its copies meet
   along field lines with a jump. A geometry file's own grid defines the
   mapping, even when written by another run on a different computational
-  range: the data's grid is placed on it cell for cell. Geometry is shared
-  by all equation systems.
+  range: the data's grid is placed on it cell for cell. Flux surfaces follow
+  Gkeyll's tangents between geometry points unless ``no_spline``. Geometry
+  is shared by all equation systems.
 
   Args:
     data: Un-interpolated 2-D or 3-D modal DG field.
@@ -229,6 +215,8 @@ def map_to_torus_rz(
     z_axis: Vertical offset in meters, added to geometry Z.
     phi_tor: Toroidal angle in radians for a 3-D slice.
     nz_interp: Positive parallel-direction up-sampling factor for 3-D input.
+    no_spline: Join geometry points with straight lines instead of following
+      Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
     comp: Zero-based physical field component to map.
     inplace: Mutate and return data instead of creating a dataset.
     tag: Optional result tag.
@@ -249,9 +237,10 @@ def map_to_torus_rz(
     projection = resolve_rz_projection(data,
                                        geometry,
                                        z_axis=z_axis,
-                                       nz_interp=nz_interp)
+                                       nz_interp=nz_interp,
+                                       no_spline=no_spline)
   elif (mapc2p is not None or nodes_file is not None or z_axis != 0.0
-        or nz_interp != DEFAULT_NZ_INTERP):
+        or nz_interp != DEFAULT_NZ_INTERP or no_spline):
     raise ValueError(
         "projection cannot be combined with geometry or sampling options; "
         "set them in resolve_rz_projection instead.")
@@ -274,18 +263,19 @@ def map_to_torus_rz(
                       })
 
 
-def rz_projections(
-    datasets,
-    *,
-    mapc2p: str | None = None,
-    nodes_file: str | None = None,
-    z_axis: float = 0.0,
-    nz_interp: int = DEFAULT_NZ_INTERP) -> dict[str | None, RzProjection]:
+def rz_projections(datasets,
+                   *,
+                   mapc2p: str | None = None,
+                   nodes_file: str | None = None,
+                   z_axis: float = 0.0,
+                   nz_interp: int = DEFAULT_NZ_INTERP,
+                   no_spline: bool = False) -> dict[str | None, RzProjection]:
   """Build one reusable R-Z projection per block across fields or frames."""
   return mappings_by_geometry(datasets,
                               partial(resolve_rz_projection,
                                       z_axis=z_axis,
-                                      nz_interp=nz_interp),
+                                      nz_interp=nz_interp,
+                                      no_spline=no_spline),
                               mapc2p=mapc2p,
                               nodes_file=nodes_file)
 

@@ -269,6 +269,8 @@ def test_reusable_mapping_excludes_geometry_and_sampling_overrides(
   for overrides in (options, {"mapc2p": ""}, {"nodes_file": "unused.gkyl"}):
     with pytest.raises(ValueError, match="cannot be combined"):
       getattr(data, verb)(**{keyword: mapping}, **overrides)
+  with pytest.raises(ValueError, match="cannot be combined"):
+    getattr(data, verb)(**{keyword: mapping}, no_spline=True)
 
 
 def test_mapping_callables_have_one_equation_agnostic_public_owner():

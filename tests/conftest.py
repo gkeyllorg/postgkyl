@@ -137,6 +137,57 @@ def _block_gui_popups():
     pass
 
 
+@pytest.fixture
+def gkeyll_like_geometry():
+  """Build ``(field, geometry)`` with R, Z = ``shape(x, z)`` at Gauss points.
+
+  Optional cell corners; ``slope(x, z)`` gives dR/dz, dZ/dz. In 3-D,
+  phi = pi * y + 0.3 * z.
+  """
+  import numpy as np
+  import postgkyl as pg
+
+  def gauss_points(edges):
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    offsets = np.diff(edges) / (2.0 * np.sqrt(3.0))
+    return np.ravel(np.column_stack([centers - offsets, centers + offsets]))
+
+  def build(shape, nx, nz, *, num_dims=3, corner=True, slope=None):
+    edges = [np.linspace(0.0, 1.0, nx + 1)]
+    edges += [np.linspace(0.0, 1.0, 3)] if num_dims == 3 else []
+    edges += [np.linspace(-np.pi, np.pi, nz + 1)]
+    field = pg.GData(ctx={
+        "basis_type": "serendipity",
+        "poly_order": 0,
+        "value_form": "modal"
+    })
+    field.push(edges, np.ones([axis.size - 1 for axis in edges] + [1]))
+
+    def sampled(axes):
+      mesh = np.meshgrid(*axes, indexing="ij")
+      major_r, vert_z = shape(mesh[0], mesh[-1])
+      return major_r, vert_z, (np.pi * mesh[1] +
+                               0.3 * mesh[2] if num_dims == 3 else None)
+
+    points = [gauss_points(axis) for axis in edges]
+    major_r, vert_z, phi = sampled(points)
+    corner_r, corner_z, _ = sampled(edges)
+    derivatives = None
+    if slope is not None:
+      mesh = np.meshgrid(*points, indexing="ij")
+      d_phi = np.full_like(major_r, 0.3) if num_dims == 3 else None
+      derivatives = (*slope(mesh[0], mesh[-1]), d_phi)
+    return field, pg.Geometry(coords=points,
+                              major_r=major_r,
+                              vert_z=vert_z,
+                              phi=phi,
+                              corner=(edges, corner_r,
+                                      corner_z) if corner else None,
+                              parallel_derivatives=derivatives)
+
+  return build
+
+
 @pytest.fixture(autouse=True)
 def _close_matplotlib_figures():
   """Release every pyplot-managed figure after each test."""

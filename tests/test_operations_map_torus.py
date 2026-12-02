@@ -71,6 +71,35 @@ def test_surface_values_and_points_follow_the_analytic_field():
 
 
 @needs_gkeyll
+def test_surface_points_sit_at_the_field_samples(gkeyll_like_geometry):
+  # Exact for a shape cubic along z: points sit at the field samples.
+  def shape(x, z):
+    return 3.0 + x - 0.05 * z**3, z + 0.1 * z**2
+
+  def slope(x, z):
+    return -0.15 * z**2, 1.0 + 0.2 * z
+
+  field, geometry = gkeyll_like_geometry(shape, 3, 4, slope=slope)
+  projection = pg.resolve_torus_projection(field,
+                                           geometry,
+                                           x_idx=(0, -1),
+                                           phi_tor=(0.2, 1.4),
+                                           nphi=3,
+                                           nz_interp=2)
+  xs = (np.arange(3) + 0.5) / 3.0
+  zs = -np.pi + (np.arange(8) + 0.5) * np.pi / 4.0
+  zs = np.append(zs, zs[0])  # The parallel seam closes on the first column.
+  path = _boundary_path([0, 1, 2], np.linspace(0.2, 1.4, 3))
+  x = np.array([xs[row] for row, _ in path])[:, None]
+  phi = np.array([angle for _, angle in path])[:, None]
+  r, vert_z = shape(x, zs)
+  for actual, expected in zip(
+      projection.points,
+      np.broadcast_arrays(r * np.cos(phi), r * np.sin(phi), vert_z)):
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
+
+
+@needs_gkeyll
 def test_caps_are_the_poloidal_projection_at_the_wedge_angles():
   data = pg.load(F3D)
   geometry = pg.resolve_geometry(data.file_name)

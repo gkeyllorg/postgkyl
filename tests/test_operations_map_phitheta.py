@@ -121,7 +121,8 @@ def test_reusable_projection_contracts():
   data = pg.load(F3D)
   geometry = pg.resolve_geometry(F3D)
   with pytest.raises(ValueError, match="no toroidal-angle component"):
-    pg.resolve_phitheta_projection(data, replace(geometry, phi=None))
+    pg.resolve_phitheta_projection(
+        data, replace(geometry, phi=None, parallel_derivatives=None))
 
   projection = pg.resolve_phitheta_projection(data,
                                               geometry,

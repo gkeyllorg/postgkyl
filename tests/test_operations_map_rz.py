@@ -5,13 +5,17 @@ from __future__ import annotations
 from dataclasses import replace
 import os
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
 import postgkyl as pg
 from postgkyl import gpython
 from postgkyl import operations as mapping
+from postgkyl.cli.state import DataSpace
+from postgkyl.numerics.rz import binormal_fraction
 from postgkyl.operations.geometry import resolve_geometry
 
 from generate_test_data import TWISTED_SPANS, twisted_fields
@@ -22,7 +26,11 @@ F1D = os.path.join(
     DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
 F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
 F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
+# Turbulence frame; nodes, corners and tangents added (see test_data/README.md).
 F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+# TCV regression output with tangents (see test_data/README.md).
+F3D_TANGENTS = os.path.join(DATA,
+                            "rt_gk_tcv_iwl_adapt_source_3x2v_p1-ion_M0_0.gkyl")
 GENERATED = Path(DATA) / "generated"
 
 needs_gkeyll = pytest.mark.skipif(
@@ -115,21 +123,19 @@ def test_3d_mapping_pairs_a_geometry_written_on_another_grid_cell_by_cell():
   # This field spans y in +-0.0970 but its geometry file was written on
   # y in +-0.1076 by another run. The geometry's grid defines the mapping, so
   # geometry point k pairs with field point k: the angle the file gives
-  # there, atan2(Y, X), reads the field's interpolated value at point k.
-  # atan2 of the p1-projected X and Y is linear in y only to ~1e-4, which
-  # bounds the agreement; the unpaired grids differ by order one.
+  # there, atan2(Y, X), is read at y point k; unpaired, edge points move ~3
+  # cells. Inner rows (small turn between Gauss points) agree within 0.15.
   data = pg.load(F3D)
   geometry = resolve_geometry(data.file_name)
   np.testing.assert_allclose(geometry.domain[1], (-0.10763, 0.10763), atol=1e-5)
   xyz = pg.load(F3D.replace("elc_M0_5", "geo_int_mapc2p")).interpolate().values
-  values = data.interpolate().values[..., 0]
   projection = mapping.resolve_rz_projection(data, geometry, nz_interp=1)
-  for ix, k, iz in ((0, 3, 0), (20, 40, 10), (60, 17, 5), (95, 62, 31)):
+  num_y = xyz.shape[1]
+  for ix, k, iz in ((0, 3, 0), (10, 60, 20), (23, 5, 31), (16, 58, 9)):
     angle = np.arctan2(xyz[ix, k, iz, 1], xyz[ix, k, iz, 0])
-    mapped = data.map_to_torus_rz(projection=projection, phi_tor=angle)
-    np.testing.assert_allclose(mapped.values[ix, iz, 0],
-                               values[ix, k, iz],
-                               rtol=1e-5)
+    read = num_y * binormal_fraction(angle, projection.phi_lo[ix, iz],
+                                     projection.span[ix, iz]) - 0.5
+    assert abs(read - k) < 0.15, (ix, k, iz, read)
 
 
 @needs_gkeyll
@@ -203,6 +209,277 @@ def test_3d_projection_uses_corner_geometry_when_available():
   with_corner = replace(geometry, corner=(corner_coords, corner_r, corner_z))
   projection = mapping.resolve_rz_projection(data, with_corner, nz_interp=2)
   assert projection.r.shape == projection.z.shape == (97, 65)
+
+
+def _cubic_shape(x, z):
+  """Flux surfaces cubic along z and linear across, x."""
+  return (3.0 + x - 0.05 * z**3 + 0.1 * x * z**2, z - 0.02 * z**3 + 0.3 * x * z)
+
+
+def _cubic_slope(x, z):
+  return -0.15 * z**2 + 0.2 * x * z, 1.0 - 0.06 * z**2 + 0.3 * x
+
+
+def _shaped_surfaces(x, z):
+  """Triangular, elongated flux surfaces of minor radius 0.5 + 0.2 * x."""
+  minor = 0.5 + 0.2 * x
+  return 2.0 + minor * np.cos(z + 0.3 * np.sin(z)), 1.4 * minor * np.sin(z)
+
+
+def _shaped_slope(x, z):
+  minor = 0.5 + 0.2 * x
+  return (-minor * np.sin(z + 0.3 * np.sin(z)) * (1.0 + 0.3 * np.cos(z)),
+          1.4 * minor * np.cos(z))
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("num_dims", [2, 3])
+def test_spline_reproduces_geometry_cubic_along_flux_surfaces(
+    gkeyll_like_geometry, num_dims):
+  # Hermite pieces reproduce a shape cubic along z, linear in x, exactly.
+  field, geometry = gkeyll_like_geometry(_cubic_shape,
+                                         3,
+                                         5,
+                                         num_dims=num_dims,
+                                         slope=_cubic_slope)
+  projection = pg.resolve_rz_projection(field,
+                                        geometry,
+                                        z_axis=0.4,
+                                        nz_interp=3)
+  z = np.linspace(-np.pi, np.pi, 16) if num_dims == 3 else field.grid[-1]
+  r, vert_z = _cubic_shape(*np.meshgrid(field.grid[0], z, indexing="ij"))
+  # Roundoff on values of order ten.
+  np.testing.assert_allclose(projection.r, r, rtol=0, atol=1e-12)
+  np.testing.assert_allclose(projection.z, vert_z + 0.4, rtol=0, atol=1e-12)
+  if num_dims == 3:
+    # phi = pi * y + 0.3 * z, so its lower binormal edge (y = 0) gives 0.3 z.
+    np.testing.assert_allclose(projection.phi_lo,
+                               np.broadcast_to(0.3 * projection.zf,
+                                               projection.phi_lo.shape),
+                               rtol=0,
+                               atol=1e-13)
+    np.testing.assert_allclose(projection.span, np.pi, rtol=0, atol=1e-13)
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("no_spline, order", [(True, 2.0), (False, 4.0)])
+def test_curved_geometry_converges_at_its_order_and_closes_each_surface(
+    gkeyll_like_geometry, no_spline, order):
+  # Straight lines converge at second order, Hermite pieces at fourth.
+
+  def errors(nz, corner):
+    field, geometry = gkeyll_like_geometry(_shaped_surfaces,
+                                           4,
+                                           nz,
+                                           corner=corner,
+                                           slope=_shaped_slope)
+    projection = pg.resolve_rz_projection(field,
+                                          geometry,
+                                          nz_interp=4,
+                                          no_spline=no_spline)
+    r, vert_z = _shaped_surfaces(*np.meshgrid(
+        field.grid[0], np.linspace(-np.pi, np.pi, 4 * nz + 1), indexing="ij"))
+    seam = np.hypot(projection.r[:, 0] - projection.r[:, -1],
+                    projection.z[:, 0] - projection.z[:, -1]).max()
+    return np.hypot(projection.r - r, projection.z - vert_z).max(), seam
+
+  (coarse, seam), (fine, _) = errors(24, True), errors(48, True)
+  assert abs(np.log2(coarse / fine) - order) < 0.3
+  # Corners close each surface; without them the ends leave a gap.
+  assert seam < 1e-14
+  assert errors(24, False)[1] > 1e-6
+
+
+@needs_gkeyll
+def test_tangents_rescale_with_the_geometry_placed_on_another_z_range(
+    gkeyll_like_geometry):
+  # Same geometry on z in [0, 4]: z derivatives must rescale.
+  field, geometry = gkeyll_like_geometry(_cubic_shape, 3, 6, slope=_cubic_slope)
+  stretch = 4.0 / (2.0 * np.pi)
+  coords = list(geometry.coords)
+  coords[2] = (coords[2] + np.pi) * stretch
+  moved = replace(geometry,
+                  coords=coords,
+                  domain=((0.0, 1.0), (0.0, 1.0), (0.0, 4.0)),
+                  corner=None,
+                  parallel_derivatives=tuple(
+                      d / stretch for d in geometry.parallel_derivatives))
+  expected = pg.resolve_rz_projection(field,
+                                      replace(geometry, corner=None),
+                                      nz_interp=3)
+  actual = pg.resolve_rz_projection(field, moved, nz_interp=3)
+  for name in ("r", "z", "phi_lo", "span"):
+    np.testing.assert_allclose(getattr(actual, name),
+                               getattr(expected, name),
+                               rtol=0,
+                               atol=1e-13)
+
+
+@needs_gkeyll
+def test_explicit_geometry_from_another_run_brings_its_own_files():
+  # A Gkeyll-named geometry file brings its own run's corners and tangents.
+  other = F3D_TANGENTS.replace("ion_M0_0", "geo_int_nodes")
+  borrowed = pg.resolve_geometry(F3D, nodes_file=other)
+  own = pg.resolve_geometry(F3D_TANGENTS)
+  for name in ("major_r", "vert_z", "phi"):
+    np.testing.assert_array_equal(getattr(borrowed, name), getattr(own, name))
+  for actual, expected in zip(borrowed.parallel_derivatives,
+                              own.parallel_derivatives):
+    np.testing.assert_array_equal(actual, expected)
+  np.testing.assert_array_equal(borrowed.corner[1], own.corner[1])
+  with warnings.catch_warnings():
+    warnings.simplefilter("error", UserWarning)
+    pg.map_to_torus_rz(pg.load(F3D), nodes_file=other)
+
+
+@needs_gkeyll
+def test_tangents_on_another_grid_are_unusable_not_fatal(tmp_path):
+  # Tangents on another grid: fall back with a notice; no_spline is silent.
+  for name in ("ion_M0_0", "geo_int_nodes"):
+    (tmp_path / f"run-{name}.gkyl").write_bytes(
+        Path(F3D_TANGENTS.replace("ion_M0_0", name)).read_bytes())
+  (tmp_path / "run-geo_int_dxdz.gkyl").write_bytes(
+      Path(F3D.replace("elc_M0_5", "geo_int_dxdz")).read_bytes())
+  data = pg.load(str(tmp_path / "run-ion_M0_0.gkyl"))
+  assert pg.resolve_geometry(data.file_name).parallel_derivatives is None
+  with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
+    pg.map_to_torus_rz(data)
+  with warnings.catch_warnings():
+    warnings.simplefilter("error", UserWarning)
+    pg.map_to_torus_rz(data, no_spline=True)
+
+
+@needs_gkeyll
+def test_missing_tangents_fall_back_to_straight_lines_and_say_so(
+    gkeyll_like_geometry):
+  field, geometry = gkeyll_like_geometry(_cubic_shape, 3, 5)
+  with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
+    fallback = pg.resolve_rz_projection(field, geometry)
+  straight = pg.resolve_rz_projection(field, geometry, no_spline=True)
+  np.testing.assert_array_equal(fallback.r, straight.r)
+  np.testing.assert_array_equal(fallback.phi_lo, straight.phi_lo)
+  # The torus decides once, so it says so once.
+  with pytest.warns(UserWarning, match="geo_int_dxdz") as notices:
+    pg.resolve_torus_projection(field, geometry, x_idx=(0, -1), nphi=2)
+  assert len(notices) == 1
+  with pytest.warns(UserWarning, match="geo_int_dxdz"):
+    pg.map_to_torus_rz(pg.load(F2D))
+
+
+@needs_gkeyll
+def test_modal_geometry_is_read_at_its_exact_points():
+  # geo_int_mapc2p is exact at the Gauss points geo_int_nodes stores.
+  nodes = pg.resolve_geometry(F3D_TANGENTS)
+  modal = pg.resolve_geometry(F3D_TANGENTS, mapc2p="")
+  for actual, expected in zip(modal.coords, nodes.coords):
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-15)
+  for name in ("major_r", "vert_z", "phi"):
+    np.testing.assert_allclose(getattr(modal, name),
+                               getattr(nodes, name),
+                               rtol=0,
+                               atol=1e-13)
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("path, d_r_atol, d_z_atol", [
+    (F3D_TANGENTS, 2e-3, 2e-5),
+    (F3D, 2e-4, 2e-6),
+])
+def test_tangents_follow_the_analytic_miller_surfaces(path, d_r_atol, d_z_atol):
+  # Analytic Miller map of the regression input:
+  # R = R_axis - a_shift r^2 / (2 R_axis) + r cos(z + asin(delta) sin z),
+  # Z = kappa r sin z, r = x + a_mid - x_inner.
+  a_shift, r_axis, r_lcfs, x_inner, kappa, delta = (0.5, 0.8867856264,
+                                                    1.0870056099999, 0.04, 1.4,
+                                                    -0.38)
+  a_mid = r_axis / a_shift - np.sqrt(
+      r_axis * (r_axis - 2 * a_shift * r_lcfs + 2 * a_shift * r_axis)) / a_shift
+  geometry = pg.resolve_geometry(path)
+  x, _, z = np.meshgrid(*geometry.coords, indexing="ij")
+  minor, eta = x + a_mid - x_inner, np.arcsin(delta)
+  np.testing.assert_allclose(geometry.major_r,
+                             r_axis - a_shift * minor**2 / (2 * r_axis) +
+                             minor * np.cos(z + eta * np.sin(z)),
+                             rtol=0,
+                             atol=1e-14)
+  d_r, d_z, d_phi = geometry.parallel_derivatives
+  # Gkeyll's finite-difference tangents: ~2e-3 (dR/dz) at 4 cells, falling
+  # as the cell squared.
+  np.testing.assert_allclose(d_r,
+                             -minor * np.sin(z + eta * np.sin(z)) *
+                             (1.0 + eta * np.cos(z)),
+                             rtol=0,
+                             atol=d_r_atol)
+  np.testing.assert_allclose(d_z,
+                             kappa * minor * np.cos(z),
+                             rtol=0,
+                             atol=d_z_atol)
+  assert d_phi.shape == geometry.phi.shape
+
+
+@needs_gkeyll
+def test_turbulence_file_maps_alike_from_its_shipped_and_added_geometry():
+  # The added 4-y-cell geometry maps this field like its shipped map.
+  data = pg.load(F3D)
+  nodes = pg.resolve_geometry(F3D)
+  modal = pg.resolve_geometry(F3D, mapc2p="")
+  assert (nodes.coords[1].size, modal.coords[1].size) == (8, 64)
+  for no_spline in (True, False):
+    expected = pg.resolve_rz_projection(data, modal, no_spline=no_spline)
+    actual = pg.resolve_rz_projection(data, nodes, no_spline=no_spline)
+    for name in ("r", "z", "phi_lo", "span"):
+      np.testing.assert_allclose(getattr(actual, name),
+                                 getattr(expected, name),
+                                 rtol=0,
+                                 atol=1e-12)
+
+
+@needs_gkeyll
+def test_cli_no_spline_flag_matches_the_api():
+  from postgkyl.cli.app import COMMANDS
+
+  data = pg.load(F3D_TANGENTS)
+  expected = pg.map_to_torus_rz(data, nz_interp=2, no_spline=True)
+  command = next(c for c in COMMANDS if c.name == "map_to_torus_rz")
+  space = DataSpace(datasets=[data])
+  result = CliRunner().invoke(command, ["--no_spline", "--nz_interp", "2"],
+                              obj=space)
+  assert result.exit_code == 0, result.output
+  for actual, reference in zip(space.datasets[0].grid, expected.grid):
+    np.testing.assert_array_equal(actual, reference)
+  np.testing.assert_array_equal(space.datasets[0].values, expected.values)
+  # Following the tangents is the default and places the plane differently.
+  curved = pg.map_to_torus_rz(data, nz_interp=2)
+  assert not np.allclose(curved.grid[0], expected.grid[0])
+
+
+@needs_gkeyll
+def test_cli_says_in_one_line_when_tangents_are_missing(monkeypatch):
+  from postgkyl.cli import app
+
+  # pytest records the notice, so check the CLI's format directly.
+  python_format = warnings.formatwarning
+  entered = []
+  one_line = app._one_line_warnings
+
+  def spy():
+    entered.append(True)
+    return one_line()
+
+  monkeypatch.setattr(app, "_one_line_warnings", spy)
+  with pytest.warns(UserWarning,
+                    match="Geometry tangents unavailable") as notices:
+    result = CliRunner().invoke(app.cli, [F2D, "map_to_torus_rz"])
+  assert result.exit_code == 0, result.output
+  assert entered and warnings.formatwarning is python_format
+  notice = notices[0]
+  with one_line() as format_warning:
+    assert format_warning(notice.message, notice.category, notice.filename,
+                          notice.lineno) == f"Warning: {notice.message}\n"
+    # Other warnings keep Python's format.
+    assert "elsewhere.py:3" in format_warning("x", UserWarning, "/elsewhere.py",
+                                              3)
+  assert warnings.formatwarning is python_format
 
 
 @needs_gkeyll
