@@ -26,11 +26,11 @@ F1D = os.path.join(
     DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
 F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
 F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
-# Turbulence frame; nodes, corners and tangents added (see test_data/README.md).
+# TCV turbulence frame; nodes, corners and tangents from the TCV regression
+# input rerun on its x-z grid.
 F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
-# TCV regression output with tangents (see test_data/README.md).
-F3D_TANGENTS = os.path.join(DATA,
-                            "rt_gk_tcv_iwl_adapt_source_3x2v_p1-ion_M0_0.gkyl")
+# ASDEX frame on open field lines, with modal geometry, corners and tangents.
+F3D_OPEN = os.path.join(DATA, "gk_bgk_im_asdex_33292_high3_3x2v_p1-elc_M0_1.gkyl")
 GENERATED = Path(DATA) / "generated"
 
 needs_gkeyll = pytest.mark.skipif(
@@ -316,11 +316,15 @@ def test_tangents_rescale_with_the_geometry_placed_on_another_z_range(
 
 
 @needs_gkeyll
-def test_explicit_geometry_from_another_run_brings_its_own_files():
+@pytest.mark.parametrize("field, option, other", [
+    (F3D_OPEN, "nodes_file", F3D.replace("elc_M0_5", "geo_int_nodes")),
+    (F3D, "mapc2p", F3D_OPEN.replace("elc_M0_1", "geo_int_mapc2p")),
+])
+def test_explicit_geometry_from_another_run_brings_its_own_files(
+    field, option, other):
   # A Gkeyll-named geometry file brings its own run's corners and tangents.
-  other = F3D_TANGENTS.replace("ion_M0_0", "geo_int_nodes")
-  borrowed = pg.resolve_geometry(F3D, nodes_file=other)
-  own = pg.resolve_geometry(F3D_TANGENTS)
+  borrowed = pg.resolve_geometry(field, **{option: other})
+  own = pg.resolve_geometry(other)
   for name in ("major_r", "vert_z", "phi"):
     np.testing.assert_array_equal(getattr(borrowed, name), getattr(own, name))
   for actual, expected in zip(borrowed.parallel_derivatives,
@@ -329,18 +333,18 @@ def test_explicit_geometry_from_another_run_brings_its_own_files():
   np.testing.assert_array_equal(borrowed.corner[1], own.corner[1])
   with warnings.catch_warnings():
     warnings.simplefilter("error", UserWarning)
-    pg.map_to_torus_rz(pg.load(F3D), nodes_file=other)
+    pg.map_to_torus_rz(pg.load(field), **{option: other})
 
 
 @needs_gkeyll
 def test_tangents_on_another_grid_are_unusable_not_fatal(tmp_path):
   # Tangents on another grid: fall back with a notice; no_spline is silent.
-  for name in ("ion_M0_0", "geo_int_nodes"):
+  for name in ("elc_M0_1", "geo_int_mapc2p"):
     (tmp_path / f"run-{name}.gkyl").write_bytes(
-        Path(F3D_TANGENTS.replace("ion_M0_0", name)).read_bytes())
+        Path(F3D_OPEN.replace("elc_M0_1", name)).read_bytes())
   (tmp_path / "run-geo_int_dxdz.gkyl").write_bytes(
       Path(F3D.replace("elc_M0_5", "geo_int_dxdz")).read_bytes())
-  data = pg.load(str(tmp_path / "run-ion_M0_0.gkyl"))
+  data = pg.load(str(tmp_path / "run-elc_M0_1.gkyl"))
   assert pg.resolve_geometry(data.file_name).parallel_derivatives is None
   with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
     pg.map_to_torus_rz(data)
@@ -367,25 +371,7 @@ def test_missing_tangents_fall_back_to_straight_lines_and_say_so(
 
 
 @needs_gkeyll
-def test_modal_geometry_is_read_at_its_exact_points():
-  # geo_int_mapc2p is exact at the Gauss points geo_int_nodes stores.
-  nodes = pg.resolve_geometry(F3D_TANGENTS)
-  modal = pg.resolve_geometry(F3D_TANGENTS, mapc2p="")
-  for actual, expected in zip(modal.coords, nodes.coords):
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-15)
-  for name in ("major_r", "vert_z", "phi"):
-    np.testing.assert_allclose(getattr(modal, name),
-                               getattr(nodes, name),
-                               rtol=0,
-                               atol=1e-13)
-
-
-@needs_gkeyll
-@pytest.mark.parametrize("path, d_r_atol, d_z_atol", [
-    (F3D_TANGENTS, 2e-3, 2e-5),
-    (F3D, 2e-4, 2e-6),
-])
-def test_tangents_follow_the_analytic_miller_surfaces(path, d_r_atol, d_z_atol):
+def test_tangents_follow_the_analytic_miller_surfaces():
   # Analytic Miller map of the regression input:
   # R = R_axis - a_shift r^2 / (2 R_axis) + r cos(z + asin(delta) sin z),
   # Z = kappa r sin z, r = x + a_mid - x_inner.
@@ -394,7 +380,7 @@ def test_tangents_follow_the_analytic_miller_surfaces(path, d_r_atol, d_z_atol):
                                                     -0.38)
   a_mid = r_axis / a_shift - np.sqrt(
       r_axis * (r_axis - 2 * a_shift * r_lcfs + 2 * a_shift * r_axis)) / a_shift
-  geometry = pg.resolve_geometry(path)
+  geometry = pg.resolve_geometry(F3D)
   x, _, z = np.meshgrid(*geometry.coords, indexing="ij")
   minor, eta = x + a_mid - x_inner, np.arcsin(delta)
   np.testing.assert_allclose(geometry.major_r,
@@ -403,27 +389,37 @@ def test_tangents_follow_the_analytic_miller_surfaces(path, d_r_atol, d_z_atol):
                              rtol=0,
                              atol=1e-14)
   d_r, d_z, d_phi = geometry.parallel_derivatives
-  # Gkeyll's finite-difference tangents: ~2e-3 (dR/dz) at 4 cells, falling
-  # as the cell squared.
+  # Gkeyll's tangents are finite differences: ~1e-4 in dR/dz at 16 cells.
   np.testing.assert_allclose(d_r,
                              -minor * np.sin(z + eta * np.sin(z)) *
                              (1.0 + eta * np.cos(z)),
                              rtol=0,
-                             atol=d_r_atol)
+                             atol=2e-4)
   np.testing.assert_allclose(d_z,
                              kappa * minor * np.cos(z),
                              rtol=0,
-                             atol=d_z_atol)
+                             atol=2e-6)
   assert d_phi.shape == geometry.phi.shape
 
 
 @needs_gkeyll
-def test_turbulence_file_maps_alike_from_its_shipped_and_added_geometry():
-  # The added 4-y-cell geometry maps this field like its shipped map.
+def test_modal_geometry_is_read_at_the_nodes_and_maps_alike():
+  # geo_int_mapc2p is exact at the Gauss points geo_int_nodes stores, so the
+  # added 4-y-cell nodes map this field like its shipped modal map.
   data = pg.load(F3D)
   nodes = pg.resolve_geometry(F3D)
   modal = pg.resolve_geometry(F3D, mapc2p="")
   assert (nodes.coords[1].size, modal.coords[1].size) == (8, 64)
+  for axis in (0, 2):
+    np.testing.assert_array_equal(modal.coords[axis], nodes.coords[axis])
+  # R and Z do not vary along y.
+  for name in ("major_r", "vert_z"):
+    np.testing.assert_allclose(getattr(modal, name),
+                               np.broadcast_to(
+                                   getattr(nodes, name)[:, :1],
+                                   getattr(modal, name).shape),
+                               rtol=0,
+                               atol=1e-14)
   for no_spline in (True, False):
     expected = pg.resolve_rz_projection(data, modal, no_spline=no_spline)
     actual = pg.resolve_rz_projection(data, nodes, no_spline=no_spline)
@@ -438,7 +434,7 @@ def test_turbulence_file_maps_alike_from_its_shipped_and_added_geometry():
 def test_cli_no_spline_flag_matches_the_api():
   from postgkyl.cli.app import COMMANDS
 
-  data = pg.load(F3D_TANGENTS)
+  data = pg.load(F3D_OPEN)
   expected = pg.map_to_torus_rz(data, nz_interp=2, no_spline=True)
   command = next(c for c in COMMANDS if c.name == "map_to_torus_rz")
   space = DataSpace(datasets=[data])
