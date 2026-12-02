@@ -603,6 +603,37 @@ The labels brought a new symbol, ∇, which no theme font has: Viewer Symbols wa
 characters), and `--parts fonts` passes again. `--parts sidebar,discover,themes,fonts,picks,liveplot --browser` pass
 apart from liveplot's heat-burst check, which needs the Perlmutter runs (it failed before too).
 
+## Zooming the poloidal plane (2026-12-02)
+The movie's poloidal plane zooms with the gestures of the tabs' plotly charts: **drag a box** on it to zoom into that
+box, **Shift-drag** to pan, and **double-click** (or the **reset zoom** button at the right end of its title) for the
+view chosen in the sidebar again. The box is fitted to the plot area with R and Z on one scale, as every view is, so
+the plane shows at least the box. The title says *zoomed*; the axes' values follow. A click that moves less than 5 px
+is still a click: it probes a cell. While zoomed, the probe waits 0.3 s to tell a click from the first half of a
+double-click, so a double-click never probes. The zoom goes no further than 1000 times the view's box.
+
+**What follows the zoom.** Everything the plane draws: the cells, the lines over them, the device picture and the
+drift arrows, which spread over the zoomed box as over any view (about 120, 12 to 22 px apart). The arrows' key in a
+zoomed box is the kernel's, by the same rule as each view's: `viewer_plots.key_speed`, the median speed in the box
+with each cell weighted by its area there, now one function that `drift_layer` calls for the sidebar's views. The page
+asks for it once a zoom or a pan ends (`Movie._page_asks`, `movie_widget.drift_key`); until the answer comes, about
+0.1 s, the arrows use the view's key. Without it, a box at the outboard midplane of run E kept the whole domain's
+2 km/s, and most of its arrows were capped at 2.5 keys; its own key is 10 km/s.
+
+**What keeps it.** A new movie made by a change in the sidebar (another quantity, *show*, colour scale, the frames
+played) keeps the zoom, kept in this tab's sessionStorage as the player's options are: for the same view, with the same
+box (`gkv-rz-zoom`). Another view chosen in the sidebar, the half domain shown whole or another simulation's geometry
+show the view whole. The zoom is the page's alone: the static figure, the figure export and the MP4 draw the sidebar's
+view.
+
+Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of 11, on run E with E×B arrows:
+- the key the kernel gives a box is each view's own key for that view's box, and none without arrows;
+- in the page, with real mouse events about a cell's centre: a dragged 60 × 40 px box is the box shown (to 1e-7 m),
+  with the reset button and no probe; the arrows use the kernel's key for that box (10 km/s; whole domain 2 km/s);
+- Shift-drag pans by the drag; zoomed, a click on a cell still probes it;
+- a new movie (*show* changed in the sidebar) keeps the zoom;
+- a double-click shows the sidebar's view again and probes nothing; so does the reset button;
+- another view chosen in the sidebar is shown whole.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -656,7 +687,8 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   indices, 0.1-0.6 MB for these runs) and drawn on canvases at 2-60 frames/s, with no kernel round trips and so no
   fading. One colour scale over the frames it plays. Space: play / pause; arrows: step; loop; "interpolate" blends
   neighbouring frames for display only (labelled on the page). A click on a cell probes it (outlined in every
-  panel); a click on the space-time strip probes that cell and moves to that time. The open tab's charts follow it
+  panel); a click on the space-time strip probes that cell and moves to that time. A box dragged on the poloidal plane
+  zooms into it (Zooming the poloidal plane, above). The open tab's charts follow it
   as it plays (below); the notebook (tiles, slider, every tab redrawn) follows when playback pauses or on a scrub,
   step or click.
   Quantities: n, T, T_par, T_perp, u_par per species, ion Mach number, φ, q_par (total) and q_perp, the part of

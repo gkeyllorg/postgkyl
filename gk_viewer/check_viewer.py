@@ -78,9 +78,12 @@
     dropdowns for the choices of one of a few; the logo black on light pages and white on dark ones; --browser: the
     run drawn over another under the run; the movie's bar floating at the bottom of the window once the page scrolls
     past it, and back in its place.
+19. (2026-12-02) zoom (part_zoom, on this data directory's newest run with drifts): the key the kernel gives a box
+    zoomed into is each view's own for its box; --browser: drag a box on the poloidal plane, Shift-drag, click,
+    double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, browser, layout,
-liveplot, picks).
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, browser,
+layout, liveplot, picks).
 Exit status: the number of failures.
 """
 import argparse
@@ -4273,10 +4276,10 @@ def part_drifts(chrome=None, shots=None):
       'frame': str(ks[-1])
   })
   w = d['movie'].widget.drifts
-  # the page's ask for a drift's arrays (Movie._drift_asked): the reply, each cell at each frame the movie plays
+  # the page's ask for a drift's arrays (Movie._page_asks): the reply, each cell at each frame the movie plays
   sent = []
   d['movie'].widget.send = lambda msg, *a, **kw: sent.append(msg)
-  d['movie'].widget._drift_asked(None, {
+  d['movie'].widget._page_asks(None, {
       'kind': 'drift',
       'tags': ['ExB', 'nope']
   }, [])
@@ -4366,6 +4369,272 @@ def part_drifts(chrome=None, shots=None):
       both[0] > 20 and '∇B' in both[1] and 'E×B' in both[1] and both[2] is True,
       f'grad B added in the sidebar: the arrows of the sum ({both[0]} arrows, {both[1]!r}), the species dropdown '
       f'shown ({both[2]})')
+
+
+# ---------------------------------------------------------------------------- zooming the poloidal plane (12-02)
+async def _mouse(c, kind, x, y, **kw):
+  await c.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, **kw)
+
+
+async def _drag(c, p0, p1, shift=False, steps=8):
+  """A real drag with the left button from p0 to p1 (page px), Shift held for shift."""
+  mod = 8 if shift else 0
+  await _mouse(c, 'mouseMoved', *p0, modifiers=mod)
+  await _mouse(c,
+               'mousePressed',
+               *p0,
+               button='left',
+               buttons=1,
+               clickCount=1,
+               modifiers=mod)
+  for k in range(1, steps + 1):
+    await _mouse(c,
+                 'mouseMoved',
+                 p0[0] + (p1[0] - p0[0]) * k / steps,
+                 p0[1] + (p1[1] - p0[1]) * k / steps,
+                 button='left',
+                 buttons=1,
+                 modifiers=mod)
+    await asyncio.sleep(0.03)
+  await _mouse(c,
+               'mouseReleased',
+               *p1,
+               button='left',
+               clickCount=1,
+               modifiers=mod)
+  await asyncio.sleep(0.6)
+
+
+async def _clicks(c, p, n):
+  """n clicks at p (page px) as one: a double-click for 2."""
+  for k in range(1, n + 1):
+    await _mouse(c, 'mousePressed', *p, button='left', buttons=1, clickCount=k)
+    await _mouse(c, 'mouseReleased', *p, button='left', clickCount=k)
+  await asyncio.sleep(0.8)
+
+
+async def _drive_zoom(url, dbg, cell, shots):
+  """The page's poloidal plane zoomed, panned, clicked and reset with real mouse events around cell (R, Z), a cell's
+  centre: what the movie shows after each step (state) and the boxes the steps should give (want)."""
+  movie = "__deep('.gkv-movie')[0]"
+  rz = f'{movie}.__rz'
+  out = {}
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(
+        f'{movie} && {movie}.__rz && +({movie}.dataset.draws || 0) > 0', 600)
+    await c.strict(
+        f"{movie}.querySelector('canvas.rz').scrollIntoView({{block: 'center'}})"
+    )
+    await asyncio.sleep(0.5)
+
+    async def page(
+        R, Z
+    ):  # the page px of (R, Z), and the metres per px there, once the plane is what is there
+      # (just after a scroll or a new movie the page's hit test can still find what was there before: events go to it)
+      await c.until(
+          f"(p => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
+          f"x = r.left + p[0] / d, y = r.top + p[1] / d, h = document.elementFromPoint(x, y); "
+          f"return !!h && h.shadowRoot && h.shadowRoot.elementFromPoint(x, y) === "
+          f"{movie}.querySelector('canvas.rz'); }})({rz}.px({R}, {Z}))", 60)
+      return await c.strict(
+          f"(() => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
+          f"p = {rz}.px({R}, {Z}), q = {rz}.px({R} + 1, {Z}); "
+          f"return [r.left + p[0] / d, r.top + p[1] / d, d / (q[0] - p[0])]; }})()"
+      )
+
+    async def state():
+      return await c.strict(
+          f"({{ box: {rz}.box(), zoomed: {rz}.zoomed(), view: {rz}.view(), render: +{movie}.dataset.render, "
+          f"reset: !{movie}.querySelector('.unzoom').hidden, key: {movie}.dataset.key, arrows: +{movie}.dataset.arrows, "
+          f"probe: {movie}.querySelector('.gkv-cmd').classList.contains('on') }})"
+      )
+
+    async def canvas(name):
+      if shots:
+        png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+        with open(os.path.join(shots, f'zoom_{name}.png'), 'wb') as f:
+          f.write(base64.b64decode(png.split(',', 1)[1]))
+
+    async def choose(
+        has, take
+    ):  # the sidebar's dropdown with an option has: take another (its text)
+      await c.strict(
+          "(s => { const o = [...s.options].find(x => x.textContent.trim() === %s); s.value = o.value; "
+          "s.dispatchEvent(new Event('change', {bubbles: true})); })(__deep('select').find(e => "
+          "[...e.options].some(x => x.textContent.trim() === %s)))" %
+          (json.dumps(take), json.dumps(has)))
+
+    async def rebuilt(before):  # a new movie drawn after a sidebar change
+      await c.until(
+          f'{movie} && +{movie}.dataset.render > {before} && +({movie}.dataset.draws || 0) > 0',
+          600)
+      await c.js(
+          f"{movie}.querySelector('canvas.rz').scrollIntoView({{block: 'center'}})"
+      )
+      await asyncio.sleep(0.5)
+
+    R, Z = cell
+    out['start'] = await state()
+    x, y, m = await page(R, Z)
+    # a box 60 px across, 40 px high about the cell: the box shown is that box (fitted, R and Z on one scale)
+    await _drag(c, (x - 30, y - 20), (x + 30, y + 20))
+    await asyncio.sleep(1)  # the zoomed box's key from the kernel
+    out['zoom'] = await state()
+    out['zoom_want'] = [R - 30 * m, R + 30 * m, Z - 20 * m, Z + 20 * m, m]
+    await canvas('drag')
+    # Shift-drag 40 px right and 30 px up: the box moves 40 px left and 30 px down
+    x, y, m = await page(R, Z)
+    b = out['zoom']['box']
+    await _drag(c, (x, y), (x + 40, y - 30), shift=True)
+    out['pan'] = await state()
+    out['pan_want'] = [
+        b[0] - 40 * m, b[1] - 40 * m, b[2] - 30 * m, b[3] - 30 * m, m
+    ]
+    await canvas('pan')
+    # zoomed, a click on the cell still probes it (after the wait for a double-click); Esc lets it go
+    x, y, _ = await page(R, Z)
+    await _clicks(c, (x, y), 1)
+    out['click'] = await state()
+    for kind in ('keyDown', 'keyUp'):
+      await c.call('Input.dispatchKeyEvent',
+                   type=kind,
+                   key='Escape',
+                   code='Escape',
+                   windowsVirtualKeyCode=27)
+    await asyncio.sleep(0.5)
+    out['escaped'] = await state()
+    # another choice in the sidebar (show: value) makes a new movie: it keeps the zoom
+    await choose('change since the first frame', 'value')
+    await rebuilt(out['escaped']['render'])
+    out['kept'] = await state()
+    # a double-click on the plane: the sidebar's view again, no probe
+    x, y, _ = await page(R, Z)
+    await _clicks(c, (x, y), 2)
+    out['dblclick'] = await state()
+    # zoomed again, the reset button: the sidebar's view again
+    x, y, _ = await page(R, Z)
+    await _drag(c, (x - 30, y - 20), (x + 30, y + 20))
+    out['zoom2'] = await state()
+    await c.press(f"{movie}.querySelector('.unzoom')")
+    await asyncio.sleep(0.8)
+    out['button'] = await state()
+    # zoomed again, then another view chosen in the sidebar: that view, not zoomed
+    x, y, _ = await page(R, Z)
+    await _drag(c, (x - 30, y - 20), (x + 30, y + 20))
+    views = await c.strict(
+        "[...__deep('select').find(e => [...e.options].some(x => x.textContent.trim() === 'whole domain'))"
+        ".options].map(o => o.textContent.trim())")
+    other = next((v for v in views if v != 'whole domain'), None)
+    out['other'] = other
+    if other:
+      before = (await state())['render']
+      await choose('whole domain', other)
+      await rebuilt(before)
+      out['view'] = await state()
+      await canvas('other_view')
+  return out
+
+
+def part_zoom(chrome=None, shots=None):
+  """Zooming the poloidal plane (2026-12-02), with the gestures of the tabs' plotly charts, on this data directory's
+  newest run (with the drifts in its equations), E x B arrows drawn: the key the kernel gives a box zoomed into
+  (movie_widget.drift_key) is each view's own key for its box (one rule, viewer_plots.key_speed). --browser: the page
+  driven with real mouse events about one cell's centre: a box dragged on the plane is the box shown (fitted to the
+  plot area, R and Z on one scale), the title's reset button out, no cell probed, arrows drawn with the kernel's key
+  for that box; Shift-drag pans it by the drag; zoomed, a click on the cell still probes it; a new movie made by
+  another choice in the sidebar keeps the zoom; a double-click shows the sidebar's view again, probing nothing; so
+  does the reset button; another view chosen in the sidebar is shown whole."""
+  import movie_widget as mm
+  import viewer_plots as vp
+  lab, run = _drift_run()
+  check(
+      run is not None,
+      f'the zoom: a multiblock run with frames here ({lab} / {run and run.name})'
+  )
+  if run is None:
+    return
+  launch = {
+      'sim': lab,
+      'run': run.name,
+      'zoom': 'whole domain',
+      'mode': 'change',
+      'drifts': 'ExB'
+  }
+  d, built = headless(launch)
+  layer = d['drift_layer']
+  boxes = {z: b for z, b in vp.zoom_boxes(run).items() if b is not None}
+  keys = {z: mm.drift_key(layer, b)['key'] for z, b in boxes.items()}
+  check(
+      layer is not None and all(v == 'ok' for v in built.values())
+      and all(keys[z] == [layer.speed(z),
+                          vp.speed_text(layer.speed(z))] for z in boxes)
+      and mm.drift_key(None, boxes['whole domain'])['key'] is None,
+      f'the key the kernel gives a box zoomed into is each view\'s own for its box: {keys}; none without arrows'
+  )
+  if chrome is None:
+    return
+  # the middle cell of the block with the most cells
+  b = max(range(run.nb),
+          key=lambda k: np.prod(np.array(run.nodes[k].shape[:2]) - 1))
+  nd = run.nodes[b]
+  i, j = (nd.shape[0] - 1) // 2, (nd.shape[1] - 1) // 2
+  cell = [float(v) for v in nd[i:i + 2, j:j + 2].reshape(-1, 2).mean(axis=0)]
+  with served(chrome, [w for k, v in launch.items()
+                       for w in (f'--{k}', v)]) as (url, dbg):
+    check(url is not None, 'the zoom: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_zoom(url, dbg, cell, shots))
+
+  def near(
+      box,
+      want,
+      px=1.5):  # the boxes the same to px pixels (want's last: metres per px)
+    return box is not None and all(
+        abs(a - w) <= px * want[4] for a, w in zip(box, want[:4]))
+
+  s0, z, p = r.get('start') or {}, r.get('zoom') or {}, r.get('pan') or {}
+  check(
+      s0.get('zoomed') is False and z.get('zoomed') is True
+      and z.get('reset') is True and not z.get('probe')
+      and near(z.get('box'), r['zoom_want']),
+      f'a box dragged on the poloidal plane is the box shown, the reset button out, no probe: {z.get("box")} for '
+      f'{r.get("zoom_want", [])[:4]} (from {s0.get("box")})')
+  want = mm.drift_key(layer, z['box'])['key'] if z.get('box') else None
+  check(
+      want is not None and z.get('key') == want[1] and z.get('arrows', 0) > 20,
+      f'zoomed, the arrows ({z.get("arrows")}) are drawn with the kernel\'s key for the box: {z.get("key")!r} '
+      f'({want and want[1]!r}; the whole domain\'s {s0.get("key")!r})')
+  check(
+      p.get('zoomed') is True and near(p.get('box'), r['pan_want']),
+      f'Shift-drag pans it by the drag: {p.get("box")} for {r.get("pan_want", [])[:4]}'
+  )
+  check((r.get('click') or {}).get('probe') is True
+        and (r.get('escaped') or {}).get('probe') is False,
+        'zoomed, a click on a cell still probes it (Esc lets it go)')
+  k = r.get('kept') or {}
+  check(
+      k.get('render', 0) > (r.get('escaped') or {}).get('render', 0)
+      and k.get('zoomed') is True and k.get('box') == p.get('box'),
+      f'a new movie (another choice of show in the sidebar) keeps the zoom: render {k.get("render")}, {k.get("box")}'
+  )
+  d, bt = r.get('dblclick') or {}, r.get('button') or {}
+  check(
+      d.get('zoomed') is False and d.get('reset') is False
+      and d.get('box') == s0.get('box') and not d.get('probe'),
+      f'a double-click shows the sidebar\'s view again ({d.get("box")}), probing nothing'
+  )
+  check((r.get('zoom2') or {}).get('zoomed') is True
+        and bt.get('zoomed') is False and bt.get('box') == s0.get('box'),
+        'the reset button shows the sidebar\'s view again')
+  v = r.get('view') or {}
+  check(
+      r.get('other') is not None and v.get('view') == r.get('other')
+      and v.get('zoomed') is False,
+      f'another view chosen in the sidebar ({r.get("other")!r}) is shown whole: {v.get("view")!r}, zoomed '
+      f'{v.get("zoomed")}')
 
 
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
@@ -5348,6 +5617,7 @@ if __name__ == '__main__':
       'discover': part_discover,
       'sidebar': lambda: part_sidebar(a.browser, a.shots),
       'drifts': lambda: part_drifts(a.browser, a.shots),
+      'zoom': lambda: part_zoom(a.browser, a.shots),
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),

@@ -1132,9 +1132,9 @@ def _(layers_shown, mm, movie):
 
 
 @app.cell
-def _(drift_layer, mm, movie, movie_frames, run):
+def _(drift_layer, movie, movie_frames):
   # the drift arrows over the movie's cells, set on the widget: a choice redraws it, no rebuild
-  movie.widget.drifts = mm.drift_view(run, drift_layer, movie_frames)
+  movie.widget.show_drifts(drift_layer, movie_frames)
   return
 
 

@@ -1041,13 +1041,25 @@ def arrow_spacing(area_px):
 
 
 @dataclass(frozen=True)
+class DriftSpeeds:
+  """What a drift's key is chosen from: the drawn cells' speeds sp (frames, cells) in m/s over a movie's frames, and
+    each cell's bounding box lo, hi (cells, 2) and area (cells,) in the plane, metres."""
+  sp: np.ndarray
+  lo: np.ndarray
+  hi: np.ndarray
+  area: np.ndarray
+
+
+@dataclass(frozen=True)
 class DriftLayer:
   """The arrows the poloidal plane draws of a sum of drifts: postgkyl's cell averages (gkview.DriftCells), an arrow
     per cell (thinned to one per DRIFT_BIN square), its length proportional to the speed; speeds: each view's (a key
-    of zoom_boxes) key arrow in m/s, one for a movie's frames; label: what they are."""
+    of zoom_boxes) key arrow in m/s, one for a movie's frames; label: what they are; shown: the speeds the keys come
+    from (a box zoomed into on the page takes its key from them too: key_speed)."""
   cells: object
   speeds: dict
   label: str
+  shown: DriftSpeeds
 
   def speed(self, zoom):
     """The key arrow's speed (m/s) in the view zoom (the whole domain's for a view it has none of)."""
@@ -1081,12 +1093,35 @@ def _cell_shapes(run, shown):
   return cells, polys, lo, hi, area
 
 
+def _box_share(lo, hi, box):
+  """Each cell's share in box (R0, R1, Z0, Z1): the part of its bounding box (corners lo, hi: (cells, 2)) inside."""
+  return np.prod(np.clip(
+      np.minimum(hi, [box[1], box[3]]) - np.maximum(lo, [box[0], box[2]]), 0,
+      None),
+                 axis=1) / np.maximum(np.prod(hi - lo, axis=1), 1e-300)
+
+
+def key_speed(ds, box):
+  """The key arrow's speed (m/s) in box (R0, R1, Z0, Z1) for the DriftSpeeds ds: the round number (nice_limit) at or
+    above the median speed there, each cell weighted by its area in the box (its bounding box's share in it): the
+    arrows sit on a grid (arrow_anchors), so a cell has arrows in proportion to its area, and a typical arrow is about
+    the key's length. None where no cell reaches into the box (no arrow)."""
+  w = np.broadcast_to(ds.area * _box_share(ds.lo, ds.hi, box),
+                      ds.sp.shape).ravel()
+  v = ds.sp.ravel()
+  ok = np.isfinite(v) & (w > 0)
+  if not ok.any():
+    return None
+  v, w = v[ok], w[ok]
+  order = np.argsort(v)
+  cum = np.cumsum(w[order])
+  return nice_limit(v[order][np.searchsorted(cum, cum[-1] / 2)])
+
+
 def drift_layer(run, dc, frames, blocks=None, mirror=False):
   """The DriftLayer of gkview.DriftCells dc over the frames shown (a movie's: one scale for them all) in the drawn
-    blocks: in each view, the key's speed the round number (nice_limit) at or above the median speed there, each cell
-    weighted by its area in the view's box (its bounding box's share in it): the arrows sit on a grid (arrow_anchors),
-    so a cell has arrows in proportion to its area, and a typical arrow is about the key's length. mirror: a half
-    domain shown whole (the arrows stay on its simulated half; said in the label)."""
+    blocks, with each view's key (key_speed; a view no cell reaches into takes the whole domain's: DriftLayer.speed).
+    mirror: a half domain shown whole (the arrows stay on its simulated half; said in the label)."""
   want = {int(k) for k in frames}
   rows = [i for i, k in enumerate(dc.frames) if int(k) in want]
   shown = shown_blocks(run, blocks)
@@ -1094,24 +1129,13 @@ def drift_layer(run, dc, frames, blocks=None, mirror=False):
   sp = np.hypot(dc.v[rows][:, cells, 0], dc.v[rows][:, cells,
                                                     1]) if rows else np.zeros(
                                                         (0, len(cells)))
+  ds = DriftSpeeds(sp, lo, hi, area)
   speeds = {}
   for zoom, box in zoom_boxes(run, None if len(shown) == run.nb else set(shown),
                               mirror).items():
-    if box is None:
-      continue
-    share = np.prod(np.clip(
-        np.minimum(hi, [box[1], box[3]]) - np.maximum(lo, [box[0], box[2]]), 0,
-        None),
-                    axis=1) / np.maximum(np.prod(hi - lo, axis=1), 1e-300)
-    w = np.broadcast_to(area * share, sp.shape).ravel()
-    v = sp.ravel()
-    ok = np.isfinite(v) & (w > 0)
-    if ok.any(
-    ):  # a view no cell reaches into (no arrow) takes the whole domain's (DriftLayer.speed)
-      v, w = v[ok], w[ok]
-      order = np.argsort(v)
-      cum = np.cumsum(w[order])
-      speeds[zoom] = nice_limit(v[order][np.searchsorted(cum, cum[-1] / 2)])
+    v = None if box is None else key_speed(ds, box)
+    if v is not None:
+      speeds[zoom] = v
   what = ' + '.join(gv.DRIFTS[t][1] for t in dc.terms)
   who = f' ({gv.species_tag(dc.species)[0]})' if dc.species else ''
   notes = [
@@ -1120,7 +1144,7 @@ def drift_layer(run, dc, frames, blocks=None, mirror=False):
   ]
   return DriftLayer(
       dc, speeds,
-      f'drifts{who}: {what}' + ''.join(f'; {n}' for n in notes if n))
+      f'drifts{who}: {what}' + ''.join(f'; {n}' for n in notes if n), ds)
 
 
 def arrow_anchors(run, shown, box, step):
@@ -1162,9 +1186,7 @@ def _draw_drifts(ax, fig, run, layer, k, shown, zoom, pal, lw, fs, y_note):
   px = min(W / (x1 - x0), H /
            (y1 - y0)) * 110 / fig.dpi  # page px per metre (equal aspect)
   cells, _, lo, hi, area = _cell_shapes(run, shown)
-  share = np.prod(np.clip(
-      np.minimum(hi, [x1, y1]) - np.maximum(lo, [x0, y0]), 0, None),
-                  axis=1) / np.maximum(np.prod(hi - lo, axis=1), 1e-300)
+  share = _box_share(lo, hi, (x0, x1, y0, y1))
   step, key_px = arrow_spacing(float(np.sum(area * share)) * px**2)
   pts, cell = arrow_anchors(run, shown, (x0, x1, y0, y1), step / px)
   vec = v[cell].astype(float)

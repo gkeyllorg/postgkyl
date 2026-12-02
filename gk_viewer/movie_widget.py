@@ -367,7 +367,7 @@ def drift_view(run, layer, frames):
 
 
 def drift_part(run, tag, frames):
-  """One drift's arrays for the page (a reply to its ask, Movie._drift_asked), from the drift's cache (gkview.
+  """One drift's arrays for the page (a reply to its ask, Movie._page_asks), from the drift's cache (gkview.
     drift_cells, which the choice filled): every cell's (v_R, v_Z) at frames as int16 of each frame's largest
     |component| (scale; -32768: none), base64."""
   term, _, species = tag.partition('_')
@@ -386,14 +386,24 @@ def drift_part(run, tag, frames):
               scale=_b64(big.astype('<f4')))
 
 
+def drift_key(layer, box):
+  """The key of the drift arrows in a box zoomed into on the page (a reply to its ask, Movie._page_asks): box
+    (R0, R1, Z0, Z1) and its key [speed, text] (viewer_plots.key_speed over layer's speeds), None for no layer or no
+    cell in it (the page keeps its view's key)."""
+  sp = None if layer is None else vp.key_speed(layer.shown, box)
+  return dict(kind='key',
+              box=list(box),
+              key=None if sp is None else [sp, vp.speed_text(sp)])
+
+
 class Movie(anywidget.AnyWidget):
   """The page-side player: data (movie_data), look (movie_look), zoom (a key of data['boxes']), frame (the frame
     number shown; the page sets it on pause / scrub / step, the notebook sets it from its slider), probe (the cell a
     click picked; a click on the space-time strip also moves to that time), background (background_ref: the device
     picture BackgroundLoader put into the page and where it goes; {} for none), layers (layer_kinds: what the poloidal
     plane draws: 'quantity', the cells, and the kinds of data['lines']), drifts (drift_view: the drift arrows on
-    the poloidal plane, their sum; {} for none). run: the run, whose drifts' arrays the page asks for
-    (_drift_asked)."""
+    the poloidal plane, their sum; {} for none: set with show_drifts). run: the run, whose drifts' arrays the page asks
+    for (_page_asks), as it asks for the key of a box it zoomed into."""
   data = traitlets.Dict().tag(sync=True)
   look = traitlets.Dict().tag(sync=True)
   zoom = traitlets.Unicode('whole domain').tag(sync=True)
@@ -408,8 +418,13 @@ class Movie(anywidget.AnyWidget):
 
   def __init__(self, *, run=None, **traits):
     super().__init__(**traits)
-    self._run, self._sent = run, set()
-    self.on_msg(self._drift_asked)
+    self._run, self._sent, self._layer = run, set(), None
+    self.on_msg(self._page_asks)
+
+  def show_drifts(self, layer, frames):
+    """The arrows of the viewer_plots.DriftLayer layer (None: none) over the frames the movie plays."""
+    self._layer = layer
+    self.drifts = drift_view(self._run, layer, frames)
 
   def _send_drifts(self, tags):
     """Each drift of tags among the chosen ones sent on its own (drift_part), or what went wrong."""
@@ -426,18 +441,23 @@ class Movie(anywidget.AnyWidget):
   @traitlets.observe('drifts')
   def _drifts_chosen(self, change):
     """A new choice: the drifts not sent to this movie yet go at once, before the notebook's later cells run (the page's
-      own ask, _drift_asked, would wait for them)."""
+      own ask, _page_asks, would wait for them)."""
     self._send_drifts([
         t for t in (change['new'] or {}).get('tags') or ()
         if t not in self._sent
     ])
 
-  def _drift_asked(self, _, content, buffers):
-    """The page asks for the arrays of drifts it lacks (content: kind 'drift', their tags): a page drawn anew (a
-      reload) has none of those sent before."""
+  def _page_asks(self, _, content, buffers):
+    """The page asks for the arrays of drifts it lacks (content: kind 'drift', their tags: a page drawn anew, a
+      reload, has none of those sent before), or for the key of the arrows in a box it zoomed into (kind 'key', its
+      box: drift_key)."""
     del buffers
-    if isinstance(content, dict) and content.get('kind') == 'drift':
+    if not isinstance(content, dict):
+      return
+    if content.get('kind') == 'drift':
       self._send_drifts(content.get('tags') or ())
+    elif content.get('kind') == 'key' and len(content.get('box') or ()) == 4:
+      self.send(drift_key(self._layer, [float(v) for v in content['box']]))
 
   _css = CMD_CSS + """
 .gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 10px 12px 12px;
@@ -460,6 +480,12 @@ class Movie(anywidget.AnyWidget):
 .gkv-movie label { display: inline-flex; gap: 4px; align-items: center; color: var(--nm-ink2); }
 .gkv-movie .grid { display: flex; gap: 12px; align-items: flex-start; }
 .gkv-movie canvas { display: block; cursor: crosshair; }
+.gkv-movie canvas.rz { touch-action: none; }
+.gkv-movie .left { position: relative; }
+/* back to the sidebar's view, at the right end of the poloidal plane's title while it is zoomed */
+.gkv-movie button.unzoom { position: absolute; top: 2px; transform: translateX(-100%); width: auto; height: 20px;
+  padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.gkv-movie button.unzoom[hidden] { display: none; }
 .gkv-movie .hint { color: var(--nm-ink2); font-size: 12px; margin-top: 6px; }
 """
 
@@ -500,10 +526,28 @@ function render({ model, el }) {
   let L = model.get('look'), lut = [], lutRGB = [];
   let pos = Math.max(0, D.frames.indexOf(model.get('frame'))); if (D.frames.indexOf(model.get('frame')) < 0) pos = n - 1;
   let playing = false, raf = 0, last = 0, ring = 0, lastSent = null;
+  // the poloidal plane zoomed on the page (a box dragged on it, then panned): zbox, its [R0, R1, Z0, Z1] in metres; null:
+  // the box of the view chosen in the sidebar. It outlives the player as the options do, for the same view of the
+  // same box (another quantity, the same run's frames: a sidebar change makes a new movie); another view or box drops it
+  const ZOOM = 'gkv-rz-zoom', viewBox = () => D.boxes[model.get('zoom')] || D.boxes['whole domain'] || null;
+  let zbox = null, band = null;   // band: the box being dragged, [x0, y0, x1, y1] in CSS px; null: none
+  try {
+    const z = JSON.parse(sessionStorage.getItem(ZOOM) || '{}'), base = viewBox();
+    if (z.box && base && z.view === model.get('zoom') && JSON.stringify(z.base) === JSON.stringify(base)) zbox = z.box;
+  } catch (e) { /* none kept, or no storage here: the view's box */ }
+  const keepZoom = () => {
+    try {
+      sessionStorage.setItem(ZOOM, JSON.stringify(zbox ? { view: model.get('zoom'), base: viewBox(), box: zbox } : {}));
+    } catch (e) { /* no storage here: the next movie shows the view's box */ }
+  };
   // the drift arrows (model 'drifts', movie_widget.drift_view): the drifts summed, by tag, and each drift's arrays
   // (DT, kept for this movie: per frame played, every cell's (v_R, v_Z)), asked of the kernel once (drift_part)
   let DR = null;
   const DT = new Map(), asked = new Set();
+  // the key in the zoomed box (zbox): [speed, text], the kernel's (drift_key: the rule of the sidebar's views, over
+  // the arrows' speeds there); asked once a zoom or a pan ends, the view's key until it comes
+  let zkey = null;
+  function askKey() { if (DR && zbox) model.send({ kind: 'key', box: zbox }); }
   function readDrifts() {
     const d = model.get('drifts') || {};
     DR = d.tags && d.tags.length ? d : null;
@@ -512,7 +556,11 @@ function render({ model, el }) {
     // for the checks: what the arrows are, once all of their arrays are here
     el.dataset.drifts = DR && DR.tags.every(t => DT.has(t)) ? DR.label : '';
   }
-  function onDriftMsg(msg) {   // a drift asked for, or sent with a new choice (before it, maybe)
+  function onMsg(msg) {   // a drift asked for, or sent with a new choice (before it, maybe); a zoomed box's key
+    if (msg && msg.kind === 'key') {
+      if (JSON.stringify(msg.box) === JSON.stringify(zbox)) { zkey = msg.key; if (!playing) draw(); }
+      return;
+    }
     if (!msg || msg.kind !== 'drift') return;
     asked.delete(msg.tag);
     if (msg.error) { el.dataset.driftError = msg.error; return; }
@@ -521,8 +569,8 @@ function render({ model, el }) {
     readDrifts();
     if (!playing) draw();
   }
-  model.on('msg:custom', onDriftMsg);
-  readDrifts();
+  model.on('msg:custom', onMsg);
+  readDrifts(); askKey();
 
   el.classList.add('gkv-movie'); el.tabIndex = 0;
   el.innerHTML = `<div class="bar-slot"><div class="bar">
@@ -536,7 +584,8 @@ function render({ model, el }) {
       <label title="blend neighbouring frames for display: smoother motion, but the in-between images are not simulation output"><input type="checkbox" class="interp"> interpolate</label>
       <label class="ring-pick">space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
     </div></div>
-    <div class="grid"><div class="left"><canvas class="rz"></canvas><canvas class="prof"></canvas></div>
+    <div class="grid"><div class="left"><canvas class="rz"></canvas><canvas class="prof"></canvas>
+      <button class="unzoom" hidden title="back to the view chosen in the sidebar (or double-click the plane)">reset zoom</button></div>
       <div class="right"><canvas class="strips"></canvas><canvas class="st"></canvas></div></div>
     <div class="hint"></div>`;
   const $ = s => el.querySelector(s);
@@ -602,7 +651,7 @@ function render({ model, el }) {
     } catch (e) { /* no storage here: the next movie starts with the defaults */ }
   };
   for (const c of [fpsSel, loop, interp, ringSel]) c.addEventListener('change', keepOptions);
-  const cv = { rz: $('.rz'), prof: $('.prof'), strips: $('.strips'), st: $('.st') };
+  const cv = { rz: $('.rz'), prof: $('.prof'), strips: $('.strips'), st: $('.st') }, unzoom = $('.unzoom');
   btn.innerHTML = ICON.play;
   let ctx = {}, geo = {};
 
@@ -638,10 +687,11 @@ function render({ model, el }) {
     buildRZ(); buildST();
   }
 
-  // the poloidal plane: one Path2D per cell in pixels, for the chosen view
+  // the poloidal plane: one Path2D per cell in pixels, for the chosen view (zoomed on the page: zbox)
   function buildRZ() {
-    const b = D.boxes[model.get('zoom')] || D.boxes['whole domain'];
+    const base = viewBox(), zoomed = !!(zbox && base), b = zoomed ? zbox : base;
     const ml = 42, mr = 8, mt = 24, mb = 34, pw = geo.LW - ml - mr, ph = geo.rzH - mt - mb;
+    unzoom.hidden = !zoomed; unzoom.style.left = `${ml + pw}px`;
     if (!b) {   // nothing to frame (the empty run): the plot area with its titles, no cell, no axis values
       geo.rz = { b, paths: [], mpaths: [], lines: [], ml, mt, mb, pw, ph, view: model.get('zoom') }; return; }
     const s = Math.min(pw / (b[1] - b[0]), ph / (b[3] - b[2]));
@@ -680,7 +730,10 @@ function render({ model, el }) {
     }
     // the plot area shows more than the view's box where their shapes differ: the R and Z it spans
     const vis = [b[0] + (ml - ox) / s, b[0] + (ml + pw - ox) / s, b[3] - (mt + ph - oy) / s, b[3] - (mt - oy) / s];
-    geo.rz = { b, vis, X, Y, cp, V, paths, cen, mpaths, mcen, lines, ml, mt, mb, pw, ph, s, ox, oy, view: model.get('zoom') };
+    // R and Z at a point of the canvas (CSS px): X and Y backwards
+    const R = px => b[0] + (px - ox) / s, Z = py => b[3] - (py - oy) / s;
+    geo.rz = { b, vis, X, Y, R, Z, cp, V, paths, cen, mpaths, mcen, lines, ml, mt, mb, pw, ph, s, ox, oy, zoomed,
+               view: model.get('zoom') };
   }
 
   // space-time: one offscreen image per strip (x = cell along the strip, y = frame, time upward)
@@ -780,7 +833,8 @@ function render({ model, el }) {
     const parts = DR.tags.map(t => DT.get(t)).map(p => p && p.at.has(D.frames[i0]) ? p : null);
     if (parts.some(p => !p)) return 0;
     if (!g.anchors) g.anchors = arrowAnchors(g);
-    const [speed, stext] = DR.keys[g.view] || DR.keys['whole domain'] || [1, '1 m/s'];
+    const [speed, stext] = (g.zoomed && zkey) || DR.keys[g.view] || DR.keys['whole domain'] || [1, '1 m/s'];
+    el.dataset.key = stext;   // for the checks
     const key = g.keyPx, per = key / speed, cap = DR.cap * key;
     const rows = parts.map(p => { const j = p.at.get(D.frames[i0]); return [p.q, 2 * j * p.ncell, p.sc[j] / 32767]; });
     const arrows = [];
@@ -853,12 +907,18 @@ function render({ model, el }) {
     const pr = model.get('probe');
     if (pr >= 0 && pr < nc && drawn[pr]) for (const p of D.mirror ? [g.paths[pr], g.mpaths[pr]] : [g.paths[pr]]) {
       x.lineWidth = 2.5; x.strokeStyle = L.surf; x.stroke(p); x.lineWidth = 1.5; x.strokeStyle = L.accent; x.stroke(p); }
+    if (band) {   // the box being dragged (plotly's zoom box): the plane outside it dimmed, its edge drawn
+      const [x0, y0, x1, y1] = band, bx = Math.min(x0, x1), by = Math.min(y0, y1), bw = Math.abs(x1 - x0), bh = Math.abs(y1 - y0);
+      x.fillStyle = L.ink; x.globalAlpha = 0.18; x.beginPath(); x.rect(g.ml, g.mt, g.pw, g.ph); x.rect(bx, by, bw, bh);
+      x.fill('evenodd'); x.globalAlpha = 1; x.lineWidth = 1; x.strokeStyle = L.ink; x.strokeRect(bx + 0.5, by + 0.5, bw, bh);
+    }
     x.restore();
-    // fitted to the canvas (a narrow column, a zoomed view and a block choice ran past its edge)
-    const view = g.view === 'whole domain' ? '' : g.view, note = D.rz_note || '';
-    const tt = fitText(x, ['poloidal plane' + (view ? ': ' + view : '') + note, (view || 'poloidal plane') + note,
-                           view ? 'poloidal plane: ' + view : 'poloidal plane', view || 'poloidal plane'],
-                       geo.LW - g.ml - 4, 13);
+    // fitted to the canvas (a narrow column, a zoomed view and a block choice ran past its edge; zoomed on the page,
+    // the reset button at the title's right end)
+    const view = g.view === 'whole domain' ? '' : g.view, note = D.rz_note || '', z = g.zoomed ? ', zoomed' : '';
+    const head = view ? 'poloidal plane: ' + view : 'poloidal plane';
+    const tt = fitText(x, [head + z + note, (view || 'poloidal plane') + z + note, head + z, (view || 'poloidal plane') + z],
+                       geo.LW - g.ml - 4 - (g.zoomed ? unzoom.offsetWidth + 8 : 0), 13);
     text(x, tt, g.ml, 16, { size: 13, color: L.ink });
     // axes: a few round R and Z values over the whole plot area (the step from the view's box)
     const b = g.b, v = g.vis;
@@ -1037,12 +1097,76 @@ function render({ model, el }) {
     if (next !== cur) { model.set('probe', next); model.save_changes(); }
     draw(); }
   const dpr = () => window.devicePixelRatio || 1;
-  cv.rz.onclick = e => { const g = geo.rz, x = e.offsetX * dpr(), y = e.offsetY * dpr();
-    const inArea = e.offsetX >= g.ml && e.offsetX <= g.ml + g.pw && e.offsetY >= g.mt && e.offsetY <= g.mt + g.ph;
-    if (!inArea) { setProbe(-1, false); cmd.hide(); return; }   // a margin: what is drawn there is cut off
+  const inArea = (g, X, Y) => X >= g.ml && X <= g.ml + g.pw && Y >= g.mt && Y <= g.mt + g.ph;
+  function probeAt(X, Y) {   // the cell at a point of the canvas (CSS px) probed
+    const g = geo.rz, x = X * dpr(), y = Y * dpr();
+    if (!inArea(g, X, Y)) { setProbe(-1, false); cmd.hide(); return; }   // a margin: what is drawn there is cut off
     for (const c of rzc) if (ctx.rz.isPointInPath(g.paths[c], x, y) || (D.mirror && ctx.rz.isPointInPath(g.mpaths[c], x, y))) {
       setProbe(c); showCell(c); return; }
-    setProbe(-1, false); cmd.hide(); };   // the background: no probe
+    setProbe(-1, false); cmd.hide();   // the background: no probe
+  }
+  // zoom as on the tabs' charts (plotly's gestures): drag a box on the plot area to zoom into it (the box fitted to the
+  // area, R and Z on one scale), Shift-drag to pan, double-click (or the reset button) for the sidebar's view again. A
+  // click that drags less than DRAG_PX is a click: it probes a cell (zoomed, after DBL_MS, unless it is the first of a
+  // double-click). The zoom never goes past ZOOM_MAX times the view's box
+  const DRAG_PX = 5, DBL_MS = 300, ZOOM_MAX = 1000;
+  function setZoom(box, keep = true) {
+    const base = viewBox();
+    if (box && base) {   // no smaller than the view's box / ZOOM_MAX, about the same centre
+      const big = Math.max(base[1] - base[0], base[3] - base[2]) / ZOOM_MAX, cr = (box[0] + box[1]) / 2, cz = (box[2] + box[3]) / 2;
+      if (Math.max(box[1] - box[0], box[3] - box[2]) < big) box = [cr - big / 2, cr + big / 2, cz - big / 2, cz + big / 2];
+    }
+    zbox = box && base ? box : null;
+    if (!zbox) zkey = null;
+    if (keep) { keepZoom(); askKey(); }
+    buildRZ(); if (!playing) draw();
+  }
+  let drag = null, dragged = false, clickTimer = 0, panRaf = 0;
+  cv.rz.addEventListener('pointerdown', e => {
+    const g = geo.rz;
+    dragged = false;
+    if (e.button !== 0 || !g.b || !inArea(g, e.offsetX, e.offsetY)) return;
+    drag = { x: e.offsetX, y: e.offsetY, pan: e.shiftKey, b: g.b.slice(), moved: false };
+    cv.rz.setPointerCapture(e.pointerId);
+  });
+  cv.rz.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const g = geo.rz;
+    if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) < DRAG_PX) return;
+    drag.moved = true;
+    if (drag.pan) {   // the box the drag began with, moved with the pointer (metres per px: that box's scale)
+      const d = drag, dR = (e.offsetX - d.x) / g.s, dZ = (e.offsetY - d.y) / g.s;
+      d.to = [d.b[0] - dR, d.b[1] - dR, d.b[2] + dZ, d.b[3] + dZ];
+      if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; if (d.to) setZoom(d.to, false); });
+    } else {
+      band = [drag.x, drag.y, Math.max(g.ml, Math.min(g.ml + g.pw, e.offsetX)), Math.max(g.mt, Math.min(g.mt + g.ph, e.offsetY))];
+      if (!playing) draw();
+    }
+  });
+  function endDrag() {
+    const d = drag, g = geo.rz, bd = band;
+    drag = null; band = null;
+    if (!d || !d.moved) return false;
+    if (d.pan) { cancelAnimationFrame(panRaf); panRaf = 0; if (d.to) setZoom(d.to); }
+    else if (bd && Math.max(Math.abs(bd[2] - bd[0]), Math.abs(bd[3] - bd[1])) >= DRAG_PX)
+      setZoom([g.R(Math.min(bd[0], bd[2])), g.R(Math.max(bd[0], bd[2])), g.Z(Math.max(bd[1], bd[3])), g.Z(Math.min(bd[1], bd[3]))]);
+    else if (!playing) draw();
+    return true;
+  }
+  cv.rz.addEventListener('pointerup', () => { dragged = endDrag(); });   // the click that follows a drag picks nothing
+  cv.rz.addEventListener('pointercancel', () => { endDrag(); dragged = false; if (!playing) draw(); });
+  cv.rz.onclick = e => {
+    if (dragged) { dragged = false; return; }   // the end of a zoom or a pan
+    if (e.detail > 1) return;   // a double-click's second click: dblclick has it
+    clearTimeout(clickTimer);
+    const X = e.offsetX, Y = e.offsetY;
+    if (geo.rz.zoomed) clickTimer = setTimeout(() => probeAt(X, Y), DBL_MS); else probeAt(X, Y);
+  };
+  cv.rz.ondblclick = e => {
+    clearTimeout(clickTimer);
+    if (geo.rz.zoomed && inArea(geo.rz, e.offsetX, e.offsetY)) setZoom(null);
+  };
+  unzoom.onclick = () => setZoom(null);
   cv.strips.onclick = e => {
     for (const [k, s] of strips.entries()) {
       const { top, pw } = stripArea(k), v = (1 - (e.offsetX - geo.ML) / pw) * s.width, y8 = 8 - (e.offsetY - top) / geo.SH * 8;
@@ -1084,23 +1208,26 @@ function render({ model, el }) {
   });
   model.on('change:frame', () => { if (playing) return; const j = D.frames.indexOf(model.get('frame'));
     if (j >= 0 && j !== Math.floor(pos + 1e-9)) { pos = j; draw(); } });
-  model.on('change:zoom', () => { buildRZ(); draw(); });
+  model.on('change:zoom', () => setZoom(null));   // another view chosen in the sidebar: that view, not zoomed
   model.on('change:background', () => { if (!playing) draw(); });
   model.on('change:layers', () => { if (!playing) draw(); });
-  model.on('change:drifts', () => { readDrifts(); if (!playing) draw(); });
+  model.on('change:drifts', () => { readDrifts(); zkey = null; askKey(); if (!playing) draw(); });
   const onBackground = () => { if (!playing) draw(); };   // the picture arrived (BackgroundLoader)
   window.addEventListener('gkv:background', onBackground);
   model.on('change:probe', () => { if (!playing) draw(); if (model.get('probe') < 0) cmd.hide(); });
   model.on('change:look', () => { applyLook(); buildST(); draw(); });
-  hint.textContent = 'Space: play / pause · arrows: step · click a cell: its time traces (the Probe tab) and its pgkyl ' +
-                     'commands; click it again, the background or Esc: no probe; click the space-time strip: that cell ' +
+  hint.textContent = 'Space: play / pause · arrows: step · drag a box on the poloidal plane: zoom in; Shift-drag: pan; ' +
+                     'double-click or reset zoom: the view chosen in the sidebar · click a cell: its time traces (the ' +
+                     'Probe tab) and its pgkyl commands; click it again, the background or Esc: no probe; click the space-time strip: that cell ' +
                      'at that time; click a midplane profile: its pgkyl command · ' +
                      'one colour scale over the frames played · the notebook follows when playback pauses';
 
   let draws = 0; const _draw = draw;   // data-draws: frames drawn so far (the playback test reads it)
   draw = () => { _draw(); el.dataset.draws = ++draws; };
-  // for the checks: the canvas pixel of a point (R, Z) on the poloidal plane, and the view's box [R0, R1, Z0, Z1]
+  // for the checks: the canvas pixel of a point (R, Z) on the poloidal plane and back, the box shown [R0, R1, Z0, Z1]
+  // (zoomed: the page's), whether it is zoomed
   el.__rz = { px: (R, Z) => [geo.rz.X(R) * dpr(), geo.rz.Y(Z) * dpr()], box: () => geo.rz.b,
+              at: (x, y) => [geo.rz.R(x / dpr()), geo.rz.Z(y / dpr())], zoomed: () => !!geo.rz.zoomed,
               area: () => [geo.rz.ml, geo.rz.mt, geo.rz.ml + geo.rz.pw, geo.rz.mt + geo.rz.ph].map(v => v * dpr()),
               lines: () => model.get('layers') || [], view: () => geo.rz.view };
   applyLook(); layout(); draw();
@@ -1112,7 +1239,8 @@ function render({ model, el }) {
   });
   ro.observe(el);
   return () => { ro.disconnect(); io.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
-    model.off('msg:custom', onDriftMsg);
+    cancelAnimationFrame(panRaf); clearTimeout(clickTimer);
+    model.off('msg:custom', onMsg);
                  window.removeEventListener('gkv:background', onBackground);
                  window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar); };
 }
