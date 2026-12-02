@@ -71,7 +71,7 @@ be orthogonal or normalized.
 
    * - Quantities
      - Default
-   * - ``ExB_vel``, ``gradB_vel``, ``diamag_vel``
+   * - ``ExB_vel``, ``gradB_vel``, ``curv_vel``, ``diamag_vel``
      - Contravariant
    * - ``flux_particle_ExB``, ``flux_energy_ExB``, ``flux_particle_dB``,
        ``flux_energy_dB``, ``flux_particle``, ``flux_energy``
@@ -80,11 +80,18 @@ be orthogonal or normalized.
      - Contravariant
    * - ``E_field``, ``B_tot``, ``inv_L_n``, ``inv_L_T``, ``geo_int_b_i``
      - Covariant
+   * - ``geo_int_dualcurlbhatoverB``
+     - Contravariant
 
 The default representations follow the formulas used to compute each
 quantity, rather than the presence of a ``dir`` argument alone:
 
-* Drifts compute :math:`v^i=\mathbf v\cdot\nabla x^i`. Particle and energy
+* Drifts compute :math:`v^i=\mathbf v\cdot\nabla x^i`. ``curv_vel`` is the
+  :math:`v_\parallel^2` term of the gyrokinetic characteristics averaged over
+  the distribution, :math:`(m\langle v_\parallel^2\rangle/q)
+  (\nabla\times\mathbf b)^i/B` with :math:`\langle v_\parallel^2\rangle =
+  M_{2\parallel}/M_0`, from the geometry's ``dualcurlbhatoverB``; it keeps the
+  small parallel part of :math:`\nabla\times\mathbf b`. Particle and energy
   fluxes multiply contravariant drift or magnetic-flutter components by
   scalar moments, so their components are contravariant too.
 * Inverse gradient lengths compute :math:`-\partial_i X/X`, a covariant
@@ -95,6 +102,10 @@ quantity, rather than the presence of a ``dir`` argument alone:
   of :math:`A_\parallel\mathbf b`; ``rep=covar`` lowers the index with
   :math:`g_{ij}`. ``B_tot`` adds the equilibrium field and defaults to
   covariant components. All three support the same representation options.
+* ``geo_int_dualcurlbhatoverB`` holds :math:`\mathbf e^i\cdot
+  \nabla\times\mathbf b/B`, the contravariant components the curvature drift
+  uses; like ``geo_int_b_i`` it returns all three packed components without a
+  direction.
 * ``geo_int_b_i`` retains its name: the subscript already denotes covariant
   components. Without direction or representation options it returns all three
   packed components. Supplying a direction selects one component; requesting
@@ -141,6 +152,12 @@ For example::
    pgkyl gk_load_q -n sim -s ion -f 0 -q gradB_vel -r cyl -d 0 map_to_rz plot
    pgkyl gk_load_q -n sim -s ion -f 0 -q E_field -r contra -d 1
    pgkyl gk_load_q -n sim -s ion -f 0 -q flux_particle -o rep=norm -o dir=0
+
+On a multiblock tokamak run, ``gk_cell_values`` sums vector quantities and
+reduces one component to cell averages per block, for example the major-radius
+component of the ions' E x B plus grad-B drift::
+
+   pgkyl gk_cell_values -q '["ExB_vel", "gradB_vel"]' -n sim -s '["ion"]' -r cyl -d 0
 
 Conversions support 2x and 3x data. In 2x, the grid contains radial and parallel
 coordinates while vector components retain all three geometry indices:

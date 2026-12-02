@@ -269,10 +269,10 @@ def test_registry_projection_scope_and_geo_name():
       for q in gk_quant_registry.list() if gk_quant_registry.get(q).is_vector
   }
   assert enabled == {
-      "ExB_vel", "gradB_vel", "diamag_vel", "E_field", "dB_perp", "B_tot",
-      "geo_int_b_i", "inv_L_n", "inv_L_T", "flux_particle_ExB",
-      "flux_particle_dB", "flux_particle", "flux_energy_ExB", "flux_energy_dB",
-      "flux_energy"
+      "ExB_vel", "gradB_vel", "diamag_vel", "curv_vel", "E_field", "dB_perp",
+      "B_tot", "geo_int_b_i", "geo_int_dualcurlbhatoverB", "inv_L_n", "inv_L_T",
+      "flux_particle_ExB", "flux_particle_dB", "flux_particle",
+      "flux_energy_ExB", "flux_energy_dB", "flux_energy"
   }
   geometry = gk_quant_registry.get("geo_int_b_i")
   assert geometry.component_basis == "covariant"
@@ -284,6 +284,16 @@ def test_registry_projection_scope_and_geo_name():
                           path=str(DATA))
   np.testing.assert_array_equal(result.values,
                                 _read("drift_cart", "geo_int_b_i").values)
+  curl = gk_quant_registry.get("geo_int_dualcurlbhatoverB")
+  assert curl.component_basis == "contravariant" and curl.packed_vector
+  result, = load_quantity("geo_int_dualcurlbhatoverB",
+                          None,
+                          "drift_cart",
+                          None,
+                          path=str(DATA))
+  np.testing.assert_array_equal(
+      result.values,
+      _read("drift_cart", "geo_int_dualcurlbhatoverB").values)
   for name in ("particle_D", "heat_chi", "particle_D_gB", "heat_chi_gB"):
     quantity = gk_quant_registry.get(name)
     if quantity is not None:

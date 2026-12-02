@@ -152,6 +152,7 @@ for _name in (
     "resolve_frames",
     "available_quantities",
     "fetch_beta_from_bmag_press",
+    "fetch_curv_vel_contra",
     "fetch_diamag_vel_contra",
     "fetch_ExB_vel_contra",
     "fetch_gradB_vel_contra",

@@ -80,6 +80,52 @@ class TestCellValues:
     for v in got.values:
       np.testing.assert_array_equal(v, 0.0)
 
+  def test_one_component_of_a_vector(self, run):
+    """E x B with b = (0, 1, 0), J B = 2 and phi = (k + 1)(1 + 2x + 3y +
+    4xy) at frame k: v^x = b_y d_y phi / (J B) = (k + 1)(3 + 4x) / 2 and
+    v^z = -b_y d_x phi / (J B) = -(k + 1)(2 + 4y) / 2, linear in each cell,
+    so a cell's average is the value at its centre, exactly (roundoff)."""
+    for b in range(len(fx.BLOCKS)):
+      pre = Path(run) / f"{fx.NAME}_b{b}"
+
+      def const(c, b=b):
+        return fx.bilinear_coefficients(b, (c, 0.0, 0.0, 0.0))
+
+      fx._field(Path(f"{pre}-geo_int_b_i.gkyl"), b,
+                np.concatenate(
+                    [const(0.0), const(1.0), const(0.0)], -1))
+      fx._field(Path(f"{pre}-geo_int_bmag.gkyl"), b, const(2.0))
+      fx._field(Path(f"{pre}-geo_int_jacobtot_inv.gkyl"), b, const(0.5))
+      for k, t in enumerate(fx.FRAME_TIMES):
+        fx._field(Path(f"{pre}-field_{k}.gkyl"),
+                  b,
+                  fx.bilinear_coefficients(b, (k + 1.0, 2.0 * (k + 1), 3.0 *
+                                               (k + 1), 4.0 * (k + 1))),
+                  time=t,
+                  frame=k)
+    want = {
+        0: lambda k, x, y: (k + 1) * (3 + 4 * x) / 2 + 0 * y,
+        2: lambda k, x, y: -(k + 1) * (2 + 4 * y) / 2 + 0 * x
+    }
+    for direction, at in want.items():
+      got = cv.cell_values(["ExB_vel"],
+                           fx.NAME,
+                           direction=direction,
+                           rep="contra",
+                           path=run)
+      assert (got.direction, got.rep) == (direction, "contra")
+      assert f"component {direction} (contra)" in str(got)
+      np.testing.assert_array_equal(got.frames, [0, 1, 2])
+      np.testing.assert_array_equal(got.time, fx.FRAME_TIMES)
+      for b in got.blocks:
+        x, y = centres(b)
+        np.testing.assert_allclose(got.block(b),
+                                   np.stack([at(k, x, y) for k in range(3)]),
+                                   rtol=1e-13,
+                                   atol=1e-13)
+    with pytest.raises(ValueError, match="direction="):
+      cv.cell_values(["ExB_vel"], fx.NAME, path=run)
+
   def test_blocks_holding_different_frames_are_refused(self, run):
     for s in ("elc", "ion"):
       (Path(run) / f"{fx.NAME}_b1-{s}_M0_2.gkyl").unlink()
