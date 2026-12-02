@@ -610,6 +610,65 @@ def _(background, bg_opacity, layers_offer, layers_pick, vp):
 
 
 @app.cell
+def _(gv, mo, prefs, run):
+  # the drifts the poloidal plane draws as arrows of their sum (gkview.DRIFTS): none by default, added one by one,
+  # and the species of those that depend on it (the ions by default). Their choices start from prefs and write back
+  # there. None for a single-block run or the empty run (postgkyl's cell values read the block layout)
+  _offer = {_lab: _k for _k, (_, _lab, _) in gv.DRIFTS.items()}
+  _was = str(prefs.get('drifts') or '').split(',')
+  drifts_pick = None if run.single or not run.frames() else mo.ui.multiselect(
+      _offer,
+      value=[_lab for _lab, _k in _offer.items() if _k in _was],
+      label='drifts drawn as arrows (their sum)',
+      full_width=True,
+      on_change=lambda v: prefs.update(drifts=','.join(gv.drift_terms(v))))
+  _sp = {gv.species_tag(_s)[0]: _s for _s in run.species}
+  _s = prefs.get('drift_species')
+  _s = _s if _s in run.species else 'ion' if 'ion' in run.species else (
+      run.species[0] if run.species else None)
+  drift_species_pick = mo.ui.dropdown(
+      _sp,
+      value=gv.species_tag(_s)[0],
+      label='species of the ∇B, curvature, diamagnetic drifts',
+      on_change=lambda v: prefs.update(drift_species=v)) if (
+          drifts_pick is not None and _s) else None
+  return drift_species_pick, drifts_pick
+
+
+@app.cell
+def _(blocks, drift_species_pick, drifts_pick, frames, gv, mirror_on, mo,
+      movie_frames, run, vp):
+  # the drifts' sum at the movie's frames (gkview.drift_cells: each drift by postgkyl's gk_cell_values in the pgkyl
+  # environment, once per species and frame, cached in runs/cache; another choice adds the cached ones) and the
+  # arrows' key in each view (viewer_plots.drift_layer); a failure is a note under the choice, and no arrows
+  _ = frames  # new frames only on reload
+  drift_terms = gv.drift_terms(
+      drifts_pick.value) if drifts_pick is not None else ()
+  # the species dropdown shows when a chosen drift depends on it
+  drift_by_species = gv.drift_species(drift_terms, True) is not None
+  drift_layer, drift_err = None, ''
+  if drift_terms:
+    try:
+      _dc = gv.drift_cells(
+          run,
+          drift_terms,
+          drift_species_pick.value if drift_species_pick is not None else None,
+          movie_frames,
+          progress=lambda it, n: mo.status.progress_bar(
+              it,
+              total=n,
+              title='Computing the drifts with postgkyl (gk_cell_values)',
+              subtitle=
+              f'{n} calls of up to {gv.DRIFT_CHUNK} frames, {gv.DRIFT_WORKERS} at once: '
+              'the drifts not cached yet',
+              remove_on_exit=True))
+      drift_layer = vp.drift_layer(run, _dc, movie_frames, blocks, mirror_on)
+    except (RuntimeError, ValueError) as _e:
+      drift_err = str(_e)
+  return drift_by_species, drift_err, drift_layer, drift_terms
+
+
+@app.cell
 def _(mo, prefs, run, vs):
   # a half domain (a reflecting midplane) can be shown whole on the poloidal plane, its mirror image across Z = 0
   # drawn too (the data are up-down symmetric); the strips stay one half. A switch: it remakes the movie
@@ -781,6 +840,10 @@ def _(
     cmp_pick,
     curves_pick,
     dark_pick,
+    drift_by_species,
+    drift_err,
+    drift_species_pick,
+    drifts_pick,
     frame_pick,
     frames_msg,
     frames_text,
@@ -833,6 +896,11 @@ def _(
           zoom_pick,
           mirror_pick if mirror_pick is not None else mo.md(''),
           layers_pick,
+          drifts_pick if drifts_pick is not None else mo.md(''),
+          drift_species_pick
+          if drift_species_pick is not None and drift_by_species else mo.md(''),
+          mo.callout(mo.md(f'No drift arrows: {drift_err}'), kind='warn')
+          if drift_err else mo.md(''),
           bg_opacity if bg_opacity is not None else mo.md(''),
           bg_note,
           blocks_pick,
@@ -1031,7 +1099,8 @@ def _(
 ):
   # the movie: every frame it plays sent to the page once, animated there (movie_widget.py)
   movie = mo.ui.anywidget(
-      mm.Movie(data=mm.movie_data(run,
+      mm.Movie(run=run,
+               data=mm.movie_data(run,
                                   summ,
                                   qty_pick.value,
                                   mode_pick.value,
@@ -1059,6 +1128,13 @@ def _(bg_shown, mm, movie):
 def _(layers_shown, mm, movie):
   # the lines over the movie's cells, set on the widget: their switches redraw it, no rebuild
   movie.widget.layers = mm.layer_kinds(layers_shown)
+  return
+
+
+@app.cell
+def _(drift_layer, mm, movie, movie_frames, run):
+  # the drift arrows over the movie's cells, set on the widget: a choice redraws it, no rebuild
+  movie.widget.drifts = mm.drift_view(run, drift_layer, movie_frames)
   return
 
 
@@ -1147,6 +1223,9 @@ def _(
     curves_shown,
     dark_pick,
     dataclasses,
+    drift_species_pick,
+    drift_terms,
+    drifts_pick,
     frames_text,
     get_probe,
     get_tab,
@@ -1193,6 +1272,10 @@ def _(
                              background=bg_shown is not None).items()
       },
       mirror=mirror_on if mirror_pick is not None else None,
+      # the drift arrows: None where the run is offered none
+      drifts=','.join(drift_terms) if drifts_pick is not None else None,
+      drift_species=drift_species_pick.value
+      if drift_species_pick is not None and drift_terms else None,
       **dataclasses.asdict(curves_shown),
       tab=get_tab(),
       frames=frames_text.value.strip(),
@@ -1217,9 +1300,11 @@ def _(
 def _(
     bg_shown,
     blocks,
+    drift_layer,
     fr,
     fr0,
     fr_prev,
+    k,
     layers_shown,
     log_pick,
     mirror_on,
@@ -1253,7 +1338,9 @@ def _(
                          slide=slide,
                          background=bg_shown,
                          mirror=mirror_on,
-                         layers=layers_shown)
+                         layers=layers_shown,
+                         drifts=None if drift_layer is None else
+                         (drift_layer, k))
 
   return (static_figure, )
 
@@ -1371,6 +1458,7 @@ def _(
     base_name,
     bg_shown,
     blocks,
+    drift_layer,
     export_size,
     layers_shown,
     log_pick,
@@ -1421,6 +1509,7 @@ def _(
           background=bg_shown,
           mirror=mirror_on,
           layers=layers_shown,
+          drifts=drift_layer,
           title=f'{run.title} · {run.sim} · {run.name} · {_label}',
           progress=lambda it, n: mo.status.progress_bar(
               it, total=n, title='Rendering the movie', remove_on_exit=True))

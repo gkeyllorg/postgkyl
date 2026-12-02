@@ -23,9 +23,12 @@ import datetime
 import glob
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 import json
@@ -1504,9 +1507,11 @@ def cache_path(run_path, kind='summary', ext='npz'):
 
 
 def cache_files(run_path):
-  """Every cache file the run at run_path may have: each kind's per-frame file, and the time-step limits' settings."""
+  """Every cache file the run at run_path may have: each kind's per-frame file, the time-step limits' settings, and
+    the drifts' (drift_cache_path) present."""
   return [cache_path(run_path, k)
-          for k in CACHES] + [cache_path(run_path, 'dt', 'json')]
+          for k in CACHES] + [cache_path(run_path, 'dt', 'json')] + sorted(
+              glob.glob(drift_cache_path(run_path, ('*', ), None)))
 
 
 def frame_cache(run, path, one, progress=None):
@@ -1573,6 +1578,243 @@ def summary(run, progress=None):
   out = frame_cache(run, cache_path(run.path), one, progress)
   _SUMMARY[run.path] = out
   return out
+
+
+# ----------------------------------------------------------------------------------------------------------- drifts
+# The drifts the poloidal plane can draw (their sum, as arrows): key -> (postgkyl's registry quantity, label, whether
+# it depends on the species). postgkyl computes them (gk_cell_values, run by pgkyl_cells.py in the pgkyl environment):
+# the viewer does not import postgkyl.
+DRIFTS = {
+    'ExB': ('ExB_vel', 'E×B', False),
+    'gradB': ('gradB_vel', '∇B', True),
+    'curv': ('curv_vel', 'curvature', True),
+    'diamag': ('diamag_vel', 'diamagnetic', True),
+}
+DRIFT_CACHE_VERSION = 1  # bump when a drift's definition changes: old cache files are then ignored
+DRIFT_CHUNK = 20  # frames per pgkyl_cells call: one progress step each (a call costs a few s before its frames)
+
+
+def drift_terms(keys):
+  """The DRIFTS keys among keys, in DRIFTS' order (the cache's and the label's), unknown ones dropped."""
+  keys = set(keys)
+  return tuple(k for k in DRIFTS if k in keys)
+
+
+def drift_species(terms, species):
+  """The species the sum of terms depends on: species when any term depends on it, else None (E x B alone)."""
+  return species if any(DRIFTS[t][2] for t in terms) else None
+
+
+def drifts_in_equations(run):
+  """Whether the run's equations had the drifts (its options' drifts=true); None when its options do not say."""
+  v = str(run.options.get('drifts', '')).strip().lower()
+  return {'true': True, '1': True, 'false': False, '0': False}.get(v)
+
+
+def drift_tag(term, species):
+  """One drift of one species (None: E x B, the same for every species) by name: 'ExB', 'gradB_ion' (its cache file's
+    and the movie's)."""
+  return term + (f'_{species}' if species else '')
+
+
+def drift_cache_path(run_path, terms, species):
+  """The cache file of one sum of drifts of the run at run_path (named as cache_path's, by its place under base)."""
+  rel = os.path.relpath(run_path, BASE).replace(os.sep, '__')
+  tail = '+'.join(terms) + (f'_{species}' if species else '')
+  return os.path.join(CACHE_DIR,
+                      f'{rel}__drift_{tail}__v{DRIFT_CACHE_VERSION}.npz')
+
+
+def pgkyl_python():
+  """The python of the pgkyl environment (viewer.json's "pgkyl", else pgkyl on PATH): the one that has postgkyl.
+
+    Raises:
+      RuntimeError: there is no pgkyl to find it by.
+  """
+  exe = data_path('pgkyl') or shutil.which('pgkyl')
+  py = exe and os.path.join(os.path.dirname(exe), 'python')
+  if not py or not os.path.exists(py):
+    raise RuntimeError(
+        'the drifts need postgkyl: set viewer.json\'s "pgkyl" to a pgkyl executable '
+        f'(its python runs postgkyl){f"; no python beside {exe}" if exe else ""}'
+    )
+  return py
+
+
+def drift_spec(run, terms, species, frames):
+  """postgkyl's gk_cell_values keyword arguments for the R and Z components (rep cyl, directions 0 and 2) of the sum
+    of drifts terms (DRIFTS keys, taken in DRIFTS' order; species: as drift_species) at frames: pgkyl_cells.py's
+    spec, and pgkyl_cmd.drift_cells' command."""
+  terms = drift_terms(terms)
+  species = drift_species(terms, species)
+  return dict(quantity=[DRIFTS[t][0] for t in terms],
+              name=run.stem,
+              frame=','.join(str(int(k)) for k in frames),
+              species=[species] if species else None,
+              rep='cyl',
+              path=run.path,
+              geqdsk=geqdsk_path(run),
+              components=[0, 2])
+
+
+def _drift_call(run, specs, frames):
+  """One pgkyl_cells.py run over frames for specs {tag: (terms, species)} (each a sum of drifts, as drift_spec): tag
+    -> frame -> every cell's (v_R, v_Z) (n_cells, 2) float32, cell_offsets order.
+
+    Raises:
+      RuntimeError: postgkyl failed (its message's end).
+  """
+  with tempfile.TemporaryDirectory() as tmp:
+    out = os.path.join(tmp, 'cells.npz')
+    p = subprocess.run([
+        pgkyl_python(), '-I',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     'pgkyl_cells.py'),
+        json.dumps([
+            dict(drift_spec(run, terms, sp, frames), tag=tag)
+            for tag, (terms, sp) in specs.items()
+        ]), out
+    ],
+                       capture_output=True,
+                       text=True)
+    if p.returncode:
+      tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
+      raise RuntimeError('postgkyl (gk_cell_values) failed: ' +
+                         ' / '.join(tail))
+    res = {}
+    with np.load(out) as z:
+      for tag in specs:
+        got = [int(k) for k in z[f'{tag}__frames']]
+        comps = [
+            np.concatenate([
+                z[f'{tag}__c{d}_b{b}'].reshape(len(got), -1)
+                for b in range(run.nb)
+            ],
+                           axis=1) for d in (0, 2)
+        ]
+        res[tag] = {
+            k: np.stack([c[i] for c in comps], axis=-1).astype(np.float32)
+            for i, k in enumerate(got)
+        }
+  return res
+
+
+@dataclass(frozen=True)
+class DriftCells:
+  """The cell averages of the sum of drifts terms (DRIFTS keys) of species (None: E x B alone): v (n_frames, n_cells,
+    2), each cell's (v_R, v_Z) in m/s at frames (cell_offsets order; NaN where postgkyl wrote none), and whether the
+    run's equations had the drifts (drifts_in_equations)."""
+  terms: tuple
+  species: object
+  frames: np.ndarray
+  v: np.ndarray
+  in_equations: object
+
+  def at(self, k):
+    """Every cell's (v_R, v_Z) at frame k, or None when there is none (a frame not computed)."""
+    i = np.flatnonzero(self.frames == int(k)) if k is not None else []
+    return self.v[i[0]] if len(i) else None
+
+
+DRIFT_WORKERS = 4  # postgkyl processes at once (each one core; a login node stays responsive)
+_DRIFT_TERMS = {
+}  # (run path, term, species) -> {frame: (stamp, (n_cells, 2) float32)}: the cache files, read once
+
+
+def _term_store(run, term, species):
+  """One drift's cell values of the run so far (its cache file, drift_cache_path, read once): frame -> (stamp, v)."""
+  key = (run.path, term, species)
+  if key not in _DRIFT_TERMS:
+    path, st = drift_cache_path(run.path, (term, ), species), {}
+    if os.path.exists(path):
+      with np.load(path) as z:
+        st = {
+            int(k): (int(s), v)
+            for k, s, v in zip(z['frames'], z['stamp'], z['v'])
+        }
+    _DRIFT_TERMS[key] = st
+  return _DRIFT_TERMS[key]
+
+
+def _save_term(run, term, species):
+  """Writes one drift's cell values (_term_store) to its cache file."""
+  st = _term_store(run, term, species)
+  ks = sorted(st)
+  path = drift_cache_path(run.path, (term, ), species)
+  os.makedirs(CACHE_DIR, exist_ok=True)
+  tmp = path + '.tmp.npz'
+  np.savez(tmp,
+           frames=np.array(ks, int),
+           stamp=np.array([st[k][0] for k in ks], np.int64),
+           v=np.array([st[k][1] for k in ks], np.float32))
+  os.replace(tmp, path)
+
+
+def drift_cells(run, terms, species=None, frames=None, progress=None):
+  """The DriftCells of the sum of terms (DRIFTS keys; species: the species of those that depend on it) at frames
+    (None: every frame written). postgkyl computes each drift on its own (gk_cell_values), once per species, and only
+    at frames new or rewritten since (their stamps): DRIFT_CHUNK frames a call, every drift missing there in it,
+    DRIFT_WORKERS calls at once; progress(iterable, total) wraps the calls. Each drift is cached on disk in
+    runs/cache (drift_cache_path) and in memory, so another choice of drifts or species needs no postgkyl call for
+    the drifts it has. The sum is the drifts' cell averages added cell by cell: a cell's average of a sum is the sum
+    of its averages (postgkyl's own sum, gk_cell_values of the list: the same to float32; check_viewer --parts
+    drifts).
+
+    Raises:
+      ValueError: no drift among terms, or a single-block run (postgkyl's cell values need the block layout).
+      RuntimeError: postgkyl failed, or no pgkyl.
+  """
+  terms = drift_terms(terms)
+  if not terms:
+    raise ValueError('no drift chosen')
+  if run.single:
+    raise ValueError(
+        'the drifts need a multiblock run (postgkyl\'s cell values read the block layout)'
+    )
+  species = drift_species(terms, species)
+  have = run.frames()
+  want = have if frames is None else sorted(
+      set(int(k) for k in frames) & set(have))
+  stamps = {k: run.stamp(k) for k in want}
+  parts = [(t, species if DRIFTS[t][2] else None) for t in terms]
+  stores = {p: _term_store(run, *p) for p in parts}
+  # the drifts each frame lacks; frames lacking the same drifts go together, DRIFT_CHUNK a call
+  lack = {}
+  for k in want:
+    miss = tuple(p for p in parts if stores[p].get(k, (None, ))[0] != stamps[k])
+    if miss:
+      lack.setdefault(miss, []).append(k)
+  tasks = [(miss, ks[i:i + DRIFT_CHUNK]) for miss, ks in lack.items()
+           for i in range(0, len(ks), DRIFT_CHUNK)]
+  if tasks:
+    ex = ThreadPoolExecutor(DRIFT_WORKERS)
+    try:
+      futs = [
+          ex.submit(_drift_call, run,
+                    {drift_tag(*p): ((p[0], ), p[1])
+                     for p in miss}, ks) for miss, ks in tasks
+      ]
+      done = as_completed(futs)
+      for f in (progress(done, len(futs)) if progress else done):
+        for tag, got in f.result().items():
+          p = next(p for p in parts if drift_tag(*p) == tag)
+          for k, v in got.items():
+            stores[p][k] = (stamps[k], v)
+    finally:
+      ex.shutdown(cancel_futures=True)
+      for p in {p for miss, _ in tasks for p in miss}:
+        _save_term(run, *p)
+  ncell = sum(
+      int(np.prod(np.array(run.nodes[b].shape[:2]) - 1)) for b in range(run.nb))
+  blank = np.full((ncell, 2), np.nan, np.float32)
+  v = np.zeros((len(want), ncell, 2), np.float32)
+  for p in parts:
+    v += np.array([
+        stores[p][k][1] if stores[p].get(k, (None, ))[0] == stamps[k] else blank
+        for k in want
+    ]).reshape(v.shape)
+  return DriftCells(terms, species, np.array(want, int), v,
+                    drifts_in_equations(run))
 
 
 # ------------------------------------------------------------------------------------------------------ time traces

@@ -534,6 +534,75 @@ rebuilt while scrolled down.
 simulation; it needs the device runs, which are not on Stellar-AI. `--parts themes,fonts,discover` pass. Screenshots,
 light and dark, looked right.
 
+## Drift arrows (2026-12-01)
+**Drifts drawn as arrows (their sum)**, under *drawn on the poloidal plane*: none at first. Each drift picked is added
+to the sum, and the poloidal plane draws one arrow per cell, from its centre. The drifts are:
+- **E×B** (`ExB_vel`), the same for every species;
+- **∇B** (`gradB_vel`), **curvature** (`curv_vel`) and **diamagnetic** (`diamag_vel`), each of a species: a dropdown
+  for that species appears once one of them is picked (the ions by default). The diamagnetic drift is a fluid drift,
+  not a guiding-centre one; it is offered beside them, and summed if picked.
+
+**postgkyl computes each drift.** The viewer does not import postgkyl, so `pgkyl_cells.py` runs postgkyl's
+`gk_cell_values` in the pgkyl environment (the python beside viewer.json's `pgkyl`): the cell averages of the R and Z
+components (`rep cyl`, directions 0 and 2) of a drift. `gkview.drift_cells` keeps each drift of each species in
+`runs/cache` (`…__drift_<drift>[_<species>]__v1.npz`; E×B once for both species) at the movie's frames; only new or
+rewritten frames are computed: 20 frames a call, every drift missing there in it, 4 calls at once
+(`DRIFT_CHUNK`, `DRIFT_WORKERS`). The first time, a drift costs about 0.2 s per frame of one call (run E, 12 blocks:
+31 s for ∇B, curvature and diamagnetic over 175 frames), with a progress bar.
+
+**Another choice is instant (later on 2026-12-01).** At first every choice of drifts and species was a postgkyl run of
+its own over every frame: minutes on run E for each new combination. Now any choice of drifts already computed for
+that species needs no postgkyl call. The arrows are the chosen drifts' cell averages added cell by cell: a cell's
+average of a sum is the sum of its averages, so this is postgkyl's own sum (`gk_cell_values` of the list) to float32
+(6e-8; the drifts check compares them). The sum is the viewer's addition, the one sum it does: the price of not
+computing every combination. The command in the box a click on a cell of the movie opens (*the drift arrows at frame
+k*) is postgkyl's own sum, ready to paste. The movie holds each drift's arrays once (`movie_widget.drift_part`, as
+int16 of each frame's largest component: half the size of float32, within half a pixel), sent when the drift is first
+chosen, and adds the chosen ones as it draws; a choice sends only which drifts, the keys and the label
+(`drift_view`). In the page on run E: the arrows of a new choice of drifts the movie holds are drawn 0.57 s after the
+click (marimo's round trip for any sidebar change), of one it does not yet hold 0.9 s; at first it was minutes, then
+2 s and 8 MB a choice.
+
+**Arrows.** The length is proportional to the speed, with one scale for the movie's frames. Each view of the poloidal
+plane has its own key (upper right). Its speed, a round number, is the median speed in the view, each cell weighted by
+its area there, so a typical arrow is about the key's length. An arrow longer than 2.5 keys is drawn at that length,
+and the label says so: the diamagnetic drift reaches 10^6 m/s where the density is small.
+
+**The same spread in every view (later on 2026-12-01).** The arrows sit on a grid over the view, centred in it, and
+each shows the average of the cell its point falls in (the cell's colour is that same average): a large cell has
+several, a cell smaller than the spacing may have none (`viewer_plots.arrow_anchors`, the movie's `arrowAnchors`).
+The spacing aims at about 120 arrows over the area the drawn cells cover in the view, 12 to 22 px apart, and the key
+is 14/22 of it (`arrow_spacing`, `DRIFT_*`). Before, an arrow sat at a cell's centre, one per 22 px square: the
+outboard midplane view, whose cells are 16 to the whole outboard side, had no centre in it and no arrow; the legs had
+four across. On run E now, static figure (page size): whole domain 121 arrows, lower divertor 118, outboard midplane
+226, inboard midplane 234, a typical arrow 0.6 to 1.0 key; in the page's narrower plane, 56 to 141 per view. On a
+half domain shown whole, the arrows are on the simulated half only. On a run whose options say `drifts=false`, the drifts are computed
+from its fields all the same, and the label says *not in this run's equations*. The static figure, the figure
+export and the MP4 draw them too (`viewer_plots.map_figure(drifts=…)`). View keys: `drifts`
+(`ExB,gradB,curv,diamag`) and `drift_species`.
+
+**postgkyl, for this** (in `src/`, with analytic tests): `curv_vel`, the curvature drift `(m <v_par^2> / q) (curl b)^i
+/ B` with `<v_par^2> = M2par / M0`, the term the gyrokinetic equation uses (Gkeyll's `dualcurlbhatoverB`), and the
+geometry vector `geo_int_dualcurlbhatoverB`; `gk_cell_values -d/--direction -r/--rep`, one component of vector
+quantities; and E×B and the diamagnetic drift now carry their field's frame and time (they took the geometry file's,
+frame 0, which `gk_cell_values` grouped them by).
+
+Checked: `check_viewer.py --parts drifts --browser <chrome-headless-shell>`, 12 of 12, on run E:
+- postgkyl's cells are the viewer's (its own potential, difference 0 V at the last two frames);
+- the viewer's E×B + ∇B (ions), the two drifts added, is postgkyl's own sum in every cell (6e-8, float32);
+- another choice of drifts or species, from drifts computed before, calls postgkyl no more (0 calls, 0.00 s);
+- launched with `--drifts ExB`: the movie's drifts and keys; asked for a drift, the kernel sends its arrays for every
+  cell at every frame the movie plays (and nothing for an unknown one); the static figure's quiver, the view key and
+  the cell's pgkyl command; launched without: no arrows;
+- a run without drifts in its equations says so;
+- the static figure in every view: at least 60 arrows, a typical one 0.4 to 1.6 keys long;
+- in the page: E×B arrows in the whole domain, at least 40 in each view of the sidebar's poloidal view, then ∇B added
+  in the sidebar: the arrows of the sum, and the species dropdown.
+
+The labels brought a new symbol, ∇, which no theme font has: Viewer Symbols was rebuilt (`fonts/make_symbols.py`, 71
+characters), and `--parts fonts` passes again. `--parts sidebar,discover,themes,fonts,picks,liveplot --browser` pass
+apart from liveplot's heat-burst check, which needs the Perlmutter runs (it failed before too).
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -643,6 +712,7 @@ Simulations offered: `viewer.json`'s `sims` (`gkview.SIMS`). Shot and equilibriu
 | `viewer_plots.py` | figures: map (matplotlib), profiles / targets / traces / probe / balance (plotly); the curves shown (each species, simulated, measured); the shared colour scale; figure and movie export; the poster theme's two looks; the page CSS |
 | `movie_widget.py` | the browser-side movie (anywidget: the payload from the cache, and the canvas player in JavaScript), and LivePlot: the tab charts that follow it |
 | `pgkyl_cmd.py` | the pgkyl command equivalent to each curve, cell and map the page draws (click it) |
+| `pgkyl_cells.py` | run in the pgkyl environment: postgkyl's `gk_cell_values` of a sum of drifts, saved for the viewer (Drift arrows) |
 | `viewer_state.py` | where the viewer opens: the view keys, state files, the `./view.sh` line, the blocks syntax |
 | `run_options.py` | the Options tab: the driver's options read from its source, the run's values, its jobs, its start-up report |
 | `thomson.py` | measured profiles of the run's shot from `runs/flux/<shot>.h5`: Thomson (MPTS) n_e and T_e, CHERS T_i, TRANSP T_i and n_D; the beam flattop, the averaging window, the placement |

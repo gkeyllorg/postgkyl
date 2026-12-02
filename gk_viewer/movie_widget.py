@@ -338,22 +338,106 @@ def layer_kinds(layers):
   ]
 
 
+def drift_view(run, layer, frames):
+  """The Movie's drifts, small (sent at every choice of drifts or species): the drifts of a viewer_plots.DriftLayer of
+    run by their tags (gkview.drift_tag; the page asks for the arrays of those it lacks once, drift_part, and adds them
+    up), the frames it plays that the layer has, the key's speed and text in each view (the sum's), the label, the
+    drawing's sizes (viewer_plots.DRIFT_*) and the pgkyl commands of the sum (pgkyl_cmd.drift_cells; the page fills
+    in the frame); {} for no layer."""
+  if layer is None:
+    return {}
+  dc = layer.cells
+  have = set(int(k) for k in dc.frames)
+  return dict(tags=[
+      gv.drift_tag(t, dc.species if gv.DRIFTS[t][2] else None) for t in dc.terms
+  ],
+              frames=[int(k) for k in frames if int(k) in have],
+              keys={
+                  z: [sp, vp.speed_text(sp)]
+                  for z, sp in layer.speeds.items()
+              },
+              label=layer.label,
+              px=vp.DRIFT_PX,
+              bin=vp.DRIFT_BIN,
+              min=vp.DRIFT_MIN,
+              count=vp.DRIFT_COUNT,
+              shaft=vp.DRIFT_SHAFT,
+              cap=vp.DRIFT_CAP,
+              cmd=pc.drift_cells(run, dc.terms, dc.species))
+
+
+def drift_part(run, tag, frames):
+  """One drift's arrays for the page (a reply to its ask, Movie._drift_asked), from the drift's cache (gkview.
+    drift_cells, which the choice filled): every cell's (v_R, v_Z) at frames as int16 of each frame's largest
+    |component| (scale; -32768: none), base64."""
+  term, _, species = tag.partition('_')
+  dc = gv.drift_cells(run, [term], species or None, frames)
+  v = dc.v.astype(np.float64)
+  big = np.where(np.isfinite(v), np.abs(v), 0.0).max(
+      axis=(1, 2)) if len(v) else np.zeros(0)
+  big = np.where(big > 0, big, 1.0)
+  q = np.where(np.isfinite(v),
+               np.round(np.nan_to_num(v) / big[:, None, None] * 32767), -32768)
+  return dict(kind='drift',
+              tag=tag,
+              frames=[int(k) for k in dc.frames],
+              ncell=int(v.shape[1]),
+              v=_b64(q.astype('<i2')),
+              scale=_b64(big.astype('<f4')))
+
+
 class Movie(anywidget.AnyWidget):
   """The page-side player: data (movie_data), look (movie_look), zoom (a key of data['boxes']), frame (the frame
     number shown; the page sets it on pause / scrub / step, the notebook sets it from its slider), probe (the cell a
     click picked; a click on the space-time strip also moves to that time), background (background_ref: the device
     picture BackgroundLoader put into the page and where it goes; {} for none), layers (layer_kinds: what the poloidal
-    plane draws: 'quantity', the cells, and the kinds of data['lines'])."""
+    plane draws: 'quantity', the cells, and the kinds of data['lines']), drifts (drift_view: the drift arrows on
+    the poloidal plane, their sum; {} for none). run: the run, whose drifts' arrays the page asks for
+    (_drift_asked)."""
   data = traitlets.Dict().tag(sync=True)
   look = traitlets.Dict().tag(sync=True)
   zoom = traitlets.Unicode('whole domain').tag(sync=True)
   background = traitlets.Dict({}).tag(sync=True)
   layers = traitlets.List(layer_kinds(vp.Layers())).tag(sync=True)
+  drifts = traitlets.Dict({}).tag(sync=True)
   # the frame shown; None: no frame (the empty run)
   frame = traitlets.Int(0, allow_none=True).tag(sync=True)
   probe = traitlets.Int(-1).tag(
       sync=True
   )  # the probed cell (cell_offsets order), set by a click on the page
+
+  def __init__(self, *, run=None, **traits):
+    super().__init__(**traits)
+    self._run, self._sent = run, set()
+    self.on_msg(self._drift_asked)
+
+  def _send_drifts(self, tags):
+    """Each drift of tags among the chosen ones sent on its own (drift_part), or what went wrong."""
+    d = self.drifts or {}
+    for tag in tags:
+      if tag not in (d.get('tags') or ()) or self._run is None:
+        continue
+      try:
+        self.send(drift_part(self._run, tag, d['frames']))
+        self._sent.add(tag)
+      except Exception as e:
+        self.send(dict(kind='drift', tag=tag, error=f'{type(e).__name__}: {e}'))
+
+  @traitlets.observe('drifts')
+  def _drifts_chosen(self, change):
+    """A new choice: the drifts not sent to this movie yet go at once, before the notebook's later cells run (the page's
+      own ask, _drift_asked, would wait for them)."""
+    self._send_drifts([
+        t for t in (change['new'] or {}).get('tags') or ()
+        if t not in self._sent
+    ])
+
+  def _drift_asked(self, _, content, buffers):
+    """The page asks for the arrays of drifts it lacks (content: kind 'drift', their tags): a page drawn anew (a
+      reload) has none of those sent before."""
+    del buffers
+    if isinstance(content, dict) and content.get('kind') == 'drift':
+      self._send_drifts(content.get('tags') or ())
 
   _css = CMD_CSS + """
 .gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 10px 12px 12px;
@@ -389,6 +473,7 @@ const ICON = {
 function bytes(s) { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
 const f32 = s => new Float32Array(bytes(s).buffer);
 const i32 = s => new Int32Array(bytes(s).buffer);
+const i16 = s => new Int16Array(bytes(s).buffer);
 function rgb(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
 function niceStep(span, n) { const raw = span / n, e = Math.pow(10, Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * e) return m * e; return 10 * e; }
@@ -415,6 +500,29 @@ function render({ model, el }) {
   let L = model.get('look'), lut = [], lutRGB = [];
   let pos = Math.max(0, D.frames.indexOf(model.get('frame'))); if (D.frames.indexOf(model.get('frame')) < 0) pos = n - 1;
   let playing = false, raf = 0, last = 0, ring = 0, lastSent = null;
+  // the drift arrows (model 'drifts', movie_widget.drift_view): the drifts summed, by tag, and each drift's arrays
+  // (DT, kept for this movie: per frame played, every cell's (v_R, v_Z)), asked of the kernel once (drift_part)
+  let DR = null;
+  const DT = new Map(), asked = new Set();
+  function readDrifts() {
+    const d = model.get('drifts') || {};
+    DR = d.tags && d.tags.length ? d : null;
+    const lack = DR ? DR.tags.filter(t => !DT.has(t) && !asked.has(t)) : [];
+    if (lack.length) { lack.forEach(t => asked.add(t)); model.send({ kind: 'drift', tags: lack }); }
+    // for the checks: what the arrows are, once all of their arrays are here
+    el.dataset.drifts = DR && DR.tags.every(t => DT.has(t)) ? DR.label : '';
+  }
+  function onDriftMsg(msg) {   // a drift asked for, or sent with a new choice (before it, maybe)
+    if (!msg || msg.kind !== 'drift') return;
+    asked.delete(msg.tag);
+    if (msg.error) { el.dataset.driftError = msg.error; return; }
+    DT.set(msg.tag, { q: i16(msg.v), sc: f32(msg.scale), ncell: msg.ncell,
+                      at: new Map(msg.frames.map((k, j) => [k, j])) });
+    readDrifts();
+    if (!playing) draw();
+  }
+  model.on('msg:custom', onDriftMsg);
+  readDrifts();
 
   el.classList.add('gkv-movie'); el.tabIndex = 0;
   el.innerHTML = `<div class="bar-slot"><div class="bar">
@@ -447,7 +555,8 @@ function render({ model, el }) {
     const v = { b, i, j, frame: D.frames[f], ref: D.pg.ref ? D.pg.ref[f] : '' };
     cmd.show([{ name: `the cell at frame ${v.frame}`, text: fillT(D.pg.cell, v) },
               { name: `block ${b} at frame ${v.frame}` + (D.pg.ref ? ` (change since frame ${v.ref})` : ''), text: fillT(D.pg.map, v) },
-              { name: 'the cell at every frame', text: fillT(D.pg.hist, v) }],
+              { name: 'the cell at every frame', text: fillT(D.pg.hist, v) }]
+               .concat(DR ? [{ name: `the drift arrows at frame ${v.frame}`, text: fillT(DR.cmd, v) }] : []),
              `· block ${b}, cell i = ${i} (psi, the file's), j = ${j} (theta)`);
   }
   // the bar floats unless all of its place is in view (the page scrolled past the movie's top, not down to it, or the
@@ -571,7 +680,7 @@ function render({ model, el }) {
     }
     // the plot area shows more than the view's box where their shapes differ: the R and Z it spans
     const vis = [b[0] + (ml - ox) / s, b[0] + (ml + pw - ox) / s, b[3] - (mt + ph - oy) / s, b[3] - (mt - oy) / s];
-    geo.rz = { b, vis, X, Y, paths, cen, mpaths, mcen, lines, ml, mt, mb, pw, ph, s, ox, oy, view: model.get('zoom') };
+    geo.rz = { b, vis, X, Y, cp, V, paths, cen, mpaths, mcen, lines, ml, mt, mb, pw, ph, s, ox, oy, view: model.get('zoom') };
   }
 
   // space-time: one offscreen image per strip (x = cell along the strip, y = frame, time upward)
@@ -612,6 +721,104 @@ function render({ model, el }) {
     x.moveTo(X + 3, Y - 3); x.lineTo(X - 3, Y + 3); x.stroke(); x.lineWidth = 1.2; x.strokeStyle = L.ink; x.stroke();
   }
 
+  // the arrows' anchors (viewer_plots.arrow_anchors, the static figure's): a grid of points DR.bin px apart, centred
+  // in the plot area, each with the drawn cell it falls in, whose average its arrow shows (a large cell has several,
+  // a cell smaller than the spacing maybe none; a point in no drawn cell, or in a mirrored half, none): the same
+  // spread in every view. For the view as laid out (buildRZ starts them over)
+  function arrowAnchors(g) {
+    const V = g.V, xs = new Float64Array(V), ys = new Float64Array(V);
+    const outline = c => {   // cell c in px: its points in xs, ys, and its bounding box
+      let xa = Infinity, xb = -Infinity, ya = Infinity, yb = -Infinity;
+      for (let v = 0; v < V; v++) {
+        xs[v] = g.X(g.cp[2 * V * c + 2 * v]); ys[v] = g.Y(g.cp[2 * V * c + 2 * v + 1]);
+        xa = Math.min(xa, xs[v]); xb = Math.max(xb, xs[v]); ya = Math.min(ya, ys[v]); yb = Math.max(yb, ys[v]);
+      }
+      return [xa, xb, ya, yb];
+    };
+    // the spacing (viewer_plots.arrow_spacing): about DR.count arrows over the drawn cells' area in the plot area
+    // (each cell's area times its bounding box's share in it), DR.min to DR.bin px apart; the key in proportion
+    let area = 0;
+    for (const c of rzc) {
+      const [xa, xb, ya, yb] = outline(c);
+      let a = 0;
+      for (let v = 0, w = V - 1; v < V; w = v++) a += xs[w] * ys[v] - xs[v] * ys[w];
+      const share = Math.max(0, Math.min(xb, g.ml + g.pw) - Math.max(xa, g.ml)) *
+                    Math.max(0, Math.min(yb, g.mt + g.ph) - Math.max(ya, g.mt)) / Math.max((xb - xa) * (yb - ya), 1e-300);
+      area += Math.abs(a) / 2 * share;
+    }
+    const bin = Math.min(DR.bin, Math.max(DR.min, Math.sqrt(area / DR.count)));
+    g.keyPx = DR.px * bin / DR.bin;
+    const ni = Math.floor(g.pw / bin), nj = Math.floor(g.ph / bin);
+    const x0 = g.ml + (g.pw - ni * bin + bin) / 2, y0 = g.mt + (g.ph - nj * bin + bin) / 2;
+    const owner = new Int32Array(ni * nj).fill(-1);
+    for (const c of rzc) {
+      const [xa, xb, ya, yb] = outline(c);
+      const i0 = Math.max(0, Math.ceil((xa - x0) / bin)), i1 = Math.min(ni - 1, Math.floor((xb - x0) / bin));
+      const j0 = Math.max(0, Math.ceil((ya - y0) / bin)), j1 = Math.min(nj - 1, Math.floor((yb - y0) / bin));
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        if (owner[i * nj + j] >= 0) continue;
+        const px = x0 + i * bin, py = y0 + j * bin;
+        let inside = false;   // a ray to the right crosses the outline an odd number of times
+        for (let v = 0, w = V - 1; v < V; w = v++)
+          if ((ys[v] > py) !== (ys[w] > py) && px < xs[w] + (xs[v] - xs[w]) * (py - ys[w]) / (ys[v] - ys[w]))
+            inside = !inside;
+        if (inside) owner[i * nj + j] = c;
+      }
+    }
+    const out = [];
+    for (let i = 0; i < ni; i++) for (let j = 0; j < nj; j++)
+      if (owner[i * nj + j] >= 0) out.push([x0 + i * bin, y0 + j * bin, owner[i * nj + j]]);
+    return out;
+  }
+
+  // the drift arrows at frame i0 from each anchor: the key's length (g.keyPx) per the view's key speed, capped at DR.cap
+  // keys, ink over a halo of the surface; the key in the upper right, the label in the lower left. Returns the
+  // number drawn
+  function drawDrifts(x, g, i0) {
+    if (!DR || !n || !g.b) return 0;
+    // each summed drift's row at the frame shown: none (a drift not here yet, or without the frame), no arrows
+    const parts = DR.tags.map(t => DT.get(t)).map(p => p && p.at.has(D.frames[i0]) ? p : null);
+    if (parts.some(p => !p)) return 0;
+    if (!g.anchors) g.anchors = arrowAnchors(g);
+    const [speed, stext] = DR.keys[g.view] || DR.keys['whole domain'] || [1, '1 m/s'];
+    const key = g.keyPx, per = key / speed, cap = DR.cap * key;
+    const rows = parts.map(p => { const j = p.at.get(D.frames[i0]); return [p.q, 2 * j * p.ncell, p.sc[j] / 32767]; });
+    const arrows = [];
+    let capped = false;
+    for (const [ax, ay, c] of g.anchors) {
+      // the drifts added (the page's sum of what postgkyl computed for each; the static figure's is gkview.drift_cells')
+      let vr = 0, vz = 0, none = false;
+      for (const [q, base, s] of rows) {
+        const qr = q[base + 2 * c], qz = q[base + 2 * c + 1];
+        if (qr === -32768 || qz === -32768) { none = true; break; }
+        vr += qr * s; vz += qz * s;
+      }
+      if (none) continue;
+      const sp = Math.hypot(vr, vz);
+      let len = sp * per;
+      if (len < 0.5) continue;
+      if (len > cap) { len = cap; capped = true; }
+      arrows.push([ax, ay, vr / sp, -vz / sp, len]);
+    }
+    const arrow = (X0, Y0, ux, uy, len) => {
+      const h = Math.min(5, 0.45 * len), w = 0.6 * h, X1 = X0 + ux * len, Y1 = Y0 + uy * len;
+      x.beginPath(); x.moveTo(X0, Y0); x.lineTo(X1 - ux * h * 0.8, Y1 - uy * h * 0.8); x.stroke();
+      x.beginPath(); x.moveTo(X1, Y1); x.lineTo(X1 - ux * h - uy * w, Y1 - uy * h + ux * w);
+      x.lineTo(X1 - ux * h + uy * w, Y1 - uy * h - ux * w); x.closePath(); x.fill();
+    };
+    const keyX = g.ml + g.pw - 8 - key, keyY = g.mt + 12;
+    for (const pass of [0, 1]) {   // the halo under every arrow, then the arrows
+      x.strokeStyle = x.fillStyle = pass ? L.ink : L.surf; x.lineWidth = pass ? DR.shaft : DR.shaft + 2;
+      x.lineJoin = 'round'; x.lineCap = 'round';
+      for (const a of arrows) arrow(...a);
+      arrow(keyX, keyY, 1, 0, key);
+    }
+    text(x, stext, keyX - 6, keyY, { align: 'right', base: 'middle', size: 11 });
+    const lab = DR.label + (capped ? ` (capped at ${DR.cap} keys)` : '');
+    text(x, fitText(x, [lab, DR.label], g.pw - 8, 10), g.ml + 4, g.mt + g.ph - 6, { size: 10 });
+    return arrows.length;
+  }
+
   function drawRZ(i0, i1, a) {
     const x = ctx.rz, g = geo.rz;
     x.fillStyle = L.surf; x.fillRect(0, 0, geo.LW, geo.rzH);
@@ -639,9 +846,10 @@ function render({ model, el }) {
     x.setLineDash([]); x.globalAlpha = 1;
     if (cells) for (const c of D.bad[i0] || []) { cross(x, g.cen[2 * c], g.cen[2 * c + 1]);
       if (D.mirror) cross(x, g.mcen[2 * c], g.mcen[2 * c + 1]); }
-    if (on.includes('grid') && D.grid_note)   // the grid's edges as chords: said on the plane
-      text(x, fitText(x, [D.grid_note, D.grid_note.split(':')[0]], g.pw - 8, 10), g.ml + 4, g.mt + g.ph - 6,
-           { size: 10 });
+    if (on.includes('grid') && D.grid_note)   // the grid's edges as chords: said on the plane (above the drifts')
+      text(x, fitText(x, [D.grid_note, D.grid_note.split(':')[0]], g.pw - 8, 10), g.ml + 4,
+           g.mt + g.ph - (DR ? 20 : 6), { size: 10 });
+    el.dataset.arrows = drawDrifts(x, g, i0);
     const pr = model.get('probe');
     if (pr >= 0 && pr < nc && drawn[pr]) for (const p of D.mirror ? [g.paths[pr], g.mpaths[pr]] : [g.paths[pr]]) {
       x.lineWidth = 2.5; x.strokeStyle = L.surf; x.stroke(p); x.lineWidth = 1.5; x.strokeStyle = L.accent; x.stroke(p); }
@@ -879,6 +1087,7 @@ function render({ model, el }) {
   model.on('change:zoom', () => { buildRZ(); draw(); });
   model.on('change:background', () => { if (!playing) draw(); });
   model.on('change:layers', () => { if (!playing) draw(); });
+  model.on('change:drifts', () => { readDrifts(); if (!playing) draw(); });
   const onBackground = () => { if (!playing) draw(); };   // the picture arrived (BackgroundLoader)
   window.addEventListener('gkv:background', onBackground);
   model.on('change:probe', () => { if (!playing) draw(); if (model.get('probe') < 0) cmd.hide(); });
@@ -893,7 +1102,7 @@ function render({ model, el }) {
   // for the checks: the canvas pixel of a point (R, Z) on the poloidal plane, and the view's box [R0, R1, Z0, Z1]
   el.__rz = { px: (R, Z) => [geo.rz.X(R) * dpr(), geo.rz.Y(Z) * dpr()], box: () => geo.rz.b,
               area: () => [geo.rz.ml, geo.rz.mt, geo.rz.ml + geo.rz.pw, geo.rz.mt + geo.rz.ph].map(v => v * dpr()),
-              lines: () => model.get('layers') || [] };
+              lines: () => model.get('layers') || [], view: () => geo.rz.view };
   applyLook(); layout(); draw();
   // re-lay out on a width change, on the next animation frame (not inside the observer's callback)
   let width = el.clientWidth, pending = 0;
@@ -903,6 +1112,7 @@ function render({ model, el }) {
   });
   ro.observe(el);
   return () => { ro.disconnect(); io.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
+    model.off('msg:custom', onDriftMsg);
                  window.removeEventListener('gkv:background', onBackground);
                  window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar); };
 }

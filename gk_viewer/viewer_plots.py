@@ -1025,6 +1025,189 @@ class Layers:
   wall: bool = True
 
 
+# the drift arrows (DriftLayer), in px of the page (the matplotlib figures': at 110 dpi): about DRIFT_COUNT arrows in
+# a view, DRIFT_MIN to DRIFT_BIN apart (arrow_spacing); the key arrow DRIFT_PX long at DRIFT_BIN apart, shorter in
+# proportion when closer; the shaft DRIFT_SHAFT wide; an arrow longer than DRIFT_CAP key arrows is drawn at that length
+DRIFT_PX, DRIFT_BIN, DRIFT_MIN, DRIFT_COUNT, DRIFT_SHAFT, DRIFT_CAP = 14, 22, 12, 120, 1.6, 2.5
+
+
+def arrow_spacing(area_px):
+  """(spacing, key length) of the drift arrows in px, for drawn cells covering area_px px^2 of a view: about
+    DRIFT_COUNT arrows, DRIFT_MIN to DRIFT_BIN apart (a thin domain, the whole device's edge, gets them closer), the
+    key DRIFT_PX / DRIFT_BIN of the spacing (as the movie's arrowAnchors)."""
+  step = float(
+      np.clip(np.sqrt(max(area_px, 0.0) / DRIFT_COUNT), DRIFT_MIN, DRIFT_BIN))
+  return step, DRIFT_PX * step / DRIFT_BIN
+
+
+@dataclass(frozen=True)
+class DriftLayer:
+  """The arrows the poloidal plane draws of a sum of drifts: postgkyl's cell averages (gkview.DriftCells), an arrow
+    per cell (thinned to one per DRIFT_BIN square), its length proportional to the speed; speeds: each view's (a key
+    of zoom_boxes) key arrow in m/s, one for a movie's frames; label: what they are."""
+  cells: object
+  speeds: dict
+  label: str
+
+  def speed(self, zoom):
+    """The key arrow's speed (m/s) in the view zoom (the whole domain's for a view it has none of)."""
+    return self.speeds.get(zoom, self.speeds.get('whole domain', 1.0))
+
+
+def speed_text(v):
+  """'500 m/s', '2 km/s', '2.5 Mm/s'."""
+  for f, u in ((1e6, 'Mm/s'), (1e3, 'km/s'), (1.0, 'm/s')):
+    if abs(v) >= f or f == 1.0:
+      return f'{v / f:g} {u}'
+
+
+def _cell_shapes(run, shown):
+  """The drawn blocks' cells: (their indices in cell_offsets order (n,), their outlines (gkview.cell_polygons, as the
+    plane draws them), one [cells, points, (R, Z)] array per block, their bounding boxes' corners lo, hi (n, 2), and
+    their areas in the plane (n,), m^2)."""
+  off = gv.cell_offsets(run)
+  polys = [gv.cell_polygons(run, b) for b in shown]
+  polys = [p.reshape(-1, *p.shape[2:]) for p in polys]
+  cells = np.concatenate(
+      [off[b] + np.arange(len(p)) for b, p in zip(shown, polys)])
+  lo = np.concatenate([p.min(axis=1) for p in polys])
+  hi = np.concatenate([p.max(axis=1) for p in polys])
+  area = np.concatenate([
+      0.5 * np.abs(
+          np.sum(p[..., 0] * np.roll(p[..., 1], -1, axis=1) -
+                 np.roll(p[..., 0], -1, axis=1) * p[..., 1],
+                 axis=1)) for p in polys
+  ])
+  return cells, polys, lo, hi, area
+
+
+def drift_layer(run, dc, frames, blocks=None, mirror=False):
+  """The DriftLayer of gkview.DriftCells dc over the frames shown (a movie's: one scale for them all) in the drawn
+    blocks: in each view, the key's speed the round number (nice_limit) at or above the median speed there, each cell
+    weighted by its area in the view's box (its bounding box's share in it): the arrows sit on a grid (arrow_anchors),
+    so a cell has arrows in proportion to its area, and a typical arrow is about the key's length. mirror: a half
+    domain shown whole (the arrows stay on its simulated half; said in the label)."""
+  want = {int(k) for k in frames}
+  rows = [i for i, k in enumerate(dc.frames) if int(k) in want]
+  shown = shown_blocks(run, blocks)
+  cells, _, lo, hi, area = _cell_shapes(run, shown)
+  sp = np.hypot(dc.v[rows][:, cells, 0], dc.v[rows][:, cells,
+                                                    1]) if rows else np.zeros(
+                                                        (0, len(cells)))
+  speeds = {}
+  for zoom, box in zoom_boxes(run, None if len(shown) == run.nb else set(shown),
+                              mirror).items():
+    if box is None:
+      continue
+    share = np.prod(np.clip(
+        np.minimum(hi, [box[1], box[3]]) - np.maximum(lo, [box[0], box[2]]), 0,
+        None),
+                    axis=1) / np.maximum(np.prod(hi - lo, axis=1), 1e-300)
+    w = np.broadcast_to(area * share, sp.shape).ravel()
+    v = sp.ravel()
+    ok = np.isfinite(v) & (w > 0)
+    if ok.any(
+    ):  # a view no cell reaches into (no arrow) takes the whole domain's (DriftLayer.speed)
+      v, w = v[ok], w[ok]
+      order = np.argsort(v)
+      cum = np.cumsum(w[order])
+      speeds[zoom] = nice_limit(v[order][np.searchsorted(cum, cum[-1] / 2)])
+  what = ' + '.join(gv.DRIFTS[t][1] for t in dc.terms)
+  who = f' ({gv.species_tag(dc.species)[0]})' if dc.species else ''
+  notes = [
+      'not in this run\'s equations' if dc.in_equations is False else '',
+      'on the simulated half' if mirror and run.layout.half else ''
+  ]
+  return DriftLayer(
+      dc, speeds,
+      f'drifts{who}: {what}' + ''.join(f'; {n}' for n in notes if n))
+
+
+def arrow_anchors(run, shown, box, step):
+  """The drift arrows' anchors in the view box (R0, R1, Z0, Z1): a grid of points step apart, centred in it, each with
+    the drawn cell it falls in, whose average its arrow shows (a large cell has several, a cell smaller than the
+    spacing maybe none; a point in no drawn cell none): the same spread in every view, as the movie's (its
+    arrowAnchors). Returns (points (m, 2), their cells (m,), cell_offsets order)."""
+  from matplotlib.path import Path
+  x0, x1, y0, y1 = box
+  ni, nj = int((x1 - x0) // step), int((y1 - y0) // step)
+  xs = x0 + (x1 - x0 - ni * step + step) / 2 + step * np.arange(ni)
+  ys = y0 + (y1 - y0 - nj * step + step) / 2 + step * np.arange(nj)
+  pts = np.stack(np.meshgrid(xs, ys, indexing='ij'), axis=-1).reshape(-1, 2)
+  owner = np.full(len(pts), -1)
+  cells, polys, lo, hi, _ = _cell_shapes(run, shown)
+  outline = [q for p in polys for q in p]
+  for n in np.flatnonzero((hi[:, 0] >= x0) & (lo[:, 0] <= x1) & (hi[:, 1] >= y0)
+                          & (lo[:, 1] <= y1)):
+    sel = np.flatnonzero((owner < 0) & (pts[:, 0] >= lo[n, 0])
+                         & (pts[:, 0] <= hi[n, 0]) & (pts[:, 1] >= lo[n, 1])
+                         & (pts[:, 1] <= hi[n, 1]))
+    if len(sel):
+      owner[sel[Path(outline[n]).contains_points(pts[sel])]] = cells[n]
+  keep = owner >= 0
+  return pts[keep], owner[keep]
+
+
+def _draw_drifts(ax, fig, run, layer, k, shown, zoom, pal, lw, fs, y_note):
+  """The drift arrows on the poloidal plane ax (its limits and aspect set) in the view zoom, at frame k: from
+    arrow_anchors arrow_spacing apart (by the drawn cells' area in the view), its key length per the view's key speed,
+    capped at DRIFT_CAP key arrows; the key in the upper right, the label in the lower left at y_note (axes fraction).
+    None where the layer has no frame k."""
+  v = layer.cells.at(k)
+  if v is None:
+    return
+  (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+  box = ax.get_position()
+  W, H = fig.get_size_inches() * fig.dpi * [box.width, box.height]
+  px = min(W / (x1 - x0), H /
+           (y1 - y0)) * 110 / fig.dpi  # page px per metre (equal aspect)
+  cells, _, lo, hi, area = _cell_shapes(run, shown)
+  share = np.prod(np.clip(
+      np.minimum(hi, [x1, y1]) - np.maximum(lo, [x0, y0]), 0, None),
+                  axis=1) / np.maximum(np.prod(hi - lo, axis=1), 1e-300)
+  step, key_px = arrow_spacing(float(np.sum(area * share)) * px**2)
+  pts, cell = arrow_anchors(run, shown, (x0, x1, y0, y1), step / px)
+  vec = v[cell].astype(float)
+  ok = np.isfinite(vec).all(axis=1)
+  pts, vec = pts[ok], vec[ok]
+  speed = layer.speed(zoom)
+  unit = key_px / px / speed  # metres of arrow per m/s
+  sp = np.hypot(*vec.T)
+  vec = vec * (np.minimum(sp, DRIFT_CAP * speed) /
+               np.where(sp > 0, sp, 1))[:, None]
+  arrows = dict(angles='xy',
+                scale_units='xy',
+                scale=1 / unit,
+                color=pal.ink,
+                edgecolor=pal.surf,
+                linewidth=lw(0.4),
+                units='inches',
+                width=lw(DRIFT_SHAFT) / 110,
+                headwidth=3.5,
+                headlength=4,
+                headaxislength=3.5,
+                zorder=4)
+  q = ax.quiver(pts[:, 0], pts[:, 1], vec[:, 0], vec[:, 1], **arrows)
+  ax.quiverkey(q,
+               0.97,
+               0.97,
+               speed,
+               speed_text(speed),
+               labelpos='W',
+               coordinates='axes',
+               color=pal.ink,
+               labelcolor=pal.ink2,
+               fontproperties={'size': fs(8)})
+  ax.text(0.01,
+          y_note,
+          layer.label + (f' (capped at {DRIFT_CAP:g} keys)' if
+                         (sp > DRIFT_CAP * speed).any() else ''),
+          transform=ax.transAxes,
+          fontsize=fs(7.5),
+          color=pal.ink2,
+          va='bottom')
+
+
 def separatrix_rows(run, blocks=None):
   """(block, node row) of the separatrix in the drawn blocks: the inner edge (row 0) of each SOL block with an
   aligned block under it, and the LCFS row of a block holding closed and open field lines (Layout.lcfs)."""
@@ -1127,7 +1310,8 @@ def map_figure(run,
                slide=None,
                background=None,
                mirror=False,
-               layers=Layers()):
+               layers=Layers(),
+               drifts=None):
   """Poloidal plane (true R-Z, wall, separatrix) + every cell unrolled; x = cells with n <= 0 (any species).
     scale: a fixed_scale() dict (one colour scale over a movie's frames), else colour_norm's. blocks: draw only these
     (None: all; the colour scale and the 'whole domain' view are theirs). vals: block -> values to draw instead of the
@@ -1135,7 +1319,8 @@ def map_figure(run,
     the whole figure; 'half', the poloidal plane alone (the strips need the width); None: the page's.
     background: device_background(), drawn behind the cells on the poloidal plane (None: none). mirror: a half
     domain drawn whole on the poloidal plane, its mirror image across Z = 0 too (z_signs; the strips stay one half).
-    layers: what the poloidal plane draws (Layers; mirrored with its cells)."""
+    layers: what the poloidal plane draws (Layers; mirrored with its cells). drifts: (DriftLayer, frame k), drift
+    arrows on the poloidal plane at frame k (on the simulated half alone), or None."""
   shown = shown_blocks(run, blocks)
   sel = None if len(shown) == run.nb else set(shown)
   if vals is None:
@@ -1299,6 +1484,9 @@ def map_figure(run,
       ax.set_xlim(box[0], box[1])
       ax.set_ylim(box[2], box[3])
     ax.set_aspect('equal')
+    if drifts is not None:  # after the limits: the arrows are thinned and sized in the view's pixels
+      _draw_drifts(ax, fig, run, *drifts, shown, zoom, pal, lw, fs,
+                   0.05 if layers.grid and not edges['curved'] else 0.01)
     # few, short tick labels: a zoomed view's 0.0025 m steps ('−0.0075') ran into each other and pushed the Z
     # label off the figure
     for axis, n in ((ax.xaxis, 4), (ax.yaxis, 5)):
@@ -4282,11 +4470,12 @@ def render_movie(run,
                  slide=None,
                  background=None,
                  mirror=False,
-                 layers=Layers()):
+                 layers=Layers(),
+                 drifts=None):
   """An MP4 of the map over the given frame numbers, one colour scale for all of them, the time and frame on each.
     H.264 from imageio-ffmpeg's ffmpeg (the system ffmpeg has no H.264 encoder). progress(iterable, total) wraps the
-    loop. slide, background, mirror, layers: map_figure's (frames drawn at 110 dpi x 1.5 for a slide). Returns the
-    path."""
+    loop. slide, background, mirror, layers: map_figure's (frames drawn at 110 dpi x 1.5 for a slide). drifts: a
+    DriftLayer (one key for every frame), or None. Returns the path."""
   import imageio_ffmpeg
   allf = [int(k) for k in summ['frames']]
   rows = [allf.index(k) for k in frames]
@@ -4327,7 +4516,8 @@ def render_movie(run,
           slide=slide,
           background=background,
           mirror=mirror,
-          layers=layers)
+          layers=layers,
+          drifts=None if drifts is None else (drifts, k))
       if slide:
         fig.set_dpi(165)  # 1980 px across a full-width slide
       fig.canvas.draw()

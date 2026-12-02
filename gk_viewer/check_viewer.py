@@ -4123,6 +4123,251 @@ def part_sidebar(chrome=None, shots=None):
   )
 
 
+# ------------------------------------------------------------------------------------------- drift arrows (12-01)
+def _drift_run():
+  """(sim label, run) of this data directory's: the newest run with the drifts in its equations, else the newest."""
+  import gkview as gv
+  runs = []
+  for lab, d, *_ in gv.SIMS:
+    name = gv.newest_run(gv.runs_root(d))[0]
+    if name:
+      run = gv.open_run(os.path.join(gv.runs_root(d), name), lab)
+      if run.frames() and not run.single:
+        runs.append((lab, run))
+  with_drifts = [x for x in runs if gv.drifts_in_equations(x[1])]
+  return (with_drifts or runs)[0] if runs else (None, None)
+
+
+DRIFTS_DROPDOWN = 'drifts drawn as arrows (their sum)'  # the sidebar's choice of the drifts (12-01)
+DRIFT_SPECIES = 'species of the ∇B, curvature, diamagnetic drifts'
+
+
+async def _drive_drifts(url, dbg, shots):
+  """The page opened with drifts=ExB: the movie's arrows drawn (data-arrows) and what they are (data-drifts), no
+  species to choose; grad B added in the sidebar: the arrows of the sum, the species dropdown shown. --shots: the
+  poloidal plane's canvas each time."""
+  out = {}
+  movie = "__deep('.gkv-movie')[0]"
+  species = f"__deep('[data-label]').some(e => (e.getAttribute('data-label') || '').includes({json.dumps(DRIFT_SPECIES)}))"
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(f"{movie} && +({movie}.dataset.arrows || 0) > 0", 600)
+    out['exb'] = await c.js(
+        f"[+{movie}.dataset.arrows, {movie}.dataset.drifts, {species}]")
+    if shots:
+      png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+      with open(os.path.join(shots, 'drifts_exb.png'), 'wb') as f:
+        f.write(base64.b64decode(png.split(',', 1)[1]))
+    # every view of the sidebar's poloidal view: the arrows drawn in it
+    views = await c.js(
+        "(s => s ? [...s.options].map(o => o.textContent.trim()) : [])(__deep('select').find(e => "
+        "[...e.options].some(x => x.textContent.trim() === 'whole domain')))")
+    out['views'] = {}
+    for v in views:
+      await c.strict(
+          "(s => { const o = [...s.options].find(x => x.textContent.trim() === %s); s.value = o.value; "
+          "s.dispatchEvent(new Event('change', {bubbles: true})); })(__deep('select').find(e => "
+          "[...e.options].some(x => x.textContent.trim() === 'whole domain')))"
+          % json.dumps(v))
+      await c.until(f"{movie}.__rz.view() === {json.dumps(v)}", 60)
+      await asyncio.sleep(0.5)
+      out['views'][v] = await c.js(f"+{movie}.dataset.arrows")
+      if shots:
+        png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+        with open(os.path.join(shots, f'drifts_view_{v.replace(" ", "_")}.png'),
+                  'wb') as f:
+          f.write(base64.b64decode(png.split(',', 1)[1]))
+    await c.strict_choose(DRIFTS_DROPDOWN, '∇B')
+    await c.until(
+        f"({movie}.dataset.drifts || '').includes('∇B') && +({movie}.dataset.arrows || 0) > 0",
+        900)
+    await asyncio.sleep(1)
+    out['sum'] = await c.js(
+        f"[+{movie}.dataset.arrows, {movie}.dataset.drifts, {species}]")
+    if shots:
+      png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+      with open(os.path.join(shots, 'drifts_exb_gradb.png'), 'wb') as f:
+        f.write(base64.b64decode(png.split(',', 1)[1]))
+  return out
+
+
+def part_drifts(chrome=None, shots=None):
+  """The drift arrows (2026-12-01), on a run of this data directory's (the newest with the drifts in its equations):
+  postgkyl's cell values (pgkyl_cells.py) hold the cells in the viewer's order (its own potential, to roundoff); the
+  sum of E x B and the ions' grad B is the two drifts' own sums, cell by cell (postgkyl sums them, the viewer does
+  not); launched with drifts=ExB, the notebook draws arrows (the movie's drift data at its frames, the static figure's
+  quiver) and the view keeps the key; launched without, none; a run whose equations had no drifts says so on the
+  plane. --browser: the movie draws the arrows."""
+  import matplotlib.quiver
+  import gkview as gv
+  import viewer_plots as vp
+  lab, run = _drift_run()
+  check(
+      run is not None,
+      f'the drifts: a multiblock run with frames here ({lab} / {run and run.name})'
+  )
+  if run is None:
+    return
+  ks = run.frames()[-2:]
+  with tempfile.TemporaryDirectory() as tmp:
+    out = os.path.join(tmp, 'phi.npz')
+    spec = [
+        dict(gv.drift_spec(run, ['ExB'], None, ks),
+             quantity=['field'],
+             rep=None,
+             components=[None],
+             tag='phi')
+    ]
+    p = subprocess.run([
+        gv.pgkyl_python(), '-I',
+        os.path.join(HERE, 'pgkyl_cells.py'),
+        json.dumps(spec), out
+    ],
+                       capture_output=True,
+                       text=True)
+    worst = np.inf
+    if not p.returncode:
+      with np.load(out) as z:
+        worst = max(
+            np.max(np.abs(z[f'phi__cNone_b{b}'][i] -
+                          gv.frame(run, k)[b]['phi'])) for i, k in enumerate(ks)
+            for b in range(run.nb))
+  check(
+      worst < 1e-9,
+      f'{run.name}: postgkyl\'s cell values of the potential are the viewer\'s, cell by cell, at '
+      f'frames {ks} (largest difference {worst:.3g} V){p.stderr[-300:] if p.returncode else ""}'
+  )
+  # the viewer's sum (each drift cached on its own, added) against postgkyl's own (gk_cell_values of the list)
+  mine = gv.drift_cells(run, ['ExB', 'gradB'], 'ion', ks)
+  theirs = gv._drift_call(run, {'sum': (('ExB', 'gradB'), 'ion')}, ks)['sum']
+  # float32 (as the viewer keeps them): a few 1e-8 of the largest component
+  err = max(
+      np.nanmax(np.abs(mine.at(k) - theirs[k])) / np.nanmax(np.abs(theirs[k]))
+      for k in ks)
+  check(
+      err < 1e-6 and all(np.isfinite(mine.at(k)).all() for k in ks),
+      f'{run.name}: the viewer\'s E x B + grad B (ions), the two drifts added, is postgkyl\'s own sum in every '
+      f'cell, R and Z, at frames {ks} (largest difference {err:.2g} of the largest component, float32)'
+  )
+  # another choice of drifts or species reads the cache: no postgkyl call
+  gv.drift_cells(run, ['ExB', 'gradB'], 'elc', ks)
+  calls, real = [], gv._drift_call
+  gv._drift_call = lambda *a: calls.append(a) or real(*a)
+  try:
+    t0 = time.time()
+    for terms, sp in ((['gradB'], 'ion'), (['gradB'], 'elc'),
+                      (['ExB', 'gradB'], 'elc'), (['ExB'], None)):
+      gv.drift_cells(run, terms, sp, ks)
+    dt = time.time() - t0
+  finally:
+    gv._drift_call = real
+  check(
+      not calls and dt < 2,
+      f'another choice of drifts or species, from drifts computed before: no postgkyl call ({len(calls)}), '
+      f'{dt:.2f} s')
+  d, built = headless({
+      'sim': lab,
+      'run': run.name,
+      'drifts': 'ExB',
+      'frame': str(ks[-1])
+  })
+  w = d['movie'].widget.drifts
+  # the page's ask for a drift's arrays (Movie._drift_asked): the reply, each cell at each frame the movie plays
+  sent = []
+  d['movie'].widget.send = lambda msg, *a, **kw: sent.append(msg)
+  d['movie'].widget._drift_asked(None, {
+      'kind': 'drift',
+      'tags': ['ExB', 'nope']
+  }, [])
+  part = sent[0] if len(sent) == 1 else {}
+  ncell = len(d['drift_layer'].cells.v[0])
+  fig = d['static_figure']()
+  quivers = [
+      c for c in fig.axes[0].collections
+      if isinstance(c, matplotlib.quiver.Quiver)
+  ]
+  check(
+      d['drift_layer'] is not None and w.get('tags') == ['ExB']
+      and w.get('frames')
+      and set(w['frames']) <= set(int(k) for k in run.frames())
+      and part.get('tag') == 'ExB' and part.get('frames') == w['frames']
+      and part.get('ncell') == ncell
+      and len(base64.b64decode(part['v'])) == 2 * 2 * ncell * len(w['frames'])
+      and len(quivers) == 1 and d['view']['drifts'] == 'ExB'
+      and all(v == 'ok'
+              for v in built.values()) and 'gk_cell_values' in w['cmd'],
+      f'launched with drifts=ExB: the movie\'s drifts {w.get("tags")} over {len(w.get("frames") or [])} frames, keys '
+      f'{({z: t for z, (_, t) in (w.get("keys") or {}).items()})}; asked for ExB (and an unknown tag), the kernel '
+      f'sends ExB alone ({len(sent)} message, {part.get("ncell")} cells of {ncell}); the static figure\'s quiver '
+      f'({len(quivers)}), the view\'s drifts {d["view"].get("drifts")!r}, the cell\'s pgkyl command names '
+      f'gk_cell_values; label {d["drift_layer"] and d["drift_layer"].label!r}')
+  # the static figure in every view: arrows spread over it (a grid, viewer_plots.arrow_anchors), a typical one about
+  # the view's key long
+  spread = {}
+  for zoom in vp.zoom_boxes(run):
+    f = vp.map_figure(run,
+                      gv.frame(run, ks[-1]),
+                      gv.frame(run,
+                               run.frames()[0]),
+                      'phi',
+                      'value',
+                      zoom=zoom,
+                      drifts=(d['drift_layer'], ks[-1]))
+    q = [
+        c for c in f.axes[0].collections
+        if isinstance(c, matplotlib.quiver.Quiver)
+    ]
+    vp.plt.close(f)
+    if q:
+      spread[zoom] = (len(q[0].X),
+                      round(
+                          float(np.median(np.hypot(q[0].U, q[0].V))) /
+                          d['drift_layer'].speed(zoom), 2))
+  check(
+      len(spread) == len(vp.zoom_boxes(run))
+      and all(n >= 60 and 0.4 <= m <= 1.6 for n, m in spread.values()),
+      f'the static figure in every view: (arrows, typical arrow / key) {spread}'
+  )
+  d0, _ = headless({'sim': lab, 'run': run.name})
+  check(
+      d0['drift_layer'] is None and d0['movie'].widget.drifts == {}
+      and d0['view']['drifts'] == '',
+      'launched without drifts: none drawn (no layer, the movie\'s drifts {})')
+  no = gv.DriftCells(('ExB', ), None, np.array([0]),
+                     np.zeros(
+                         (1,
+                          sum(
+                              np.prod(np.array(run.nodes[b].shape[:2]) - 1)
+                              for b in range(run.nb)), 2)), False)
+  check('not in this run\'s equations' in vp.drift_layer(run, no, [0]).label,
+        'a run whose equations had no drifts: said on the plane')
+  if chrome is None:
+    return
+  with served(chrome,
+              ['--sim', lab, '--run', run.name, '--drifts', 'ExB']) as (url,
+                                                                        dbg):
+    check(url is not None, 'the drifts: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_drifts(url, dbg, shots))
+  exb, both = r.get('exb') or [0, '', None], r.get('sum') or [0, '', None]
+  check(
+      exb[0] > 20 and exb[1] == 'drifts: E×B' and exb[2] is False,
+      f'the page draws the E x B arrows on the poloidal plane ({exb[0]} arrows, {exb[1]!r}), no species to choose'
+  )
+  views = r.get('views') or {}
+  # the page's plane is about 300 px wide: at the closest spacing (12 px) the whole device's edge holds about 60
+  check(
+      len(views) >= 5 and min(views.values()) >= 40,
+      f'the page draws a spread of arrows in every view of the poloidal plane: {views}'
+  )
+  check(
+      both[0] > 20 and '∇B' in both[1] and 'E×B' in both[1] and both[2] is True,
+      f'grad B added in the sidebar: the arrows of the sum ({both[0]} arrows, {both[1]!r}), the species dropdown '
+      f'shown ({both[2]})')
+
+
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
 def part_fluxsheath():
   """psi_N, L_theta and the sheath entrance (2026-11-19; Churchill et al. 2017's coordinates and Figs. 5 and 6).
@@ -5102,6 +5347,7 @@ if __name__ == '__main__':
       'path': lambda: part_path(a.browser),
       'discover': part_discover,
       'sidebar': lambda: part_sidebar(a.browser, a.shots),
+      'drifts': lambda: part_drifts(a.browser, a.shots),
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),

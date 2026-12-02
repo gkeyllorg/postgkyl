@@ -33,6 +33,12 @@ KEYS = {
     'mirror':
     ('a half domain shown whole on the poloidal plane (its mirror image across Z = 0 too)',
      'true'),
+    'drifts':
+    ("the drifts drawn as arrows of their sum on the poloidal plane, a list of ExB, gradB, curv, diamag "
+     "(blank: none)", 'ExB,gradB'),
+    'drift_species':
+    ('the species of the drifts that depend on it (gradB, curv, diamag): elc | ion',
+     'ion'),
     'quantity':
     ("the quantity's cells drawn on the poloidal plane (false: the grid and lines alone)",
      'false'),
@@ -138,6 +144,8 @@ DEFAULTS = {
     'background': False,
     'opacity': '',
     'mirror': False,
+    'drifts': '',
+    'drift_species': '',
     'quantity': True,
     'grid': False,
     'separatrix': True,

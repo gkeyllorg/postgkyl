@@ -20,6 +20,7 @@ read, computing the numbers it shows:
 - the integrated diagnostics are per radian, as the files hold them; a time trace's component is `select -c` too.
 Where a command depends on the frame it holds '{frame}' (the overlay's: '{cmp_frame}'), which the page fills in.
 Lines starting with '#' say where a command differs from the chart."""
+import json
 import os
 import re
 import shlex
@@ -453,3 +454,21 @@ NONE = {
     'λq has no pgkyl command (gkview.target_heat_flux: 63 % of the plate\'s q_par); click a point for '
     'the plate\'s q_par at that frame',
 }
+
+
+def drift_cells(run, terms, species, frame='{frame}'):
+  """postgkyl's cell averages of the sum of drifts terms (gkview.DRIFTS keys) the poloidal plane draws as arrows: its
+    R and Z components (gkview.drift_spec: what the viewer ran, here at frame)."""
+  spec = gv.drift_spec(run, terms, species, [0])
+  sp = f' -s {q(json.dumps(spec["species"]))}' if spec['species'] else ''
+  geq = f' --geqdsk {q(spec["geqdsk"])}' if spec['geqdsk'] else ''
+  what = ' + '.join(gv.DRIFTS[t][1] for t in gv.drift_terms(terms))
+  return '\n\n'.join(
+      _cmd(run, [
+          f'gk_cell_values -q {q(json.dumps(spec["quantity"]))} -n {run.stem} -f {frame}{sp} '
+          f'-r cyl -d {d} -p ./{geq}'
+      ], [
+          f'{run.name}: the {c} component (m/s) of {what}'
+          f'{f" ({gv.species_tag(species)[0]})" if spec["species"] else ""}, each cell\'s average: '
+          'the arrows on the poloidal plane'
+      ]) for d, c in ((0, 'R'), (2, 'Z')))
