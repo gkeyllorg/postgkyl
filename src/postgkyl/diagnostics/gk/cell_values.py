@@ -3,7 +3,8 @@ its frames.
 
 The quantity is the sum of registry quantities (:func:`~.load_quantity.
 load_quantity`) over species, each block's datasets summed in their modal
-form at each frame, then reduced to cell averages. A block's cell averages are
+form at each frame, then reduced to cell averages; of a vector quantity, one
+component (``direction``, in the representation ``rep``). A block's cell averages are
 ``(n_f, nr, nt)``: frames, then the block's cell rows inside out (the layout's
 orientation, :meth:`~.multib_layout.MultibLayout.rows`), then its theta cells.
 
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 
 import numpy as np
 
@@ -44,6 +45,9 @@ class CellValues:
     values: Each block's cell averages ``(n_f, nr, nt)``, rows inside out,
       in the order of ``blocks``; in the registry's units (SI, temperatures
       in J).
+    direction: The vector component held, or ``None`` (scalar quantities).
+    rep: Its representation (``load_quantity``'s), or ``None``: the
+      quantities' own.
   """
 
   name: str
@@ -54,6 +58,8 @@ class CellValues:
   frames: np.ndarray
   time: np.ndarray
   values: tuple[np.ndarray, ...]
+  direction: int | None = None
+  rep: str | None = None
 
   def __post_init__(self):
     frames, time = np.array(self.frames), np.array(self.time)
@@ -86,8 +92,12 @@ class CellValues:
 
   def __str__(self) -> str:
     n = len(self.frames)
-    what = " + ".join(self.quantity) + ("" if self.species is None else
-                                        f" over {', '.join(self.species)}")
+    what = " + ".join(self.quantity)
+    if self.direction is not None:
+      what += (f", component {self.direction}" +
+               ("" if self.rep is None else f" ({self.rep})"))
+    if self.species is not None:
+      what += f" over {', '.join(self.species)}"
     lines = [
         f"{self.name}: cell averages of {what}, " +
         (f"frame {self.frames[0]}"
@@ -127,6 +137,8 @@ def _block_cells(
     quantity: list[str],
     species: list[str] | None,
     frame: str,
+    direction: int | None = None,
+    rep: str | None = None,
     gamma_e: float | None = None,
     gamma_i: float | None = None) -> tuple[list[int], list[float], np.ndarray]:
   """One block's frames of the spec, their times, and its cell averages there
@@ -145,6 +157,8 @@ def _block_cells(
                               stem,
                               frame,
                               path=layout.path,
+                              direction=direction,
+                              rep=rep,
                               gamma_e=gamma_e,
                               gamma_i=gamma_i):
       if "frame" not in data.ctx:
@@ -163,7 +177,8 @@ def _block_cells(
     dg = require_dg_layout(total)
     if dg.num_fields != 1:
       raise ValueError(f"{', '.join(quantity)}: {dg.num_fields} components; "
-                       "cell values need a scalar quantity")
+                       "cell values need a scalar quantity, or one component "
+                       "(direction, and rep) of a vector")
     cells.append(
         layout.rows(block,
                     cell_means(total.values, dg.ndim, dg.block_size)[..., 0]))
@@ -176,6 +191,9 @@ def layout_cell_values(layout: MultibLayout,
                        frame: FrameSpec = ":",
                        *,
                        species: list[str] | None = None,
+                       direction: int | None = None,
+                       rep: Literal["covar", "contra", "cyl", "cart", "norm"]
+                       | None = None,
                        blocks: Sequence[int] | None = None,
                        gamma_e: float | None = None,
                        gamma_i: float | None = None) -> CellValues:
@@ -197,8 +215,8 @@ def layout_cell_values(layout: MultibLayout,
     raise ValueError(f"{layout.name} has blocks 0 to {layout.num_blocks - 1}, "
                      f"not {bad}")
   read = [
-      _block_cells(layout, b, quantity, species, _frame_text(frame), gamma_e,
-                   gamma_i) for b in blocks
+      _block_cells(layout, b, quantity, species, _frame_text(frame), direction,
+                   rep, gamma_e, gamma_i) for b in blocks
   ]
   frames, time = read[0][:2]
   for b, (k, _, _) in zip(blocks, read):
@@ -211,7 +229,7 @@ def layout_cell_values(layout: MultibLayout,
   return CellValues(layout.name, layout.path, tuple(quantity),
                     None if species is None else tuple(species), tuple(blocks),
                     np.array(frames), np.array(time),
-                    tuple(c for _, _, c in read))
+                    tuple(c for _, _, c in read), direction, rep)
 
 
 def cell_values(quantity: list[str],
@@ -219,6 +237,9 @@ def cell_values(quantity: list[str],
                 frame: Annotated[FrameSpec, CliType(str)] = ":",
                 *,
                 species: list[str] | None = None,
+                direction: int | None = None,
+                rep: Literal["covar", "contra", "cyl", "cart", "norm"]
+                | None = None,
                 path: str = "./",
                 blocks: list[int] | None = None,
                 geqdsk: str | None = None,
@@ -229,7 +250,10 @@ def cell_values(quantity: list[str],
 
   The quantity is the sum of the listed registry quantities over the listed
   species, each block's datasets summed in their modal form at each frame,
-  reduced to cell averages. The layout is built once for all the frames.
+  reduced to cell averages; of vector quantities, the one component
+  ``direction`` in the representation ``rep`` (``['ExB_vel', 'gradB_vel']``
+  with ``rep='cyl'``, ``direction=0``: the major-radius component of the sum
+  of the two drifts). The layout is built once for all the frames.
 
   Args:
     quantity: Registry quantities to sum (``quantity_catalog()`` lists
@@ -242,6 +266,11 @@ def cell_values(quantity: list[str],
     species: Species to sum over; ``None`` for species-independent
       quantities. A quantity combining several species (``mach_hot_i``) reads
       the whole list once.
+    direction: The component of vector quantities, as for
+      :func:`~.load_quantity.load_quantity` (``rep='cyl'``: 0 R, 1 phi,
+      2 Z); ``None`` for scalar quantities.
+    rep: The representation of that component (``load_quantity``'s);
+      ``None``: the quantities' own.
     path: Directory holding the run's output.
     blocks: The blocks to read; ``None``: all.
     geqdsk: The run's equilibrium file, for its layout (the psi direction
@@ -257,7 +286,8 @@ def cell_values(quantity: list[str],
   Raises:
     ValueError: The blocks hold different frames of the quantity, or none of
       ``frame``; the species are not all written at the same frames; the
-      quantity has more than one component; or a block does not exist.
+      quantity has more than one component (a vector without
+      ``direction``); or a block does not exist.
   """
   quantity = name_list(quantity, "quantity")
   layout = multib_layout(name, path=path, geqdsk=geqdsk)
@@ -265,6 +295,8 @@ def cell_values(quantity: list[str],
                             quantity,
                             frame,
                             species=species,
+                            direction=direction,
+                            rep=rep,
                             blocks=blocks,
                             gamma_e=gamma_e,
                             gamma_i=gamma_i)

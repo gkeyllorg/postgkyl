@@ -58,13 +58,15 @@ def _expected(quantity, selector, ndim=3):
 @pytest.mark.parametrize("kind", ["cart", "cyl"])
 @pytest.mark.parametrize("selector",
                          [0, "0", 1, 2, "n0", "n1", "n2", "R", "Z", "phi"])
-@pytest.mark.parametrize("quantity", ["ExB_vel", "gradB_vel", "diamag_vel"])
+@pytest.mark.parametrize("quantity",
+                         ["ExB_vel", "gradB_vel", "diamag_vel", "curv_vel"])
 def test_drift_projections(quantity, selector, kind, ndim):
   """Every coefficient agrees with an independent analytic Gauss projection."""
   prefix = f"drift_{kind}" if ndim == 3 else f"drift_2x_{kind}"
 
-  # Direct fetch gives grad-B an independent constant Tperp and diamagnetic
-  # drift its prescribed pressure, bypassing moment-source preference.
+  # Direct fetch gives grad-B an independent constant Tperp, diamagnetic
+  # drift its prescribed pressure and curvature drift n=2, M2par=8
+  # (<v_par^2>=4), bypassing moment-source preference.
   def read(suffix):
     return pg.load(str(DATA / f"{prefix}-{suffix}.gkyl"))
 
@@ -82,6 +84,10 @@ def test_drift_projections(quantity, selector, kind, ndim):
     sources = [jac, bmag, bi, scalar]
   elif quantity == "gradB_vel":
     sources = [jac, bmag, bi, scalar * 0 + 4]
+  elif quantity == "curv_vel":
+    sources = [
+        read("geo_int_dualcurlbhatoverB"), scalar * 0 + 2, scalar * 0 + 8
+    ]
   else:
     sources = [jac, bmag, bi, scalar * 0 + 2, read("ion_M2perp_0")]
   out = fetch_vector(gk_quant_registry.get(quantity).fetch_func[0],
@@ -90,6 +96,7 @@ def test_drift_projections(quantity, selector, kind, ndim):
                      dir=_selection(selector)["direction"],
                      rep=_selection(selector)["rep"],
                      vector_geometry=geometry,
+                     mass=1.,
                      charge=1.)
   np.testing.assert_allclose(out.values,
                              _expected(quantity, selector, ndim),
@@ -201,3 +208,35 @@ def test_2x_cylindrical_loader(selector):
                              atol=2e-13)
   assert out.num_dims == 2
   assert out.ctx["projection_units"] == "m/s"
+
+
+@pytest.mark.parametrize("selector", ["R", "Z", "phi", "0", "2"])
+def test_curvature_drift_from_moment_files(selector):
+  """The loader takes <v_par^2> from the BiMaxwellian moments' file."""
+  out, = load_quantity("curv_vel",
+                       "ion",
+                       "drift_2x_cyl",
+                       "0",
+                       path=str(DATA),
+                       **_selection(selector))
+  np.testing.assert_allclose(out.values,
+                             _expected("curv_vel", selector, 2),
+                             rtol=2e-11,
+                             atol=2e-13)
+
+
+@pytest.mark.parametrize("quantity",
+                         ["ExB_vel", "gradB_vel", "diamag_vel", "curv_vel"])
+def test_drift_carries_the_frame_of_its_fields(quantity):
+  """A drift at frame 2 is stamped with frame 2 and its time, not with the
+  frame-less geometry's metadata; its values are frame 0's (same fields)."""
+  species = None if quantity == "ExB_vel" else "ion"
+  got = load_quantity(quantity,
+                      species,
+                      "drift_2x_cyl",
+                      "0,2",
+                      path=str(DATA),
+                      rep="cyl",
+                      direction=0)
+  assert [(d.ctx["frame"], d.ctx["time"]) for d in got] == [(0, 0.), (2, .25)]
+  np.testing.assert_array_equal(got[1].values, got[0].values)

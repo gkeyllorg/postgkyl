@@ -1093,8 +1093,13 @@ def drift_projection_reference(ndim=3):
   scalars vary in both stored directions; their binormal derivative is zero.
   Apar=.2+.6*f gives dB=.6*grad(f) cross b. A separate vector
   V=(1+.2*x0, -.7+.1*x2, .4+.05*f) is stored as Cartesian, contravariant
-  (inv(A)*V), and covariant (A.T*V) components.
+  (inv(A)*V), and covariant (A.T*V) components. curl(b)/B=.5*C/B, C the
+  E x B direction below, is stored as contravariant components
+  (dualcurlbhatoverB); the BiMaxwellian moments (n=2, upar=0, Tpar=4) give
+  <v_par^2>=M2par/M0=4, so the curvature drift is 2*C/B.
   Polynomial fields are exact p1; reciprocal fields are Gauss projections.
+  drift_2x_cyl also holds the field and moments at frame 2 (time .25),
+  unchanged.
   """
   from itertools import product
   dims = [0, 2] if ndim == 2 else [0, 1, 2]
@@ -1130,17 +1135,23 @@ def drift_projection_reference(ndim=3):
   speeds = {
       "ExB_vel": .4 / bmag,
       "gradB_vel": .4 / bmag**2,
-      "diamag_vel": .7 / (2 * bmag)
+      "diamag_vel": .7 / (2 * bmag),
+      "curv_vel": 4 * .5 / bmag
   }
   return cells, lower, upper, points, basis, tangents, normals, positions, bmag, cross, speeds
 
 
 def _generate_drift_projection_fields(out_dir: Path, ndim=3) -> None:
   """Write independently projected affine-map drift inputs for both position layouts."""
-  (cells, lower, upper, points, basis, tangents, normals, positions, bmag, _,
-   _) = drift_projection_reference(ndim)
+  (cells, lower, upper, points, basis, tangents, normals, positions, bmag,
+   cross, _) = drift_projection_reference(ndim)
 
-  def write(stem, samples, geometry_type, analytic_function=None):
+  def write(stem,
+            samples,
+            geometry_type,
+            analytic_function=None,
+            frame=0,
+            time=0.):
     """Project tensor Gauss samples with explicit p1 Legendre basis values."""
     samples = np.broadcast_to(samples, (*cells, 2**ndim, np.shape(samples)[-1]))
     coeff = np.einsum("...qc,qm->...cm", samples, basis).reshape(*cells, -1)
@@ -1159,9 +1170,9 @@ def _generate_drift_projection_fields(out_dir: Path, ndim=3) -> None:
                          "mass":
                          1.,
                          "time":
-                         0.,
+                         time,
                          "frame":
-                         0,
+                         frame,
                          "description":
                          "Affine geometry and analytic drift fields",
                          "analytic_function":
@@ -1202,6 +1213,7 @@ def _generate_drift_projection_fields(out_dir: Path, ndim=3) -> None:
         "geo_int_bmag": bmag[..., None],
         "geo_int_jacobtot_inv": (1 / (np.linalg.det(tangents) * bmag))[...,
                                                                        None],
+        "geo_int_dualcurlbhatoverB": (.5 / bmag)[..., None] * (cross @ duals.T),
         "field_0": (1 + .4 * scalar)[..., None],
         "ion_M0_0": np.array([2.]),
         "ion_M2perp_0": (3 + .7 * scalar)[..., None],
@@ -1209,6 +1221,14 @@ def _generate_drift_projection_fields(out_dir: Path, ndim=3) -> None:
     }
     for suffix, values in fields.items():
       write(f"{prefix}-{suffix}", values, geometry_type)
+    if prefix == "drift_2x_cyl":  # a later frame: drifts carry its metadata
+      for suffix in ("field", "ion_M0", "ion_M2perp",
+                     "ion_BiMaxwellianMoments"):
+        write(f"{prefix}-{suffix}_2",
+              fields[f"{suffix}_0"],
+              geometry_type,
+              frame=2,
+              time=.25)
     # Full vector diagnostics: n=2+.2*f, upar=.3, Tpar=Tperp=4, mass=charge=1.
     # Maxwellian moments are M1=n*u, M2=n*(u^2+3T), M3=n*(u^3+5uT).
     # Each field is projected with the same independent tensor Gauss rule.

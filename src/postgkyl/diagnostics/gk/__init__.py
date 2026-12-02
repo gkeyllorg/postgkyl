@@ -17,6 +17,7 @@ from .distf import load_distf, resolve_frames
 from .load_quantity import available_quantities, load_quantity, quantity_catalog
 from .quantities import (
     fetch_beta_from_bmag_press,
+    fetch_curv_vel_contra,
     fetch_diamag_vel_contra,
     fetch_ExB_vel_contra,
     fetch_gradB_vel_contra,
@@ -107,6 +108,7 @@ __all__ = [
     "load_quantity",
     "gk_quant_registry",
     "fetch_beta_from_bmag_press",
+    "fetch_curv_vel_contra",
     "fetch_diamag_vel_contra",
     "fetch_ExB_vel_contra",
     "fetch_gradB_vel_contra",

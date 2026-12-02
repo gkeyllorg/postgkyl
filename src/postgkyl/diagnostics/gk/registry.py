@@ -77,6 +77,20 @@ _geo_int_b_i = GkQuantity(name="geo_int_b_i",
                           component_basis='covariant')
 gk_quant_registry.register(_geo_int_b_i)
 
+_geo_int_dualcurlbhatoverB = GkQuantity(
+    name="geo_int_dualcurlbhatoverB",
+    vector_symbol='(\\nabla\\times b)/B',
+    unit_vector_units='1/(m T)',
+    packed_vector=True,
+    description='Curl of the magnetic-field unit vector over B.',
+    source=[["geo_int_dualcurlbhatoverB"]],
+    fetch_func=[ff.fetch_s0cAll],
+    label=r"$(\nabla\times b)^%(dir)s/B$",
+    is_vector=True,
+    is_geo=True,
+    component_basis='contravariant')
+gk_quant_registry.register(_geo_int_dualcurlbhatoverB)
+
 # ----------------------------------------- tensor geometric quantities (geo)
 # Symmetric metrics, stored as 11, 12, 13, 22, 23, 33.
 _geo_int_g_ij = GkQuantity(name="geo_int_g_ij",
@@ -466,6 +480,20 @@ _gradB_vel = GkQuantity(
     component_basis='contravariant',
     unit_vector_units='m/s')
 gk_quant_registry.register(_gradB_vel)
+
+_curv_vel = GkQuantity(
+    name="curv_vel",
+    vector_symbol='v_{\\kappa}',
+    description='Curvature drift velocity, (m <v_par^2> / q) curl(b) / B.',
+    source=[[_geo_int_dualcurlbhatoverB, _M0, _M2par]],
+    fetch_func=[ff.fetch_curv_vel_contra],
+    label='$v_{\\kappa}^{%(dir)s}$ (%(units)s)',
+    is_time_dep=True,
+    is_species_dep=True,
+    is_vector=True,
+    component_basis='contravariant',
+    unit_vector_units='m/s')
+gk_quant_registry.register(_curv_vel)
 
 _diamag_vel = GkQuantity(name="diamag_vel",
                          vector_symbol='v_{dia}',

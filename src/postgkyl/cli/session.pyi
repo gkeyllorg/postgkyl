@@ -977,6 +977,9 @@ class PostgkylSession:
                      frame: str | float = ':',
                      *,
                      species: list[str] | tuple[str, ...] | None = None,
+                     direction: int | None = None,
+                     rep: Literal['covar', 'contra', 'cyl', 'cart', 'norm']
+                     | None = None,
                      path: str = './',
                      blocks: list[int] | tuple[int, ...] | None = None,
                      geqdsk: str | None = None,
@@ -987,7 +990,10 @@ class PostgkylSession:
 
         The quantity is the sum of the listed registry quantities over the listed
         species, each block's datasets summed in their modal form at each frame,
-        reduced to cell averages. The layout is built once for all the frames.
+        reduced to cell averages; of vector quantities, the one component
+        ``direction`` in the representation ``rep`` (``['ExB_vel', 'gradB_vel']``
+        with ``rep='cyl'``, ``direction=0``: the major-radius component of the sum
+        of the two drifts). The layout is built once for all the frames.
 
         Args:
           quantity: Registry quantities to sum (``quantity_catalog()`` lists
@@ -1000,6 +1006,11 @@ class PostgkylSession:
           species: Species to sum over; ``None`` for species-independent
             quantities. A quantity combining several species (``mach_hot_i``) reads
             the whole list once.
+          direction: The component of vector quantities, as for
+            :func:`~.load_quantity.load_quantity` (``rep='cyl'``: 0 R, 1 phi,
+            2 Z); ``None`` for scalar quantities.
+          rep: The representation of that component (``load_quantity``'s);
+            ``None``: the quantities' own.
           path: Directory holding the run's output.
           blocks: The blocks to read; ``None``: all.
           geqdsk: The run's equilibrium file, for its layout (the psi direction
@@ -1015,7 +1026,8 @@ class PostgkylSession:
         Raises:
           ValueError: The blocks hold different frames of the quantity, or none of
             ``frame``; the species are not all written at the same frames; the
-            quantity has more than one component; or a block does not exist.
+            quantity has more than one component (a vector without
+            ``direction``); or a block does not exist.
         """
 
   def gk_dt_limits(self,
@@ -1157,12 +1169,13 @@ class PostgkylSession:
       quantity: Literal['B_tot', 'B_tot_mag', 'E_field', 'E_field_mag',
                         'ExB_vel', 'M0', 'M1', 'M2', 'M2par', 'M2perp', 'M3',
                         'M3par', 'M3perp', 'Tpar', 'Tperp', 'apar', 'beta',
-                        'c_s_cold_i', 'c_s_hot_i', 'collision_freq', 'dB_perp',
-                        'dB_perp_mag', 'debye_length', 'diamag_vel', 'distf',
-                        'field', 'flux_energy', 'flux_energy_ExB',
+                        'c_s_cold_i', 'c_s_hot_i', 'collision_freq', 'curv_vel',
+                        'dB_perp', 'dB_perp_mag', 'debye_length', 'diamag_vel',
+                        'distf', 'field', 'flux_energy', 'flux_energy_ExB',
                         'flux_energy_dB', 'flux_particle', 'flux_particle_ExB',
                         'flux_particle_dB', 'geo_int_b_i', 'geo_int_bmag',
-                        'geo_int_g_ij', 'geo_int_gij', 'geo_int_jacobgeo',
+                        'geo_int_dualcurlbhatoverB', 'geo_int_g_ij',
+                        'geo_int_gij', 'geo_int_jacobgeo',
                         'geo_int_jacobgeo_inv', 'geo_int_jacobtot',
                         'geo_int_jacobtot_inv', 'gradB_vel', 'heat_chi',
                         'heat_chi_gB', 'inv_L_T', 'inv_L_n', 'larmor_radius',

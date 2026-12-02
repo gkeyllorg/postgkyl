@@ -660,7 +660,9 @@ def _b_cross_grad_div_b_component(scalar: "GData", jacobtot_inv: "GData",
   ``(b x grad f)_k / B = epsilon_{ijk} * b_i * d(f)/dx^j / (J B)``, where
   ``epsilon_{ijk}`` is the Levi-Civita tensor, ``f`` a scalar field, ``b_i``
   the covariant components of a vector field. Modal derivatives are local
-  to each cell, followed by weak products with the geometry fields.
+  to each cell, followed by weak products with the geometry fields. Each
+  product has the derivative on its left, so the result carries ``f``'s
+  metadata (its frame and time), not a geometry file's.
 
   Args:
     scalar: Scalar field ``f`` to differentiate in its current representation.
@@ -701,10 +703,10 @@ def _b_cross_grad_div_b_component(scalar: "GData", jacobtot_inv: "GData",
   neg_term = f * 0.0
   if calc_term[0]:
     d_pos = operations.differentiate(f, direction=diff_dir_pos)
-    pos_term = _component(b_i, bi_c_pos) * d_pos
+    pos_term = d_pos * _component(b_i, bi_c_pos)
   if calc_term[1]:
     d_neg = operations.differentiate(f, direction=diff_dir_neg)
-    neg_term = _component(b_i, bi_c_neg) * (-d_neg)
+    neg_term = (-d_neg) * _component(b_i, bi_c_neg)
 
   return (pos_term + neg_term) * jacobtot_inv
 
@@ -732,6 +734,23 @@ def fetch_diamag_vel_contra(gdatas: list["GData"], **kwargs):
   charge = _get_ctx_val(pressperp, "charge", **kwargs)
   out = _b_cross_grad_div_b_component(pressperp, jacobtot_inv, b_i, comp)
   return out * (1.0 / m0) / charge
+
+
+def fetch_curv_vel_contra(gdatas: list["GData"], **kwargs):
+  """Contravariant curvature drift from (dualcurlbhatoverB, M0, M2par)::
+
+    v_kappa^i = (m <v_par^2> / q) (curl b)^i / B,   <v_par^2> = M2par / M0,
+
+  the ``v_par^2`` term of the gyrokinetic characteristics averaged over the
+  distribution. ``dualcurlbhatoverB`` holds ``e^i . curl(b) / B``, the
+  contravariant components the gyrokinetic equation uses; ``curl b`` keeps
+  its small parallel part ``b (b . curl b)``.
+  """
+  curl_b_over_b, m0, m2par = gdatas
+  comp = _direction(kwargs, "fetch_curv_vel_contra")
+  mass = _get_ctx_val(m2par, "mass", **kwargs)
+  charge = _get_ctx_val(m2par, "charge", **kwargs)
+  return m2par / m0 * _component(curl_b_over_b, comp) * (mass / charge)
 
 
 # --------------------------------------------- magnetic field perturbations
