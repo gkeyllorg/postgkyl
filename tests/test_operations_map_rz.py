@@ -30,7 +30,8 @@ F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
 # input rerun on its x-z grid.
 F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
 # ASDEX frame on open field lines, with modal geometry, corners and tangents.
-F3D_OPEN = os.path.join(DATA, "gk_bgk_im_asdex_33292_high3_3x2v_p1-elc_M0_1.gkyl")
+F3D_OPEN = os.path.join(DATA,
+                        "gk_bgk_im_asdex_33292_high3_3x2v_p1-elc_M0_1.gkyl")
 GENERATED = Path(DATA) / "generated"
 
 needs_gkeyll = pytest.mark.skipif(
@@ -395,10 +396,7 @@ def test_tangents_follow_the_analytic_miller_surfaces():
                              (1.0 + eta * np.cos(z)),
                              rtol=0,
                              atol=2e-4)
-  np.testing.assert_allclose(d_z,
-                             kappa * minor * np.cos(z),
-                             rtol=0,
-                             atol=2e-6)
+  np.testing.assert_allclose(d_z, kappa * minor * np.cos(z), rtol=0, atol=2e-6)
   assert d_phi.shape == geometry.phi.shape
 
 
