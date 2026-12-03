@@ -1509,9 +1509,9 @@ class PostgkylSession:
     r"""Map a modal field component onto the boundary of a toroidal wedge.
 
         The wedge lies between two flux surfaces and two poloidal planes. Its
-        boundary is one closed surface in Cartesian X, Y, Z: the poloidal cap at the
+        boundary is one surface in Cartesian X, Y, Z: the poloidal cap at the
         first angle, the outer flux surface, the cap at the last angle, and the
-        inner flux surface. Every face samples the field as map_to_torus_rz does, so the
+        inner flux surface. It closes along the field lines only if they close. Every face samples the field as map_to_torus_rz does, so the
         caps are its slices and faces agree where they meet. Render it with
         pyvista's surface and no_normalize options.
 

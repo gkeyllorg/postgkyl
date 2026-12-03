@@ -46,7 +46,8 @@ def test_whole_fraction_of_the_torus_repeats_seamlessly():
                              atol=1e-12)
 
 
-def test_wedge_surface_walks_and_closes_the_boundary():
+@pytest.mark.parametrize("closed", [True, False])
+def test_wedge_surface_walks_and_closes_the_boundary(closed):
   rows = np.array([2, 3, 4, 5])
   angles = np.array([0.0, 0.5, 1.0])
   nz = 3
@@ -57,7 +58,7 @@ def test_wedge_surface_walks_and_closes_the_boundary():
     row_angle = rows[:, None] * 100.0 + angles * 10.0
     return np.stack(np.broadcast_arrays(row_angle + z, -row_angle), axis=-1)
 
-  surface = wedge_surface(sample, rows, angles)
+  surface = wedge_surface(sample, rows, angles, closed=closed)
 
   inner, outer = rows[0], rows[-1]
   path = ([(r, angles[0]) for r in rows] + [(outer, a) for a in angles[1:]] +
@@ -65,8 +66,9 @@ def test_wedge_surface_walks_and_closes_the_boundary():
                                                      for a in angles[-2::-1]])
   assert path[-1] == path[0]
   expected = np.array([[(100.0 * r + 10.0 * a + z, -(100.0 * r + 10.0 * a))
-                        for z in [*range(nz), 0]] for r, a in path])
-  assert surface.shape == (2 * 4 + 2 * 3 - 3, nz + 1, 2)
+                        for z in [*range(nz), 0][:nz + closed]]
+                       for r, a in path])
+  assert surface.shape == (2 * 4 + 2 * 3 - 3, nz + closed, 2)
   np.testing.assert_array_equal(surface, expected)
 
 

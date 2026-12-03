@@ -116,6 +116,22 @@ def poloidal_rz(geometry: Geometry,
   return major_r, vert_z + float(z_axis)
 
 
+def surfaces_close(geometry: Geometry,
+                   x: np.ndarray,
+                   z_ends: np.ndarray,
+                   *,
+                   spline: bool = False) -> bool:
+  """Whether the flux surfaces at ``x`` end where they start along z.
+
+  Closed field lines do; open ones end on separate plates. The ends must meet
+  within 1% of the cross-section's size.
+  """
+  r, z = poloidal_rz(geometry, x, z_ends, spline=spline)
+  gap = np.hypot(r[:, -1] - r[:, 0], z[:, -1] - z[:, 0])
+  size = max(np.ptp(geometry.major_r), np.ptp(geometry.vert_z))
+  return bool(np.all(gap < 0.01 * size))
+
+
 def toroidal_angle(geometry: Geometry,
                    x: np.ndarray,
                    y: np.ndarray,
