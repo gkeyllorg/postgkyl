@@ -446,6 +446,16 @@ def test_tangents_follow_the_analytic_miller_surfaces(tcv_miller):
 
 
 @needs_gkeyll
+def test_2d_tangents_skip_the_ignorable_y_direction():
+  # (X, Y, Z) = (3 + x, y, z) at y = 0: Gkeyll writes tangents along x, y
+  # and z; a 2-D grid takes those along x and z.
+  geometry = pg.resolve_geometry(str(GENERATED / "mapped_2d_b1-fluid_0.gkyl"))
+  d_r, d_z, d_phi = geometry.derivatives
+  for actual, expected in zip((*d_r, *d_z, *d_phi), (1, 0, 0, 1, 0, 0)):
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-14)
+
+
+@needs_gkeyll
 def test_modal_geometry_is_read_at_the_nodes_and_maps_alike():
   # geo_int_mapc2p is exact at the Gauss points geo_int_nodes stores, so the
   # added 4-y-cell nodes map this field like its shipped modal map.

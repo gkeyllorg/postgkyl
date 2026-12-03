@@ -125,12 +125,17 @@ def geometry_components(
   return r, z, phi
 
 
-def tangent_components(num_components: int) -> tuple[tuple[int, int, int], ...]:
-  """Indices of each axis's tangent, Cartesian X, Y, Z, in ``geo_int_dxdz``."""
+def tangent_components(num_components: int,
+                       num_dims: int) -> tuple[tuple[int, int, int], ...]:
+  """Indices of each grid axis's tangent, Cartesian X, Y, Z, in geo_int_dxdz.
+
+  The file holds the tangents along x, y and z; a 2-D grid is (x, z).
+  """
   if num_components != 9:
     raise ValueError(
         f"Tangent geometry must hold nine components; got {num_components}.")
-  return (0, 1, 2), (3, 4, 5), (6, 7, 8)
+  axes = {1: (2, ), 2: (0, 2), 3: (0, 1, 2)}[num_dims]
+  return tuple((3 * a, 3 * a + 1, 3 * a + 2) for a in axes)
 
 
 def geometry_coordinates(grid: list[np.ndarray],

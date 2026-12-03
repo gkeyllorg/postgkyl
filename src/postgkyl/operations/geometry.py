@@ -211,7 +211,10 @@ def _read_derivatives(path: str, coords: list[np.ndarray], major_r: np.ndarray,
     t_x, t_y, t_z = np.moveaxis(_modal_values(data, plane, components), -1, 0)
     return t_x * cos + t_y * sin, t_z, (t_y * cos - t_x * sin) / r_plane
 
-  along = [cylindrical(c) for c in tangent_components(_num_components(data))]
+  along = [
+      cylindrical(c)
+      for c in tangent_components(_num_components(data), len(plane))
+  ]
   return tuple(
       tuple(np.broadcast_to(s, major_r.shape) for s in slopes)
       for slopes in zip(*along))
