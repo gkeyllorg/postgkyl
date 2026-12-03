@@ -35,7 +35,8 @@ needs_gkeyll = pytest.mark.skipif(
 
 DATA = os.path.join(ROOT, "tests", "test_data")
 F1 = os.path.join(
-    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
+    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
+    "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
 F1D_SINGLE_RANGE = os.path.join(DATA, "generated",
                                 "1d_ms_p1.gkyl")  # file_type 1
 F2D = os.path.join(DATA, "generated", "2d_ms_p1.gkyl")
