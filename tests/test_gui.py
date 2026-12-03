@@ -32,8 +32,9 @@ needs_gkeyll = pytest.mark.skipif(not gpython.available(),
                                   reason="requires Gkeyll")
 
 DATA = Path(__file__).parent / "test_data"
-M0_3X = DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
-MAPC2P_3X = DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-geo_int_mapc2p.gkyl"
+TCV_3X = DATA / "rt_gk_tcv_nt_iwl_3x2v_p1"
+M0_3X = TCV_3X / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
+MAPC2P_3X = TCV_3X / "rt_gk_tcv_nt_iwl_3x2v_p1-geo_int_mapc2p.gkyl"
 GENERATED = DATA / "generated"
 
 
@@ -139,7 +140,7 @@ _OUTPUT = gp.Output(label="elc_M0",
 
 
 def _file_settings(**overrides):
-  settings = dict(directory=str(DATA),
+  settings = dict(directory=str(TCV_3X),
                   mode="file",
                   frames=(5, ),
                   output=_OUTPUT,
@@ -392,7 +393,7 @@ class TestRun:
     info = gp.probe(gp.build_chain(_file_settings(), probe_only=True))
     assert info.cells == (96, 64, 32) and info.num_fields == 1
     assert info.curvilinear == (False, False, False)
-    mapc2p = str(DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-geo_int_mapc2p.gkyl")
+    mapc2p = str(MAPC2P_3X)
     info = gp.probe(
         gp.build_chain(_file_settings(transform="map_to_torus_rz",
                                       mapc2p=mapc2p),
@@ -495,14 +496,14 @@ def test_launch_without_marimo_explains_how_to_install(monkeypatch, capsys):
 
 
 def test_launch_defaults_to_the_sample_data(monkeypatch, tmp_path):
-  """Without --path the checkout's tests/test_data opens, from any working
+  """Without --path the checkout's sample simulation opens, from any working
   directory; an installation without the tests opens the current one."""
   calls = []
   monkeypatch.setattr(launch.importlib.util, "find_spec", lambda name: True)
   monkeypatch.setattr(launch, "serve", lambda cmd: calls.append(cmd) or 0)
   monkeypatch.chdir(tmp_path)
   assert launch.main([]) == 0
-  assert calls[-1][-2:] == ["--path", str(DATA)]
+  assert calls[-1][-2:] == ["--path", str(TCV_3X)]
 
   monkeypatch.setattr(launch, "SAMPLE_DATA", str(tmp_path / "missing"))
   assert launch.main([]) == 0
@@ -559,7 +560,7 @@ def test_notebook_runs_headless_and_draws_a_figure(monkeypatch):
   pytest.importorskip("marimo")
   from postgkyl.gui.notebook import app
 
-  monkeypatch.chdir(DATA)
+  monkeypatch.chdir(TCV_3X)
   _, defs = app.run()
   assert defs["field_dropdown"].value == "elc_M0"
   assert defs["grid_msg"] is None
@@ -626,7 +627,7 @@ def _run_notebook(monkeypatch, *args):
 @needs_gkeyll
 def test_a_saved_state_reopens_every_choice(monkeypatch, tmp_path):
   pytest.importorskip("marimo")
-  monkeypatch.chdir(DATA)
+  monkeypatch.chdir(TCV_3X)
   state = dict(_run_notebook(monkeypatch)["gui_state"])
   assert os.path.isabs(state["directory"])
   state.update(cmap="viridis",
@@ -655,7 +656,7 @@ def test_a_saved_state_reopens_every_choice(monkeypatch, tmp_path):
 def test_the_flux_surface_slider_spans_every_interpolated_radius(
     monkeypatch, tmp_path):
   pytest.importorskip("marimo")
-  monkeypatch.chdir(DATA)
+  monkeypatch.chdir(TCV_3X)
   state = dict(_run_notebook(monkeypatch)["gui_state"],
                transform="map_to_torus_phitheta",
                x_idx=95,
@@ -674,7 +675,7 @@ def test_the_flux_surface_slider_spans_every_interpolated_radius(
 def test_the_map_transform_plots_a_slice_chosen_by_cell_index(
     monkeypatch, tmp_path):
   pytest.importorskip("marimo")
-  monkeypatch.chdir(DATA)
+  monkeypatch.chdir(TCV_3X)
   state = dict(_run_notebook(monkeypatch)["gui_state"],
                transform="map",
                sel_enables=[False, False, True],
@@ -693,7 +694,7 @@ def test_the_map_transform_plots_a_slice_chosen_by_cell_index(
 @needs_gkeyll
 def test_a_stale_or_broken_state_falls_back_to_defaults(monkeypatch, tmp_path):
   pytest.importorskip("marimo")
-  monkeypatch.chdir(DATA)
+  monkeypatch.chdir(TCV_3X)
   stale = gp.save_state(
       str(tmp_path / "stale.json"),
       {

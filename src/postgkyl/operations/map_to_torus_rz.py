@@ -34,7 +34,9 @@ class RzProjection:
   ``r`` and ``z`` hold the plane's cell corners. Each radial interpolation
   center is sampled at parallel positions ``zf``. A 3-D projection also
   records where the binormal domain lies there: its toroidal angle ``phi_lo``
-  at the lower y edge and its angular ``span`` across y.
+  at the lower y edge and its angular ``span`` across y. ``rz_axes`` are the
+  computational x and z of the corners: ``r[i, j] = R(rz_axes[0][i],
+  rz_axes[1][j])``.
   """
 
   num_dims: int
@@ -42,6 +44,7 @@ class RzProjection:
   z: np.ndarray
   zf: np.ndarray
   computational_grid: tuple[np.ndarray, ...]
+  rz_axes: tuple[np.ndarray, np.ndarray]
   phi_lo: np.ndarray | None = None
   span: np.ndarray | None = None
 
@@ -80,8 +83,14 @@ def _rz_projection(first: "GDataState", geo: Geometry, *, z_axis: float,
   zf = 0.5 * (zf_edges[:-1] + zf_edges[1:])
   r, z = poloidal_rz(geo, edges[0], zf_edges, z_axis=z_axis, spline=spline)
   grid = tuple(np.array(axis, copy=True) for axis in edges)
+  rz_axes = (np.array(edges[0], copy=True), zf_edges)
   if first.num_dims == 2:
-    return RzProjection(num_dims=2, r=r, z=z, zf=zf, computational_grid=grid)
+    return RzProjection(num_dims=2,
+                        r=r,
+                        z=z,
+                        zf=zf,
+                        computational_grid=grid,
+                        rz_axes=rz_axes)
 
   if geo.phi is None:
     raise ValueError(
@@ -102,7 +111,8 @@ def _rz_projection(first: "GDataState", geo: Geometry, *, z_axis: float,
                       zf=zf,
                       phi_lo=phi_lo,
                       span=span,
-                      computational_grid=grid)
+                      computational_grid=grid,
+                      rz_axes=rz_axes)
 
 
 def _validate_projection(data: "GDataState", projection: RzProjection) -> None:

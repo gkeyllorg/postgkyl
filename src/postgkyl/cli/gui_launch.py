@@ -21,15 +21,16 @@ NOTEBOOK = os.path.normpath(os.path.join(_HERE, os.pardir, "gui",
 PROGRAM = "pgkyl-gui"
 DESCRIPTION = "Open the Postgkyl GUI."
 
-# The sample data of a source checkout (src/postgkyl/cli -> tests/test_data).
+# A source checkout's sample simulation, from src/postgkyl/cli.
 SAMPLE_DATA = os.path.normpath(
-    os.path.join(_HERE, os.pardir, os.pardir, os.pardir, "tests", "test_data"))
+    os.path.join(_HERE, os.pardir, os.pardir, os.pardir, "tests", "test_data",
+                 "rt_gk_tcv_nt_iwl_3x2v_p1"))
 
 
 def default_path() -> str:
-  """The directory opened without ``--path``: the checkout's sample data
-  (``tests/test_data``), or the current directory in an installation that
-  ships without the tests."""
+  """The directory opened without ``--path``: the checkout's sample
+  simulation (``tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1``), or the current
+  directory in an installation that ships without the tests."""
   return SAMPLE_DATA if os.path.isdir(SAMPLE_DATA) else os.getcwd()
 
 

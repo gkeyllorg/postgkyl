@@ -53,7 +53,7 @@ def geometry_prefix(file_name: str | None) -> str | None:
 
 def mapc2p_path(prefix: str) -> str:
   """The modal coordinate map written by the simulation with ``prefix``."""
-  return f"{prefix}-geo_int_mapc2p.gkyl"
+  return f"{prefix}-{_MAPC2P}.gkyl"
 
 
 def per_block_path(path: str | None, block: int | None) -> str | None:
@@ -85,12 +85,12 @@ def resolve_geometry_files(file_name: str | None,
   if nodes_file is not None:
     path, kind = nodes_file, "nodes"
   elif mapc2p is not None:
-    path = mapc2p or (f"{prefix}-{_MAPC2P}.gkyl" if prefix else None)
+    path = mapc2p or (mapc2p_path(prefix) if prefix else None)
     kind = "mapc2p"
   elif prefix is not None:
     path, kind = f"{prefix}-{_NODES}.gkyl", "nodes"
     if not os.path.exists(path):
-      path, kind = f"{prefix}-{_MAPC2P}.gkyl", "mapc2p"
+      path, kind = mapc2p_path(prefix), "mapc2p"
   else:
     path, kind = None, "nodes"
 
