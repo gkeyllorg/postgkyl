@@ -563,8 +563,11 @@ class TestGkNodesSpline:
   ASDEX = "gk_bgk_im_asdex_33292_high3_3x2v_p1"
 
   @staticmethod
-  def _edges(name, path=DATA, **options):
-    fig = nodes.nodes(name, path=path, no_show=True, **options)
+  def _edges(name, path=None, **options):
+    fig = nodes.nodes(name,
+                      path=path or os.path.join(DATA, name),
+                      no_show=True,
+                      **options)
     try:
       return [s for c in fig.axes[0].collections for s in c.get_segments()]
     finally:
@@ -572,8 +575,8 @@ class TestGkNodesSpline:
 
   @staticmethod
   def _corner(name):
-    return pg.resolve_geometry(os.path.join(
-        DATA, f"{name}-geo_corn_nodes.gkyl")).corner
+    return pg.resolve_geometry(
+        os.path.join(DATA, name, f"{name}-geo_corn_nodes.gkyl")).corner
 
   def test_edges_follow_the_analytic_miller_surfaces(self, tcv_miller):
     x, z = (self._corner(self.TCV)[0][axis] for axis in (0, -1))
@@ -608,7 +611,8 @@ class TestGkNodesSpline:
 
   def test_missing_tangents_draw_straight_edges_and_say_so(self, tmp_path):
     for quantity in ("geo_corn_nodes", "geo_int_nodes"):
-      shutil.copy(os.path.join(DATA, f"{self.TCV}-{quantity}.gkyl"), tmp_path)
+      shutil.copy(os.path.join(DATA, self.TCV, f"{self.TCV}-{quantity}.gkyl"),
+                  tmp_path)
     straight = self._edges(self.TCV, path=str(tmp_path), no_spline=True)
     with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
       fallback = self._edges(self.TCV, path=str(tmp_path))
@@ -619,7 +623,7 @@ class TestGkNodesSpline:
   def test_spline_edges_carry_interior_and_surface_nodes(self):
     # -i -s: spline edges by default, with every node marked on top.
     fig = nodes.nodes(self.ASDEX,
-                      path=DATA,
+                      path=os.path.join(DATA, self.ASDEX),
                       int_nodes=True,
                       surf_nodes=True,
                       no_show=True)
@@ -635,7 +639,8 @@ class TestGkNodesSpline:
       assert interior.get_marker() == "x"
     finally:
       plt.close(fig)
-    result = CliRunner().invoke(
-        cli,
-        ["gk_nodes", "-n", self.ASDEX, "-p", DATA, "-i", "-s", "--no_show"])
+    result = CliRunner().invoke(cli, [
+        "gk_nodes", "-n", self.ASDEX, "-p",
+        os.path.join(DATA, self.ASDEX), "-i", "-s", "--no_show"
+    ])
     assert result.exit_code == 0, result.output

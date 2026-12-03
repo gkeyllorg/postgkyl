@@ -23,10 +23,14 @@ from postgkyl.operations.geometry import resolve_geometry
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 F1D = os.path.join(
-    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
-F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
-F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
-F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
+    "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
+F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1",
+                   "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
+F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1",
+                       "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
+F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1",
+                   "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
 GENERATED = Path(DATA) / "generated"
 
 needs_gkeyll = pytest.mark.skipif(

@@ -8,8 +8,8 @@ from __future__ import annotations
 import warnings
 import numpy as np
 
-from postgkyl.numerics.resample import (complete_slopes, cubic_end_slope,
-                                        hermite_grid, resample_grid)
+from postgkyl.numerics.resample import (cubic_end_slope, hermite_grid,
+                                        resample_grid, spline_grid)
 from postgkyl.numerics.rz import unwrap_along
 from .geometry import Geometry
 
@@ -71,38 +71,18 @@ def poloidal_rz(geometry: Geometry,
   """R and Z of ``geometry`` on the tensor grid ``x``, ``z``.
 
   Straight lines, or Hermite pieces with ``spline``; no periodicity is
-  assumed. Corner points close the parallel ends; with faces, the curves
-  pass through every face and corner point, so neighbouring blocks meet.
-  ``z_axis`` is added to Z.
+  assumed. Corner points close the parallel ends. With faces, the curves
+  instead join every interior, face and corner point, with cubic splines
+  through them all for ``spline``, so neighbouring blocks meet. ``z_axis``
+  is added to Z.
   """
   if geometry.faces is None:
     major_r, vert_z = _interior_rz(geometry, x, z, spline=spline)
   else:
     knots, planes = _knot_grid(geometry)
-    if spline:
-      major_r, vert_z = (hermite_grid(
-          v, s, knots,
-          [x, z
-           ]) for v, s in zip(planes, _knot_slopes(geometry, knots, planes)))
-    else:
-      major_r, vert_z = (resample_grid(v, knots, [x, z]) for v in planes)
+    resample = spline_grid if spline else resample_grid
+    major_r, vert_z = (resample(v, knots, [x, z]) for v in planes)
   return major_r, vert_z + float(z_axis)
-
-
-def _knot_slopes(geometry: Geometry, knots, planes):
-  """Slopes along x and z: Gkeyll's tangents at interior points; at face
-  and corner points, from the exact points along each line."""
-  at_gauss = np.ix_(*(np.searchsorted(k, np.asarray(geometry.coords[d]))
-                      for k, d in zip(knots, (0, -1))))
-  slopes = []
-  for plane, along in zip(planes, _derivatives(geometry)[:2]):
-    per_axis = []
-    for axis, tangent in enumerate((along[0], along[-1])):
-      known = np.full_like(plane, np.nan)
-      known[at_gauss] = _plane(tangent)
-      per_axis.append(complete_slopes(plane, known, knots[axis], axis))
-    slopes.append(per_axis)
-  return slopes
 
 
 def _knot_grid(geometry: Geometry):

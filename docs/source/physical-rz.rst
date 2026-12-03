@@ -29,10 +29,11 @@ pieces matching their derivatives along every direction in ``geo_int_dxdz``.
 ``no_spline=True`` (CLI ``--no_spline``) uses straight lines; runs without
 ``geo_int_dxdz`` fall back to them with a notice. ``geo_corn_nodes``, when
 present, closes both parallel ends. Face nodes (``geo_surf<d>_nodes``), when
-present, put every face and corner node on the curves, so neighbouring blocks
-meet; older runs without them map as before. The derivatives also count the toroidal
-turns between points, which can exceed half a turn on coarse grids; without
-them, each step is assumed shorter.
+present, give exact points on every cell edge: R and Z then follow cubic
+splines through all interior, face and corner points, without derivatives, so
+neighbouring blocks meet. Older runs without them map as before. The
+derivatives also count the toroidal turns between points, which can exceed
+half a turn on coarse grids; without them, each step is assumed shorter.
 ``gk_nodes`` draws the cell edges of the grid the same way (``--no_spline``
 for straight lines).
 

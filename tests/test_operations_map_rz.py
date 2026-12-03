@@ -24,14 +24,18 @@ from generate_test_data import TWISTED_SPANS, twisted_fields
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 F1D = os.path.join(
-    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
-F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
-F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
+    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
+    "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
+F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1",
+                   "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
+F2D_GEO = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1",
+                       "gk_ltx_iwl_2x2v_p1-geo_int_mapc2p.gkyl")
 # TCV turbulence frame; nodes, corners and tangents from the TCV regression
 # input rerun on its x-z grid.
-F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1",
+                   "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
 # ASDEX frame on open field lines, with modal geometry, corners and tangents.
-F3D_OPEN = os.path.join(DATA,
+F3D_OPEN = os.path.join(DATA, "gk_bgk_im_asdex_33292_high3_3x2v_p1",
                         "gk_bgk_im_asdex_33292_high3_3x2v_p1-elc_M0_1.gkyl")
 GENERATED = Path(DATA) / "generated"
 
@@ -295,11 +299,7 @@ def _widening_slope(x, z):
 @needs_gkeyll
 @pytest.mark.parametrize("spline", [True, False])
 def test_face_and_corner_points_lie_on_the_curves(gkeyll_like_geometry, spline):
-  _, geometry = gkeyll_like_geometry(_widening_circles,
-                                     3,
-                                     6,
-                                     faces=True,
-                                     slope=_widening_slope)
+  _, geometry = gkeyll_like_geometry(_widening_circles, 3, 6, faces=True)
   (x_face, *_), (z_face, *_) = geometry.faces
   corner = geometry.corner[0]
   for x, z in ((x_face[0], x_face[-1]), (z_face[0], z_face[-1]), (corner[0],
@@ -313,8 +313,8 @@ def test_face_and_corner_points_lie_on_the_curves(gkeyll_like_geometry, spline):
 @needs_gkeyll
 def test_neighbouring_blocks_meet_on_their_shared_faces(gkeyll_like_geometry):
   # Blocks on x in [0, 1] and [1, 2] share the surface x = 1. With faces,
-  # both draw it through the same exact points with the same slopes;
-  # without, each extrapolates its own interior points.
+  # both draw it with one spline through its exact points; without, each
+  # extrapolates its own interior points.
   def seam(faces):
     _, inner = gkeyll_like_geometry(_widening_circles,
                                     2,
@@ -334,6 +334,24 @@ def test_neighbouring_blocks_meet_on_their_shared_faces(gkeyll_like_geometry):
 
   assert seam(True) < 1e-13
   assert seam(False) > 1e-2
+
+
+def _bicubic(x, z):
+  return (3.0 + x**3 - 0.4 * x * z**2 + 0.02 * z**3,
+          x + 0.5 * x**2 * z - 0.03 * z**3)
+
+
+@needs_gkeyll
+def test_face_spline_reproduces_geometry_cubic_in_x_and_z_without_tangents(
+    gkeyll_like_geometry):
+  # Not-a-knot splines through the exact points are exact for cubics, also
+  # beyond the outer points.
+  _, geometry = gkeyll_like_geometry(_bicubic, 2, 3, faces=True)
+  x, z = np.linspace(-0.1, 1.1, 9), np.linspace(-3.5, 3.5, 11)
+  r, vert_z = poloidal_rz(geometry, x, z, spline=True)
+  expected = _bicubic(*np.meshgrid(x, z, indexing="ij"))
+  np.testing.assert_allclose(r, expected[0], rtol=0, atol=1e-12)
+  np.testing.assert_allclose(vert_z, expected[1], rtol=0, atol=1e-12)
 
 
 @needs_gkeyll

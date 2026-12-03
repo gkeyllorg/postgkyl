@@ -11,7 +11,7 @@ import postgkyl as pg
 from postgkyl.cli.app import cli
 
 DATA = Path(__file__).parent / "test_data"
-M0_3X = DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
+M0_3X = DATA / "rt_gk_tcv_nt_iwl_3x2v_p1" / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
 
 
 def _tagged(*tags):

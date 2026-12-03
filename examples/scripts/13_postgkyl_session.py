@@ -36,7 +36,7 @@ from _example_paths import TEST_DATA, prepare_output_dir
 
 # The electron density M0 at frame 5; its R-Z geometry is inferred from the
 # simulation prefix (rt_gk_tcv_nt_iwl_3x2v_p1-geo_int_mapc2p.gkyl).
-DATA = TEST_DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
+DATA = TEST_DATA / "rt_gk_tcv_nt_iwl_3x2v_p1" / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
 OUTPUT_DIR = prepare_output_dir()
 
 # 1. One method per command, in pipeline order. Each returns the session, so

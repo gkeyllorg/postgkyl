@@ -2,7 +2,8 @@
 from itertools import combinations
 
 import numpy as np
-from scipy.interpolate import CubicHermiteSpline, RegularGridInterpolator
+from scipy.interpolate import (CubicHermiteSpline, RegularGridInterpolator,
+                               make_interp_spline)
 
 
 def resample_grid(values: np.ndarray, src_coords: list[np.ndarray],
@@ -46,38 +47,16 @@ def hermite_resample(values: np.ndarray, slopes: np.ndarray, src: np.ndarray,
   return CubicHermiteSpline(src, values, slopes, axis=axis)(np.asarray(dst))
 
 
-def complete_slopes(values: np.ndarray, slopes: np.ndarray, coords: np.ndarray,
-                    axis: int) -> np.ndarray:
-  """Fill the NaN ``slopes`` of ``values`` sampled at ``coords`` along ``axis``.
+def spline_grid(values: np.ndarray, src_coords: list[np.ndarray],
+                dst_coords: list[np.ndarray]) -> np.ndarray:
+  """Resample ``values`` between tensor grids with cubic splines through
+  every point (not-a-knot), one axis at a time.
 
-  Each unknown slope keeps the second derivative of the cubic pieces
-  continuous there, or at an unknown end the third (not-a-knot). Known slopes
-  stay; cubics are reproduced exactly.
+  Trailing axes of ``values`` are carried along.
   """
-  values, slopes = (np.moveaxis(a, axis, -1) for a in (values, slopes))
-  h, d = np.diff(coords), np.diff(values, axis=-1)
-  n = h.size + 1
-  matrix, rhs = np.zeros((n, n)), np.zeros(values.shape)
-  for k in range(1, n - 1):
-    matrix[k, k - 1:k + 2] = (1 / h[k - 1], 2 / h[k - 1] + 2 / h[k], 1 / h[k])
-    rhs[..., k] = 3 * (d[..., k - 1] / h[k - 1]**2 + d[..., k] / h[k]**2)
-  for k, i in ((0, 0), (n - 1, n - 3)):
-    matrix[k, i:i + 3] = (1 / h[i]**2, 1 / h[i]**2 - 1 / h[i + 1]**2,
-                          -1 / h[i + 1]**2)
-    rhs[..., k] = 2 * d[..., i] / h[i]**3 - 2 * d[..., i + 1] / h[i + 1]**3
-  out = slopes.reshape(-1, n).copy()
-  rhs = rhs.reshape(-1, n)
-  unknown = np.isnan(out)
-  for pattern in np.unique(unknown, axis=0):
-    if pattern.any():
-      lines = np.all(unknown == pattern, axis=1)
-      known = out[lines][:, ~pattern] @ matrix[np.ix_(pattern, ~pattern)].T
-      solved = np.linalg.solve(matrix[np.ix_(pattern, pattern)],
-                               (rhs[lines][:, pattern] - known).T).T
-      block = out[lines]
-      block[:, pattern] = solved
-      out[lines] = block
-  return np.moveaxis(out.reshape(slopes.shape), -1, axis)
+  for axis, (src, dst) in enumerate(zip(src_coords, dst_coords)):
+    values = make_interp_spline(src, values, k=3, axis=axis)(dst)
+  return values
 
 
 def hermite_grid(values: np.ndarray, slopes: list[np.ndarray],
