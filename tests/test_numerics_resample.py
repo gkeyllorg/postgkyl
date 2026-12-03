@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 from postgkyl.numerics.resample import (cubic_end_slope, hermite_grid,
-                                        hermite_resample, resample_grid)
+                                        hermite_resample, resample_grid,
+                                        spline_grid)
 
 
 def test_linear_resampling_reproduces_bilinear_values_and_carries_trailing_axes(
@@ -138,3 +139,21 @@ def test_hermite_grid_converges_at_fourth_order():
     return np.abs(result - exact).max()
 
   assert 3.6 < np.log2(max_error(9) / max_error(17)) < 4.4
+
+
+def test_spline_grid_reproduces_polynomials_cubic_in_each_axis():
+  # Not-a-knot splines are exact for cubics, inside and beyond the points.
+  x = np.array([0.0, 0.2, 0.5, 1.1, 1.6])
+  z = np.array([-1.0, -0.3, 0.4, 1.2])
+
+  def f(x, z):
+    return 1.0 + x**3 - 2.0 * z**3 + 0.5 * x**2 * z**3 + x * z
+
+  targets = [np.linspace(-0.2, 1.8, 7), np.linspace(-1.2, 1.5, 6)]
+  values = f(*np.meshgrid(x, z, indexing="ij"))
+  expected = f(*np.meshgrid(*targets, indexing="ij"))
+  np.testing.assert_allclose(spline_grid(np.stack([values, -values], -1),
+                                         [x, z], targets),
+                             np.stack([expected, -expected], -1),
+                             rtol=0,
+                             atol=1e-12)

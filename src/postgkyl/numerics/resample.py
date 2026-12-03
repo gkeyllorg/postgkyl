@@ -2,7 +2,8 @@
 from itertools import combinations
 
 import numpy as np
-from scipy.interpolate import CubicHermiteSpline, RegularGridInterpolator
+from scipy.interpolate import (CubicHermiteSpline, RegularGridInterpolator,
+                               make_interp_spline)
 
 
 def resample_grid(values: np.ndarray, src_coords: list[np.ndarray],
@@ -44,6 +45,18 @@ def hermite_resample(values: np.ndarray, slopes: np.ndarray, src: np.ndarray,
     src = src[::-1]
     values, slopes = np.flip(values, axis=axis), np.flip(slopes, axis=axis)
   return CubicHermiteSpline(src, values, slopes, axis=axis)(np.asarray(dst))
+
+
+def spline_grid(values: np.ndarray, src_coords: list[np.ndarray],
+                dst_coords: list[np.ndarray]) -> np.ndarray:
+  """Resample ``values`` between tensor grids with cubic splines through
+  every point (not-a-knot), one axis at a time.
+
+  Trailing axes of ``values`` are carried along.
+  """
+  for axis, (src, dst) in enumerate(zip(src_coords, dst_coords)):
+    values = make_interp_spline(src, values, k=3, axis=axis)(dst)
+  return values
 
 
 def hermite_grid(values: np.ndarray, slopes: list[np.ndarray],

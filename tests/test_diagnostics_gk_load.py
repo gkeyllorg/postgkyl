@@ -33,6 +33,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 GK_NAME = "rt_gk_tcv_iwl_1x2v_p1"
 HMOM_NAME = "rt_gk_tcv_iwl_adapt_source_1x2v_p1"
+GK_DIR = os.path.join(DATA, GK_NAME)
+HMOM_DIR = os.path.join(DATA, HMOM_NAME)
 
 
 def _field(values, grid=None, **ctx):
@@ -174,11 +176,11 @@ class TestLoadGkDistfReal:
   """
 
   def test_shape_and_grid(self):
-    out = distf.load_distf(name=os.path.join(DATA, GK_NAME),
+    out = distf.load_distf(name=os.path.join(GK_DIR, GK_NAME),
                            species="elc",
                            frame=250,
                            jacobtot_inv_file=os.path.join(
-                               DATA, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
+                               GK_DIR, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
     assert out.num_dims == 3
     assert out.num_comps == 1
     assert out.values.shape[:3] == tuple(int(c) for c in out.num_cells)
@@ -186,7 +188,7 @@ class TestLoadGkDistfReal:
 
   def test_missing_jacobtot_inv_file_raises(self):
     with pytest.raises(Exception):
-      distf.load_distf(name=os.path.join(DATA, GK_NAME),
+      distf.load_distf(name=os.path.join(GK_DIR, GK_NAME),
                        species="elc",
                        frame=250,
                        jacobtot_inv_file=os.path.join(DATA,
@@ -197,7 +199,7 @@ class TestLoadGkDistfReal:
                         "elc",
                         GK_NAME,
                         "250",
-                        path=DATA,
+                        path=GK_DIR,
                         options={"c2p_vel": "0"})
     assert len(out) == 1
     data = out[0]
@@ -207,7 +209,7 @@ class TestLoadGkDistfReal:
     assert np.all(np.isfinite(data.values))
 
   def test_explicit_file_family_overrides(self):
-    prefix = os.path.join(DATA, GK_NAME)
+    prefix = os.path.join(GK_DIR, GK_NAME)
     expected = distf.load_distf(prefix, "elc", 250, num_interp=1)
     actual = distf.load_distf(
         "unused",
@@ -825,7 +827,7 @@ class TestLoadQuantity:
 
   @needs_gkeyll
   def test_M0_from_hamiltonian_moments_real(self):
-    out = load_quantity("M0", "ion", HMOM_NAME, "250", path=DATA)
+    out = load_quantity("M0", "ion", HMOM_NAME, "250", path=HMOM_DIR)
     assert len(out) == 1
     assert out[0].get_label() == r"$M_{0i}$ (m$^{-3}$)"
     assert out[0].backend == "gkyl"
@@ -833,20 +835,20 @@ class TestLoadQuantity:
 
   @needs_gkeyll
   def test_M1_from_hamiltonian_moments_real(self):
-    out = load_quantity("M1", "ion", HMOM_NAME, "250", path=DATA, mass=2.0)
+    out = load_quantity("M1", "ion", HMOM_NAME, "250", path=HMOM_DIR, mass=2.0)
     assert len(out) == 1
     assert np.all(np.isfinite(out[0].values))
 
   @needs_gkeyll
   def test_geo_quantity_real(self):
-    out = load_quantity("geo_int_jacobtot_inv", None, GK_NAME, path=DATA)
+    out = load_quantity("geo_int_jacobtot_inv", None, GK_NAME, path=GK_DIR)
     assert len(out) == 1
     assert out[0].get_label() == r"$(J B)^{-1}$"
 
   @needs_gkeyll
   def test_geo_quantity_missing_file_raises(self):
     with pytest.raises(FileNotFoundError):
-      load_quantity("geo_int_bmag", None, GK_NAME, path=DATA)
+      load_quantity("geo_int_bmag", None, GK_NAME, path=GK_DIR)
 
   @pytest.mark.parametrize("quantity, species, direction, expected", [
       ("flux_particle", "ion", 1, r"$\Gamma^{y}_{i}$"),
@@ -1240,7 +1242,7 @@ class TestUtils:
   @needs_gkeyll
   def test_read_gfile(self):
     grid, values, gdata = utils.read_gfile(
-        os.path.join(DATA, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
+        os.path.join(GK_DIR, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
     assert values.shape[0] == gdata.num_cells[0]
 
   def test_read_gfile_if_present_missing(self, tmp_path):
@@ -1252,14 +1254,14 @@ class TestUtils:
   @needs_gkeyll
   def test_read_gfile_if_present_found(self):
     found, grid, values, gdata = utils.read_gfile_if_present(
-        os.path.join(DATA, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
+        os.path.join(GK_DIR, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"))
     assert found is True
     assert values is not None
 
   @needs_gkeyll
   def test_read_interpolated_gfile(self):
     grid, values, gdata = utils.read_interpolated_gfile(
-        os.path.join(DATA, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"),
+        os.path.join(GK_DIR, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"),
         poly_order=1,
         basis_type="serendipity")
     assert gdata.is_interpolated
@@ -1267,7 +1269,7 @@ class TestUtils:
   @needs_gkeyll
   def test_read_interpolated_gfile_with_comp(self):
     grid, values, gdata = utils.read_interpolated_gfile(
-        os.path.join(DATA, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"),
+        os.path.join(GK_DIR, f"{GK_NAME}-geo_int_jacobtot_inv.gkyl"),
         poly_order=1,
         basis_type="serendipity",
         comp=0)

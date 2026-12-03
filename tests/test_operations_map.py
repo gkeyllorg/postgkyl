@@ -44,8 +44,10 @@ pytestmark = needs_gkeyll
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 GEN = os.path.join(DATA, "generated")
-F_ELC = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
-F_MAPC2P_VEL = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_mapc2p_vel.gkyl")
+F_ELC = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                     "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
+F_MAPC2P_VEL = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                            "rt_gk_tcv_iwl_1x2v_p1-elc_mapc2p_vel.gkyl")
 
 
 # --------------------------------------------------------------- test helpers

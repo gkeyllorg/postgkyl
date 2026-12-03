@@ -31,7 +31,9 @@ class Geometry:
   data, possibly from another run, is placed on it by normalized position.
   Without a domain, ``coords`` are already the data's coordinates.
   ``derivatives`` optionally holds dR, dZ and dphi (None without phi), each
-  along every axis, at ``coords``.
+  along every axis, at ``coords``. ``faces`` optionally holds ``(coords, R,
+  Z)`` on the x faces and on the parallel faces; with ``corner``, they give
+  exact positions on every cell edge.
   """
 
   coords: list[np.ndarray]
@@ -42,6 +44,8 @@ class Geometry:
   domain: tuple[tuple[float, float], ...] | None = None
   derivatives: tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...],
                      tuple[np.ndarray, ...] | None] | None = None
+  faces: tuple[tuple[list[np.ndarray], np.ndarray, np.ndarray],
+               tuple[list[np.ndarray], np.ndarray, np.ndarray]] | None = None
 
 
 def _validate_geometry(geometry: Geometry, num_dims: int) -> None:
@@ -94,6 +98,12 @@ def _validate_geometry(geometry: Geometry, num_dims: int) -> None:
           geometry.major_r, geometry.vert_z, geometry.phi))):
     raise ValueError(
         "Geometry derivatives must match R, Z and phi along each axis.")
+  if geometry.faces is not None and (geometry.corner is None or any(
+      len(coords) != num_dims or r.shape != z.shape or r.shape != tuple(
+          np.asarray(axis).size for axis in coords)
+      for coords, r, z in geometry.faces)):
+    raise ValueError(
+        "Geometry faces need corners and R, Z matching their coordinates.")
 
 
 def on_data_grid(geometry: Geometry, grid: list[np.ndarray]) -> Geometry:
@@ -116,6 +126,9 @@ def on_data_grid(geometry: Geometry, grid: list[np.ndarray]) -> Geometry:
   corner = geometry.corner
   if corner is not None:
     corner = (place(corner[0]), corner[1], corner[2])
+  faces = geometry.faces
+  if faces is not None:
+    faces = tuple((place(coords), r, z) for coords, r, z in faces)
   derivatives = geometry.derivatives
   if derivatives is not None:
     scales = [(upper - lower) / (axis[-1] - axis[0])
@@ -127,7 +140,8 @@ def on_data_grid(geometry: Geometry, grid: list[np.ndarray]) -> Geometry:
                  coords=place(geometry.coords),
                  corner=corner,
                  domain=None,
-                 derivatives=derivatives)
+                 derivatives=derivatives,
+                 faces=faces)
 
 
 def _domain(grid) -> tuple[tuple[float, float], ...]:
@@ -222,9 +236,32 @@ def _read_derivatives(path: str, coords: list[np.ndarray], major_r: np.ndarray,
 
 def _read_corner_rz(path: str):
   grid, values, data = _pointwise_file(path)
-  coords = geometry_coordinates(grid, values, path, corner=True)
+  coords = geometry_coordinates(grid,
+                                values,
+                                path,
+                                edge_axes=tuple(range(len(grid))))
   major_r, vert_z, _ = geometry_components(values, data.ctx, path)
   return coords, major_r, vert_z
+
+
+def _read_faces(files: dict[int, str], coords: list[np.ndarray], corner):
+  """R, Z on the x and parallel faces, or None unless both match the grid."""
+  axes = (0, len(coords) - 1)
+  if corner is None or any(axis not in files for axis in axes):
+    return None
+  faces = []
+  for axis in axes:
+    grid, values, data = _pointwise_file(files[axis])
+    face = geometry_coordinates(grid, values, files[axis], edge_axes=(axis, ))
+    expected = [
+        corner[0][d] if d == axis else coords[d] for d in range(len(coords))
+    ]
+    if any(f.shape != e.shape or not np.allclose(f, e)
+           for f, e in zip(face, expected)):
+      return None
+    major_r, vert_z, _ = geometry_components(values, data.ctx, files[axis])
+    faces.append((face, major_r, vert_z))
+  return tuple(faces)
 
 
 def resolve_geometry(file_name: str | None,
@@ -236,7 +273,7 @@ def resolve_geometry(file_name: str | None,
   Prefer ``<prefix>-geo_int_nodes.gkyl``, falling back to the modal
   ``<prefix>-geo_int_mapc2p.gkyl`` (read at its Gauss points). Optional
   ``geo_corn_nodes`` close the poloidal boundary; optional ``geo_int_dxdz``
-  gives the tangents. Filenames and coordinate layouts are owned by I/O.
+  gives the tangents; optional ``geo_surf<d>_nodes`` give the faces. Filenames and coordinate layouts are owned by I/O.
   ``mapc2p`` and ``nodes_file`` are mutually exclusive overrides; an empty
   ``mapc2p`` requests the inferred modal filename. '*' selects the source
   block.
@@ -248,6 +285,7 @@ def resolve_geometry(file_name: str | None,
                                           if files.kind == "nodes" else
                                           _read_mapc2p_geometry(files.interior))
   corner = _read_corner_rz(files.corner) if files.corner is not None else None
+  faces = _read_faces(files.faces, coords, corner)
   derivatives = (_read_derivatives(files.tangents, coords, major_r, phi)
                  if files.tangents is not None and phi is not None else None)
   geometry = Geometry(coords,
@@ -256,7 +294,8 @@ def resolve_geometry(file_name: str | None,
                       phi,
                       corner,
                       domain,
-                      derivatives=derivatives)
+                      derivatives=derivatives,
+                      faces=faces)
   _validate_geometry(geometry, len(coords))
   return geometry
 
