@@ -370,16 +370,28 @@ def _project_1d_p1(fn, lower: float, upper: float, cells: int,
 # Analytic high-dimensional fields
 # ---------------------------------------------------------------------------
 
-# (stem, ndim, poly_order, basis_type). Gkeyll has no 6D gkhybrid or p2 basis.
+# p=1 hybrid bases with quadratic velocity modes: gkhybrid in v_parallel, the
+# Vlasov hybrids (p=1 configuration x p=2 velocity) in every velocity direction.
+QUADRATIC_P1_BASES = ("gkhybrid", "ser_hybrid", "tensor_hybrid")
+
+# (stem, ndim, poly_order, basis_type, split). Gkeyll has no 6D gkhybrid or p2
+# basis. The Vlasov hybrids exist at p1 only; their files record the
+# configuration/velocity split (num_cdim, num_vdim), as Gkeyll writes it.
 ANALYTIC_CONFIGS = [
-    (f"analytic_{ndim}d_{short}_p{order}", ndim, order, basis)
+    (f"analytic_{ndim}d_{short}_p{order}", ndim, order, basis, {})
     for ndim in (4, 5, 6) for short, basis in (
         ("ms", "serendipity"),
         ("mt", "tensor"),
         ("gkhyb", "gkhybrid"),
     ) for order in ((1, ) if basis == "gkhybrid" or ndim == 6 else (1, 2))
     if not (ndim == 6 and basis == "gkhybrid")
-]
+] + [(f"analytic_{cdim + 3}d_{short}_{cdim}x3v_p1", cdim + 3, 1, basis, {
+    "cdim": cdim,
+    "vdim": 3
+}) for cdim in (1, 2, 3) for short, basis in (
+    ("serhyb", "ser_hybrid"),
+    ("tenhyb", "tensor_hybrid"),
+)]
 
 
 def analytic_fields(points: np.ndarray, basis: str, order: int) -> np.ndarray:
@@ -387,14 +399,15 @@ def analytic_fields(points: np.ndarray, basis: str, order: int) -> np.ndarray:
 
   f = 2 + sum((d+1)*x_d) + x_0*x_last, plus x_q^2/2 when supported.
   g = product(1 + (d+1)*x_d/5), with an extra (1+x_q/3) for serendipity
-  p2 and gkhybrid, or x_d^2/10 in every factor for tensor p2.
+  p2 and the p1 hybrids, or x_d^2/10 in every factor for tensor p2.
 
-  Here q=ndim-2 is v_parallel for gkhybrid. These terms exercise mixed
-  modes, the quadratic velocity modes, and tensor-only quadratic products.
+  Here q=ndim-2 is v_parallel for gkhybrid and the second velocity direction
+  of the 3v Vlasov hybrids. These terms exercise mixed modes, the quadratic
+  velocity modes, and tensor-only quadratic products.
   """
   ndim = points.shape[-1]
   q = ndim - 2
-  quadratic = order == 2 or basis == "gkhybrid"
+  quadratic = order == 2 or basis in QUADRATIC_P1_BASES
   f = (2.0 + points @ np.arange(1, ndim + 1) + points[..., 0] * points[..., -1])
   if quadratic:
     f = f + 0.5 * points[..., q]**2
@@ -413,7 +426,7 @@ def _generate_analytic_fields(out_dir: Path) -> None:
 
   if not gpython.available():
     return
-  for stem, ndim, order, basis in ANALYTIC_CONFIGS:
+  for stem, ndim, order, basis, split in ANALYTIC_CONFIGS:
     # Unequal counts, origins and widths expose axis/cell ordering mistakes.
     cells = [2, 3] + [1] * (ndim - 3) + [2]
     lower = -0.5 + np.arange(ndim) / 10.0
@@ -423,9 +436,9 @@ def _generate_analytic_fields(out_dir: Path) -> None:
         *[lower[d] + (np.arange(cells[d]) + 0.5) * dx[d] for d in range(ndim)],
         indexing="ij"),
                        axis=-1).reshape(-1, ndim)
-    nq = 3 if order == 2 or basis == "gkhybrid" else 2
+    nq = 3 if order == 2 or basis in QUADRATIC_P1_BASES else 2
     nodes, weights = gpython.basis.gauss_quad(ndim, nq)
-    matrix = gpython.basis.eval_matrix(basis, ndim, order, nodes)
+    matrix = gpython.basis.eval_matrix(basis, ndim, order, nodes, **split)
     samples = analytic_fields(centers[:, None, :] + nodes * dx / 2, basis,
                               order)
     coefficients = np.einsum("cqf,qb,q->cfb",
@@ -441,11 +454,15 @@ def _generate_analytic_fields(out_dir: Path) -> None:
                      order,
                      basis,
                      metadata={
-                         "description":
+                         **({
+                             "num_cdim": split["cdim"],
+                             "num_vdim": split["vdim"]
+                         } if split else {}), "description":
                          ("Two polynomial scalar fields (f, g) for testing "
                           "high-dimensional DG mixed and velocity modes. "
                           "Coordinates x_d use zero-based indices; "
-                          "q=ndim-2 is v_parallel for gkhybrid."),
+                          "q=ndim-2 is v_parallel for gkhybrid and the second "
+                          "velocity direction of the 3v Vlasov hybrids."),
                          "analytic_function":
                          analytic_fields.__doc__,
                          "generation_method":
@@ -775,30 +792,26 @@ def _generate_representation_fields(out_dir: Path) -> None:
                    })
   coefficients = np.zeros((1, 1, 1, 16))
   coefficients[..., 15] = 1.
-  write_gkyl_field(out_dir / "hybrid_1x2v_highest.gkyl", [1, 1, 1], [-1.] * 3,
-                   [1.] * 3,
-                   coefficients,
-                   1,
-                   "hybrid",
-                   metadata={
-                       "num_cdim":
-                       1,
-                       "num_vdim":
-                       2,
-                       "description":
-                       "Highest 1x2v hybrid mode, coefficient 15 = 1.",
-                       "analytic_function":
-                       "f=1.5*sqrt(5/8)*x*v1*(3*v2^2-1)",
-                       "generation_method":
-                       "One exact normalized product Legendre mode."
-                   })
+  write_gkyl_field(
+      out_dir / "hybrid_1x2v_highest.gkyl", [1, 1, 1], [-1.] * 3, [1.] * 3,
+      coefficients,
+      1,
+      "ser_hybrid",
+      metadata={
+          "num_cdim": 1,
+          "num_vdim": 2,
+          "description":
+          "Highest 1x2v Serendipity-hybrid mode, coefficient 15 = 1.",
+          "analytic_function": "f=1.5*sqrt(5/8)*x*v1*(3*v2^2-1)",
+          "generation_method": "One exact normalized product Legendre mode."
+      })
   tensor_coefficients = np.zeros((1, 1, 1, 18))
   tensor_coefficients[..., 17] = 1.
   write_gkyl_field(out_dir / "hybrid_tensor_1x2v_highest.gkyl", [1, 1, 1],
                    [-1.] * 3, [1.] * 3,
                    tensor_coefficients,
                    1,
-                   "hybrid",
+                   "tensor_hybrid",
                    metadata={
                        "num_cdim":
                        1,
@@ -1283,7 +1296,7 @@ def generate_all(out_dir: Path | str) -> None:
   write_gkyl_field(out_dir / "fsimple_hyb.gkyl", [1, 1], [-1., -1.], [1., 1.],
                    hybrid,
                    1,
-                   "hybrid",
+                   "ser_hybrid",
                    metadata={
                        "description":
                        ("Highest 1x1v hybrid basis mode, testing quadrature "

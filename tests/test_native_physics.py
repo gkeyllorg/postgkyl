@@ -325,8 +325,8 @@ def test_coulomb_species_order_is_preserved():
 
 
 @needs_vlasov
-@pytest.mark.parametrize("basis_type,ndim", [("hybrid", 2), ("serendipity", 0),
-                                             ("tensor", 4)])
+@pytest.mark.parametrize("basis_type,ndim", [("ser_hybrid", 2),
+                                             ("serendipity", 0), ("tensor", 4)])
 def test_spitzer_rejects_nonconfiguration_basis(basis_type, ndim):
   with pytest.raises(ValueError, match="1..3D configuration basis"):
     gpython.vlasov.spitzer_coll_freq(basis_type, ndim, 1, None, None, None,

@@ -123,13 +123,17 @@ def test_weak_inv_refuses_ndim_above_3(ndim):
 
 
 # --------------------------------------------------- conf-space x phase-space
-def test_mul_conf_phase_by_a_unit_constant_conf_field_is_identity_hybrid():
+@pytest.mark.parametrize("conf_type,phase_type", [("serendipity", "ser_hybrid"),
+                                                  ("tensor", "tensor_hybrid")])
+def test_mul_conf_phase_by_a_unit_constant_conf_field_is_identity_hybrid(
+    conf_type, phase_type):
   """Multiplying by a spatially-uniform conf field of true value 1 can never
   raise polynomial degree, so it's an EXACT identity on the phase
   coefficients regardless of what the weak cross-mul kernel computes --
-  this is the 1x1v PKPM pairing (serendipity conf x hybrid phase)."""
-  cbasis = gpython.basis.get_basis("serendipity", 1, 1)
-  pbasis = gpython.basis.get_basis("hybrid", 2, 1)
+  the 1x1v pairings of the Vlasov hybrids with their conf bases (PKPM uses
+  serendipity conf x ser_hybrid phase)."""
+  cbasis = gpython.basis.get_basis(conf_type, 1, 1)
+  pbasis = gpython.basis.get_basis(phase_type, 2, 1)
   conf_cells, phase_cells = [3], [3, 4]
   cop_coeffs = np.zeros((3, cbasis.num_basis))
   cop_coeffs[:, 0] = np.sqrt(2.0)  # constant field value 1 (cdim=1)
@@ -137,7 +141,7 @@ def test_mul_conf_phase_by_a_unit_constant_conf_field_is_identity_hybrid():
   rng = np.random.default_rng(3)
   pop_coeffs = rng.normal(size=(12, pbasis.num_basis))
   pop = GkylArray.from_numpy(pop_coeffs)
-  out = k.weak_mul_conf_phase("serendipity", 1, "hybrid", 2, 1, conf_cells,
+  out = k.weak_mul_conf_phase(conf_type, 1, phase_type, 2, 1, conf_cells,
                               phase_cells, cop, pop)
   np.testing.assert_allclose(out.view(), pop_coeffs, atol=1e-10)
 
@@ -181,15 +185,20 @@ def test_mul_conf_phase_rejects_ncomp_mismatch():
   cop = GkylArray.alloc(3, 3)  # hybrid conf num_basis is 2, not 3
   pop = GkylArray.alloc(6, 12)
   with pytest.raises(ValueError, match="single-field only"):
-    k.weak_mul_conf_phase("serendipity", 1, "hybrid", 2, 1, [3], [3, 4], cop,
-                          pop)
+    k.weak_mul_conf_phase("serendipity", 1, "ser_hybrid", 2, 1, [3], [3, 4],
+                          cop, pop)
 
 
-def test_mul_conf_phase_rejects_non_serendipity_conf_for_hybrid():
+@pytest.mark.parametrize("conf_type,phase_type,pair", [
+    ("tensor", "ser_hybrid", "serendipity"),
+    ("serendipity", "tensor_hybrid", "tensor"),
+])
+def test_mul_conf_phase_rejects_a_conf_basis_other_than_the_hybrids(
+    conf_type, phase_type, pair):
   cop = GkylArray.alloc(2, 3)
   pop = GkylArray.alloc(6, 12)
-  with pytest.raises(NotImplementedError, match="serendipity conf basis"):
-    k.weak_mul_conf_phase("tensor", 1, "hybrid", 2, 1, [3], [3, 4], cop, pop)
+  with pytest.raises(NotImplementedError, match=f"with a {pair} conf basis"):
+    k.weak_mul_conf_phase(conf_type, 1, phase_type, 2, 1, [3], [3, 4], cop, pop)
 
 
 def test_mul_conf_phase_rejects_mismatched_ser_ten_families():
@@ -597,11 +606,13 @@ def test_eval_at_coord_proj_rejects_gkhybrid_poly_order_above_1():
     k.eval_at_coord_proj("gkhybrid", 3, 2, 1, grid, [0], [0.0], 1, [1], a)
 
 
-def test_eval_at_coord_proj_rejects_unknown_basis_type():
+@pytest.mark.parametrize("basis_type", ["ser_hybrid", "tensor_hybrid"])
+def test_eval_at_coord_proj_rejects_unknown_basis_type(basis_type):
+  """Gkeyll has no eval_at_coord_proj kernels for the Vlasov hybrids."""
   a = GkylArray.alloc(2, 2)
   grid = {"ndim": 1, "lower": [0.0], "upper": [1.0], "cells": [1]}
   with pytest.raises(NotImplementedError, match="serendipity/tensor/gkhybrid"):
-    k.eval_at_coord_proj("hybrid", 1, 1, 1, grid, [0], [0.0], 1, [1], a)
+    k.eval_at_coord_proj(basis_type, 1, 1, 1, grid, [0], [0.0], 1, [1], a)
 
 
 def test_eval_at_coord_proj_rejects_tensor_ndim_above_table():

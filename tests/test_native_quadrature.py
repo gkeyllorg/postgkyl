@@ -197,7 +197,7 @@ def test_cli_hybrid_quad_modal_info_and_print():
   assert result.exit_code == 0, result.output
   assert result.output.count("Number of components: 6") == 3
   assert "quad, num_quad=6, Gkeyll nodes" in result.output
-  assert result.output.count("DG: hybrid p1 (modal)") == 2
+  assert result.output.count("DG: ser_hybrid p1 (modal)") == 2
   printed = result.output[result.output.rfind("["):].strip("[] \n")
   np.testing.assert_allclose(np.fromstring(printed, sep=" "),
                              [0, 0, 0, 0, 0, 1],

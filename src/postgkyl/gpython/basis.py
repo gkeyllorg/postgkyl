@@ -68,20 +68,33 @@ _MAX_POLY_ORDER = {
     },
 }
 
-# Legacy splits used by low-level callers without phase-space metadata.
-# Explicit cdim/vdim always select the actual producer basis and cache identity.
+# Legacy splits used by low-level callers without phase-space metadata; for the
+# Vlasov hybrids these are the one-velocity-direction (PKPM) splits, where the
+# two hybrids have the same functions. Explicit cdim/vdim always select the
+# actual producer basis and cache identity.
+_VDIM1_SPLITS = {2: (1, 1), 3: (2, 1), 4: (3, 1)}
 _HYBRID_CDIM_VDIM = {
-    "hybrid": {
-        2: (1, 1),
-        3: (2, 1),
-        4: (3, 1)
-    },
+    "ser_hybrid": _VDIM1_SPLITS,
+    "tensor_hybrid": _VDIM1_SPLITS,
     "gkhybrid": {
         2: (1, 1),
         3: (1, 2),
         4: (2, 2),
         5: (3, 2)
     },
+}
+
+# The Vlasov hybrids: p=1 in configuration space times Serendipity or tensor
+# p=2 in velocity space, generated for every split from 1x1v to 3x3v.
+VLASOV_HYBRIDS = ("ser_hybrid", "tensor_hybrid")
+
+# The p=1 configuration-space basis of each hybrid: Gkeyll pairs a hybrid phase
+# basis with it, and a Vlasov hybrid field without velocity directions is a
+# field in it.
+HYBRID_CONF_BASIS = {
+    "ser_hybrid": "serendipity",
+    "tensor_hybrid": "tensor",
+    "gkhybrid": "serendipity",
 }
 
 
@@ -123,14 +136,14 @@ def get_basis(basis_type: str,
   """A cached, fully-initialized Gkeyll basis object.
 
   Args:
-    basis_type: ``"serendipity"``, ``"tensor"``, ``"hybrid"``, or
-      ``"gkhybrid"`` (case-insensitive).
+    basis_type: ``"serendipity"``, ``"tensor"``, ``"ser_hybrid"``,
+      ``"tensor_hybrid"``, or ``"gkhybrid"`` (case-insensitive).
     ndim: number of dimensions. 1..6 for serendipity/tensor; the hybrid
       bases only exist for the ``(cdim, vdim)`` combinations Gkeyll actually
       generates kernels for -- see :data:`_HYBRID_CDIM_VDIM`.
     poly_order: polynomial order for serendipity/tensor (ceiling depends on
       ``(basis_type, ndim)``, see :data:`_MAX_POLY_ORDER`); must be ``1``
-      for hybrid/gkhybrid, which have no other order.
+      for the hybrids, which have no other order.
 
   Returns:
     The cached :class:`Basis` (the same object for repeated requests with
@@ -154,6 +167,13 @@ def get_basis(basis_type: str,
     cap = _lib.require().basis_new_hybrid(basis_type, cdim, vdim)
   else:
     limits = _MAX_POLY_ORDER.get(basis_type)
+    if basis_type == "hybrid":
+      raise ValueError(
+          "Gkeyll retired the basis 'hybrid' for 'ser_hybrid' and "
+          "'tensor_hybrid'. Files labelled 'hybrid' come from two different "
+          "bases, so the label does not identify their coefficient layout; "
+          "load with basis_type='ser_hybrid' or 'tensor_hybrid' only if you "
+          "know which basis wrote the file.")
     if limits is None:
       raise ValueError(
           f"unknown basis_type '{basis_type}'; expected one of "

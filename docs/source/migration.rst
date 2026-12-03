@@ -33,12 +33,18 @@ Compatibility inventory
    * - ``gkhybrid_vel`` / ``gkhyb_vel``
      - Not implemented by the current native basis bridge.
      - Preserve the original basis meaning; do not relabel it ``gkhybrid``.
+   * - ``hybrid`` basis label (older Gkeyll output, including PKPM)
+     - Retired: Gkeyll now writes ``ser_hybrid`` or ``tensor_hybrid``.
+     - The label belongs to two different coefficient layouts and does not
+       identify the file's basis. Load with ``basis_type`` only when the
+       writing basis is known; otherwise regenerate the output.
    * - Historical basis abbreviations
      - Load uses full basis names and a separate ``value_form``.
      - ``ms`` → ``serendipity`` + ``modal``; ``ns`` → ``serendipity`` +
-       ``nodal``; ``mt`` → ``tensor`` + ``modal``; ``gkhyb`` → ``gkhybrid``;
-       ``pkpmhyb`` → ``hybrid``. Unsupported ``mo`` and ``gkhyb_vel`` stay
-       unsupported. Aliases must not be used to change the actual file basis.
+       ``nodal``; ``mt`` → ``tensor`` + ``modal``; ``gkhyb`` → ``gkhybrid``.
+       Unsupported ``mo``, ``gkhyb_vel`` and ``pkpmhyb`` (see ``hybrid``
+       above) stay unsupported. Aliases must not be used to change the actual
+       file basis.
    * - Per-command ``interpolate -p/-b`` and load flags
      - Basis/order/representation belong to ``load``.
      - Use ``load --poly_order ... --basis_type ... --value_form ...``.

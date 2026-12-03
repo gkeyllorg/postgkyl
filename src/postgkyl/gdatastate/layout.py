@@ -50,7 +50,7 @@ def resolve_basis_split(ctx: dict, ndim: int, ncomp: int) -> tuple[int, int]:
   kind = ctx["basis_type"]
   cdim = ctx.get("num_cdim", ctx.get("cdim"))
   vdim = ctx.get("num_vdim", ctx.get("vdim"))
-  if kind != "hybrid" or cdim is not None or vdim is not None:
+  if kind not in basis.VLASOV_HYBRIDS or cdim is not None or vdim is not None:
     return basis.cdim_vdim(kind, ndim, cdim=cdim, vdim=vdim)
   candidates = []
   for c in range(1, 4):
@@ -143,8 +143,11 @@ def require_kernel_basis(data: "GDataState") -> DGLayout:
   if layout.surface_dir is not None:
     raise NotImplementedError("native DG kernels do not support surface "
                               "coefficients; call .interpolate() first")
-  if (layout.cdim, layout.vdim) != basis.cdim_vdim(layout.basis_type,
-                                                   layout.ndim):
+  try:
+    signature_split = basis.cdim_vdim(layout.basis_type, layout.ndim)
+  except ValueError:  # ndim alone implies no split for this basis
+    signature_split = None
+  if (layout.cdim, layout.vdim) != signature_split:
     raise NotImplementedError(
         "this native operation does not support the "
         f"{layout.cdim}x{layout.vdim}v {layout.basis_type} basis")

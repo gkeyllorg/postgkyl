@@ -79,9 +79,11 @@ def test_native_grid_rejects_inconsistent_cell_dimensions():
 
 
 @needs_gkeyll
+@pytest.mark.parametrize("basis_type", ["ser_hybrid", "tensor_hybrid"])
 @pytest.mark.parametrize("rule, ncomp", [("gauss", 8), ("gkeyll", 72)])
-def test_hybrid_quadrature_cannot_infer_an_ambiguous_split(rule, ncomp):
-  ctx = dict(basis_type="hybrid",
+def test_hybrid_quadrature_cannot_infer_an_ambiguous_split(
+    rule, ncomp, basis_type):
+  ctx = dict(basis_type=basis_type,
              poly_order=1,
              value_form="quad",
              quad_rule=rule,
@@ -91,14 +93,33 @@ def test_hybrid_quadrature_cannot_infer_an_ambiguous_split(rule, ncomp):
 
 
 @needs_gkeyll
-def test_hybrid_split_rejects_dimensions_without_a_producer_basis():
+@pytest.mark.parametrize("basis_type,ncomp,split", [
+    ("ser_hybrid", 40, (1, 3)),
+    ("ser_hybrid", 32, (2, 2)),
+    ("ser_hybrid", 24, (3, 1)),
+    ("tensor_hybrid", 54, (1, 3)),
+    ("tensor_hybrid", 36, (2, 2)),
+])
+def test_vlasov_hybrid_split_is_inferred_from_a_unique_component_count(
+    basis_type, ncomp, split):
+  """Without num_cdim/num_vdim, a 4D field's coefficient count selects the
+  split: 2**cdim p=1 configuration functions times 20 (Serendipity) or 27
+  (tensor) 3v, 8 or 9 2v, and 3 1v p=2 velocity functions."""
+  ctx = dict(basis_type=basis_type, poly_order=1, value_form="modal")
+  assert resolve_basis_split(ctx, 4, ncomp) == split
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("basis_type", ["ser_hybrid", "tensor_hybrid"])
+def test_hybrid_split_rejects_dimensions_without_a_producer_basis(basis_type):
   with pytest.raises(ValueError, match="split is ambiguous"):
-    resolve_basis_split(dict(basis_type="hybrid", poly_order=1), 7, 1)
+    resolve_basis_split(dict(basis_type=basis_type, poly_order=1), 7, 1)
 
 
+@pytest.mark.parametrize("basis_type", ["ser_hybrid", "tensor_hybrid"])
 @pytest.mark.parametrize("split", [dict(cdim=2), dict(vdim=1)])
-def test_hybrid_split_infers_only_the_missing_dimension(split):
-  assert gpython.basis.cdim_vdim("hybrid", 3, **split) == (2, 1)
+def test_hybrid_split_infers_only_the_missing_dimension(split, basis_type):
+  assert gpython.basis.cdim_vdim(basis_type, 3, **split) == (2, 1)
 
 
 def test_gkhybrid_rejects_nonproducer_split():

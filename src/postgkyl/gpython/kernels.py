@@ -17,7 +17,7 @@ import numpy as np
 
 from . import _lib
 from .array import GkylArray
-from .basis import get_basis
+from .basis import HYBRID_CONF_BASIS, get_basis
 
 _WEAK_BASES = ("serendipity", "tensor")  # dg_bin_ops: assert(false) otherwise
 
@@ -123,13 +123,13 @@ def weak_inv(basis_type: str, ndim: int, poly_order: int,
 
 # -------------------------------------------------- conf-space x phase-space
 # gkyl_dg_mul_conf_phase_op_range picks its kernel from the PHASE basis type
-# alone (choose_mul_conf_phase_kern in gkyl_dg_bin_ops_priv.h); for
-# hybrid/gkhybrid the conf poly_order it reads is unused by that branch, so
-# the only real requirement (Gkeyll's own PKPM/GK convention) is a
-# serendipity conf basis. Every (cdim, vdim) split our own basis.py
-# convention (_HYBRID_CDIM_VDIM) derives from a valid hybrid/gkhybrid ndim
+# alone (choose_mul_conf_phase_kern in gkyl_dg_bin_ops_priv.h); for the
+# hybrids the conf poly_order it reads is unused by that branch, so the only
+# real requirement (Gkeyll's own Vlasov/PKPM/GK convention) is the hybrid's
+# conf basis (basis.HYBRID_CONF_BASIS). Every (cdim, vdim) split our own
+# basis.py convention (_HYBRID_CDIM_VDIM) derives from a valid hybrid ndim
 # already has a populated cross_mul_list entry -- verified by hand against
-# hyb_cross_mul_list/gkhyb_cross_mul_list, so no extra table is needed there.
+# serhyb/tenhyb/gkhyb_cross_mul_list, so no extra table is needed there.
 # serendipity/tensor phase bases have a genuinely holey (cdim, pdim,
 # poly_order) kernel table -- unlike same-basis weak_mul, most combinations
 # a valid same-basis object could have are simply absent (NULL function
@@ -188,11 +188,12 @@ def _check_mul_conf_phase(conf_basis_type: str, phase_basis_type: str,
   if phase_ndim <= conf_ndim:
     raise ValueError(
         f"phase_ndim ({phase_ndim}) must exceed conf_ndim ({conf_ndim})")
-  if phase_basis_type in ("hybrid", "gkhybrid"):
-    if conf_basis_type != "serendipity":
+  if phase_basis_type in HYBRID_CONF_BASIS:
+    pair = HYBRID_CONF_BASIS[phase_basis_type]
+    if conf_basis_type != pair:
       raise NotImplementedError(
-          "Gkeyll pairs a hybrid/gkhybrid phase basis with a serendipity "
-          f"conf basis only (its own PKPM/GK convention), not "
+          f"Gkeyll pairs a {phase_basis_type} phase basis with a {pair} conf "
+          f"basis only (its own Vlasov/PKPM/GK convention), not "
           f"'{conf_basis_type}'")
     return
   if phase_basis_type in ("serendipity", "tensor"):
@@ -210,8 +211,8 @@ def _check_mul_conf_phase(conf_basis_type: str, phase_basis_type: str,
           f"poly_order={poly_order}")
     return
   raise NotImplementedError(
-      "Gkeyll's conf*phase cross-mul supports serendipity, tensor, hybrid, "
-      f"gkhybrid phase bases, not '{phase_basis_type}'")
+      "Gkeyll's conf*phase cross-mul supports serendipity, tensor, "
+      f"{', '.join(HYBRID_CONF_BASIS)} phase bases, not '{phase_basis_type}'")
 
 
 def weak_mul_conf_phase(conf_basis_type: str, conf_ndim: int,
@@ -233,9 +234,9 @@ def weak_mul_conf_phase(conf_basis_type: str, conf_ndim: int,
   leading ``conf_ndim`` entries of ``phase_cells``.
 
   The dispatch is asymmetric: Gkeyll chooses the kernel from the PHASE
-  basis type alone, so ``conf_basis_type`` must be ``"serendipity"`` when
-  pairing with hybrid/gkhybrid, or match ``phase_basis_type`` exactly for
-  serendipity/tensor.
+  basis type alone, so ``conf_basis_type`` must be the hybrid's conf basis
+  (``basis.HYBRID_CONF_BASIS``) when pairing with a hybrid, or match
+  ``phase_basis_type`` exactly for serendipity/tensor.
   """
   _check_mul_conf_phase(conf_basis_type, phase_basis_type, conf_ndim,
                         phase_ndim, poly_order)
@@ -536,7 +537,8 @@ def weak_differentiate(basis_type: str, ndim: int, poly_order: int, dir: int,
 # covers serendipity (ndim 1-4 at p1-p2, ndim 5-6 at p1 only), tensor (ndim
 # 1 and 3 at p1 only, ndim 2 at p1-p2), and gkhybrid (p1 only, at the same
 # (cdim, vdim) combinations basis.py's own hybrid table already recognizes).
-# Plain "hybrid" is not in that dispatch's switch at all. Like the tables
+# The Vlasov hybrids (ser_hybrid, tensor_hybrid) are not in that dispatch's
+# switch at all. Like the tables
 # above, an out-of-coverage combination is a process abort (an unconditional
 # `assert(kers->ev_ker)` on a NULL table entry), not a Python exception.
 _EVAL_AT_COORD_PROJ_MAX_POLY_ORDER = {
@@ -563,9 +565,10 @@ _EVAL_AT_COORD_PROJ_MAX_POLY_ORDER = {
 _BASIS_TYPE_ORDINALS = {
     0: "serendipity",
     1: "tensor",
-    2: "hybrid",
-    3: "gkhybrid",
-    4: "gkhybrid_vel",
+    2: "tensor_hybrid",
+    3: "ser_hybrid",
+    4: "gkhybrid",
+    5: "gkhybrid_vel",
 }
 
 

@@ -166,7 +166,7 @@ class TestLaguerreCompose:
 @needs_gkeyll
 class TestLoadPkpm:
 
-  _NB_HYBRID_2D_P1 = 6  # gpython.basis.num_basis("hybrid", 2, 1)
+  _NB_HYBRID_2D_P1 = 6  # gpython.basis.num_basis("ser_hybrid", 2, 1)
   _NB_SER_1D_P1 = 2  # gpython.basis.num_basis("serendipity", 1, 1)
 
   def _synthetic_gf(self, F0=3.0, G=1.0):
@@ -180,7 +180,7 @@ class TestLoadPkpm:
     values = np.zeros((2, 2, 2 * nb))
     values[..., 0 * nb] = F0 * 2.0**(2 / 2)
     values[..., 1 * nb] = G * 2.0**(2 / 2)
-    g = pg.GData(ctx={"poly_order": 1, "basis_type": "hybrid"})
+    g = pg.GData(ctx={"poly_order": 1, "basis_type": "ser_hybrid"})
     g.push([x, vpar], values)
     return g
 

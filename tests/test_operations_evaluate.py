@@ -226,7 +226,7 @@ def test_modal_evaluate_preserves_phase_layout_in_chained_arithmetic(chain):
   result = operations.evaluate(chain, conf, phase)
   assert result.backend == "gkyl"
   assert result.ctx["value_form"] == "modal"
-  assert result.ctx["basis_type"] == "hybrid"
+  assert result.ctx["basis_type"] == "ser_hybrid"
   np.testing.assert_array_equal(result.num_cells, [1, 1])
   np.testing.assert_allclose(result.values, (2 * phase).values, atol=1e-14)
 

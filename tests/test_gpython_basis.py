@@ -199,101 +199,154 @@ def test_node_coords_shape():
 
 
 # --------------------------------------------------------------- hybrid/gkhybrid
-@pytest.mark.parametrize("basis_type,ndim,expected_num_basis", [
-    ("hybrid", 2, 6),
-    ("hybrid", 3, 12),
-    ("hybrid", 4, 24),
-    ("gkhybrid", 2, 6),
-    ("gkhybrid", 3, 12),
-    ("gkhybrid", 4, 24),
-    ("gkhybrid", 5, 48),
+_VLASOV_HYBRIDS = ("ser_hybrid", "tensor_hybrid")
+_SPLITS = [(c, v) for c in (1, 2, 3) for v in (1, 2, 3)]
+# Velocity function counts of the p=2 velocity basis of each Vlasov hybrid:
+# Serendipity p=2 (3, 8, 20) and tensor p=2 (3**vdim). The p=1 configuration
+# part contributes 2**cdim functions.
+_VEL_P2_COUNT = {
+    "ser_hybrid": {
+        1: 3,
+        2: 8,
+        3: 20
+    },
+    "tensor_hybrid": {
+        1: 3,
+        2: 9,
+        3: 27
+    },
+}
+_VLASOV_HYBRID_SPLITS = [(t, c, v) for t in _VLASOV_HYBRIDS for c, v in _SPLITS]
+
+
+@pytest.mark.parametrize("basis_type,cdim,vdim", _VLASOV_HYBRID_SPLITS)
+def test_vlasov_hybrid_num_basis_is_conf_times_velocity_count(
+    basis_type, cdim, vdim):
+  """Independent counts, 2**cdim p=1 configuration functions times the p=2
+  velocity functions, for every split Gkeyll generates (1x1v to 3x3v)."""
+  ndim = cdim + vdim
+  b = fb.get_basis(basis_type, ndim, 1, cdim=cdim, vdim=vdim)
+  expected = 2**cdim * _VEL_P2_COUNT[basis_type][vdim]
+  assert (b.ndim, b.poly_order, b.num_basis, b.id) == (ndim, 1, expected,
+                                                       basis_type)
+
+
+@pytest.mark.parametrize("ndim,expected_num_basis", [
+    (2, 6),
+    (3, 12),
+    (4, 24),
+    (5, 48),
 ])
-def test_hybrid_num_basis_matches_gkeyll_kernel_tables(basis_type, ndim,
-                                                       expected_num_basis):
-  """Independent counts from gkeyll's own num_basis_list tables in
-  gkyl_cart_modal_{hybrid,gkhybrid}_priv.h (and its unit tests
-  ctest_basis.c), for the (cdim, vdim) split basis.py derives from ndim."""
-  b = fb.get_basis(basis_type, ndim, 1)
+def test_gkhybrid_num_basis_matches_gkeyll_kernel_tables(
+    ndim, expected_num_basis):
+  """Independent counts from gkeyll's own num_basis_list table in
+  gkyl_cart_modal_gkhybrid_priv.h (and its unit tests ctest_basis.c), for
+  the (cdim, vdim) split basis.py derives from ndim."""
+  b = fb.get_basis("gkhybrid", ndim, 1)
   assert (b.ndim, b.poly_order, b.num_basis,
-          b.id) == (ndim, 1, expected_num_basis, basis_type)
+          b.id) == (ndim, 1, expected_num_basis, "gkhybrid")
 
 
 @pytest.mark.parametrize(
-    "basis_type,ndim,poly_order",
+    "basis_type,ndim,poly_order,split",
     [
-        ("hybrid", 1, 1),  # below Gkeyll's ndim>1 assert
-        ("hybrid", 5, 1),  # no (cdim, vdim) split Gkeyll compiles kernels for
-        ("hybrid", 2, 2),  # hybrid only exists at poly_order 1
-        ("gkhybrid", 1, 1),
-        ("gkhybrid", 6, 1),
-        ("gkhybrid", 3, 2),
+        ("ser_hybrid", 1, 1, {}),  # below Gkeyll's ndim>1 assert
+        ("ser_hybrid", 5, 1, {}),  # no default split at ndim 5
+        ("tensor_hybrid", 4, 1, {
+            "cdim": 4,
+            "vdim": 0
+        }),  # no velocity direction
+        ("ser_hybrid", 2, 2, {}),  # the hybrids only exist at poly_order 1
+        ("gkhybrid", 1, 1, {}),
+        ("gkhybrid", 6, 1, {}),
+        ("gkhybrid", 3, 2, {}),
     ])
 def test_hybrid_unsupported_combinations_raise_cleanly(basis_type, ndim,
-                                                       poly_order):
+                                                       poly_order, split):
   with pytest.raises(ValueError):
-    fb.get_basis(basis_type, ndim, poly_order)
+    fb.get_basis(basis_type, ndim, poly_order, **split)
 
 
 def test_cdim_vdim_raises_for_unsupported_hybrid_ndim():
-  with pytest.raises(ValueError, match="Gkeyll's hybrid basis supports ndim"):
-    fb.cdim_vdim("hybrid", 5)
+  with pytest.raises(ValueError,
+                     match="Gkeyll's ser_hybrid basis supports ndim"):
+    fb.cdim_vdim("ser_hybrid", 5)
 
 
-def test_hybrid_and_gkhybrid_are_distinct_bases_at_the_same_ndim():
-  """ndim=2 exists for both; they must not collide in the cache or alias
-  the same compiled basis."""
-  hyb = fb.get_basis("hybrid", 2, 1)
-  gkhyb = fb.get_basis("gkhybrid", 2, 1)
-  assert hyb.id == "hybrid" and gkhyb.id == "gkhybrid"
-  assert hyb is not gkhyb
+def test_retired_hybrid_label_names_the_new_bases():
+  """Gkeyll writes ser_hybrid or tensor_hybrid. The retired label 'hybrid'
+  belongs to two different coefficient layouts, so it is refused."""
+  with pytest.raises(ValueError,
+                     match="retired the basis 'hybrid' for 'ser_hybrid' and "
+                     "'tensor_hybrid'"):
+    fb.get_basis("hybrid", 2, 1)
 
 
-@pytest.mark.parametrize("basis_type,ndim", [
-    ("hybrid", 2),
-    ("hybrid", 3),
-    ("gkhybrid", 2),
-    ("gkhybrid", 3),
-    ("gkhybrid", 4),
+def test_hybrids_are_distinct_bases_at_the_same_ndim():
+  """ndim=2 exists for all three; they must not collide in the cache or alias
+  the same compiled basis (at 1x1v the two Vlasov hybrids even span the same
+  functions)."""
+  bases = [
+      fb.get_basis(t, 2, 1) for t in ("ser_hybrid", "tensor_hybrid", "gkhybrid")
+  ]
+  assert [b.id for b in bases] == ["ser_hybrid", "tensor_hybrid", "gkhybrid"]
+  assert len({id(b) for b in bases}) == 3
+
+
+@pytest.mark.parametrize("basis_type,ndim,split", [
+    *[(t, c + v, {
+        "cdim": c,
+        "vdim": v
+    }) for t, c, v in _VLASOV_HYBRID_SPLITS],
+    ("gkhybrid", 2, {}),
+    ("gkhybrid", 3, {}),
+    ("gkhybrid", 4, {}),
 ])
 def test_hybrid_nodal_to_modal_and_modal_to_nodal_are_exact_inverses(
-    basis_type, ndim):
-  n2m = fb.nodal_to_modal_matrix(basis_type, ndim, 1)
-  m2n = fb.modal_to_nodal_matrix(basis_type, ndim, 1)
-  nb = fb.num_basis(basis_type, ndim, 1)
+    basis_type, ndim, split):
+  n2m = fb.nodal_to_modal_matrix(basis_type, ndim, 1, **split)
+  m2n = fb.modal_to_nodal_matrix(basis_type, ndim, 1, **split)
+  nb = fb.num_basis(basis_type, ndim, 1, **split)
   np.testing.assert_allclose(n2m @ m2n, np.eye(nb), atol=1e-12)
   np.testing.assert_allclose(m2n @ n2m, np.eye(nb), atol=1e-12)
 
 
-@pytest.mark.parametrize("basis_type,ndim,p,nq", [
-    ("serendipity", 1, 1, 2),
-    ("serendipity", 2, 2, 9),
-    ("serendipity", 3, 2, 27),
-    ("tensor", 2, 2, 9),
-    ("tensor", 3, 2, 27),
-    ("hybrid", 2, 1, 6),
-    ("hybrid", 3, 1, 12),
-    ("hybrid", 4, 1, 24),
-    ("gkhybrid", 2, 1, 6),
-    ("gkhybrid", 3, 1, 12),
-    ("gkhybrid", 4, 1, 24),
-    ("gkhybrid", 5, 1, 48),
+@pytest.mark.parametrize("basis_type,ndim,p,nq,split", [
+    ("serendipity", 1, 1, 2, {}),
+    ("serendipity", 2, 2, 9, {}),
+    ("serendipity", 3, 2, 27, {}),
+    ("tensor", 2, 2, 9, {}),
+    ("tensor", 3, 2, 27, {}),
+    *[(t, c + v, 1, 2**c * 3**v, {
+        "cdim": c,
+        "vdim": v
+    }) for t, c, v in _VLASOV_HYBRID_SPLITS],
+    ("gkhybrid", 2, 1, 6, {}),
+    ("gkhybrid", 3, 1, 12, {}),
+    ("gkhybrid", 4, 1, 24, {}),
+    ("gkhybrid", 5, 1, 48, {}),
 ])
 def test_native_quadrature_preserves_every_mode_and_node_order(
-    basis_type, ndim, p, nq):
-  basis = fb.get_basis(basis_type, ndim, p)
+    basis_type, ndim, p, nq, split):
+  """The Vlasov hybrids use 2 Gauss points per configuration direction and 3
+  per velocity direction, 2**cdim * 3**vdim nodes, for every split."""
+  basis = fb.get_basis(basis_type, ndim, p, **split)
   assert basis.num_quad == nq
-  m2q = fb.modal_to_quad_matrix(basis_type, ndim, p)
-  q2m = fb.quad_to_modal_matrix(basis_type, ndim, p)
+  m2q = fb.modal_to_quad_matrix(basis_type, ndim, p, **split)
+  q2m = fb.quad_to_modal_matrix(basis_type, ndim, p, **split)
   assert m2q.shape == (nq, basis.num_basis)
   np.testing.assert_allclose(q2m @ m2q, np.eye(basis.num_basis), atol=3e-13)
-  coords = fb.quad_node_coords(basis_type, ndim, p)
+  coords = fb.quad_node_coords(basis_type, ndim, p, **split)
   np.testing.assert_allclose(m2q,
-                             fb.eval_matrix(basis_type, ndim, p, coords),
+                             fb.eval_matrix(basis_type, ndim, p, coords,
+                                            **split),
                              atol=3e-13)
 
 
-def test_native_hybrid_quadrature_nodes_are_two_by_three_gauss_points():
-  coords = fb.quad_node_coords("hybrid", 2, 1)
+@pytest.mark.parametrize("basis_type", _VLASOV_HYBRIDS)
+def test_native_hybrid_quadrature_nodes_are_two_by_three_gauss_points(
+    basis_type):
+  coords = fb.quad_node_coords(basis_type, 2, 1)
   x = [-1 / np.sqrt(3), 1 / np.sqrt(3)]
   v = [-np.sqrt(3 / 5), 0, np.sqrt(3 / 5)]
   np.testing.assert_allclose(coords, [(a, b) for a in x for b in v], atol=1e-14)
@@ -307,7 +360,7 @@ def test_native_quadrature_missing_kernels_raise(p):
 
 def test_native_quadrature_bridge_checks_buffer_lengths():
   from postgkyl.gpython import _lib
-  basis = fb.get_basis("hybrid", 2, 1)
+  basis = fb.get_basis("ser_hybrid", 2, 1)
   for transform in (_lib.require().basis_modal_to_quad,
                     _lib.require().basis_quad_to_modal):
     with pytest.raises(ValueError, match="input size"):

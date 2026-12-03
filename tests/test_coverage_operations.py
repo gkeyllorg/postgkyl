@@ -153,7 +153,7 @@ def test_conf_phase_mul_requires_both_operands_modal():
   conf_edges = [np.linspace(0.0, 1.0, 4)]
   phase_edges = [np.linspace(0.0, 1.0, 4), np.linspace(-1.0, 1.0, 5)]
   cbasis = gpython.basis.get_basis("serendipity", 1, 1)
-  pbasis = gpython.basis.get_basis("hybrid", 2, 1)
+  pbasis = gpython.basis.get_basis("ser_hybrid", 2, 1)
 
   conf = pg.GData()
   conf.ctx.update(basis_type="serendipity",
@@ -164,7 +164,7 @@ def test_conf_phase_mul_requires_both_operands_modal():
             gpython.array.GkylArray.from_numpy(np.zeros((3, cbasis.num_basis))))
 
   phase = pg.GData()
-  phase.ctx.update(basis_type="hybrid",
+  phase.ctx.update(basis_type="ser_hybrid",
                    poly_order=1,
                    value_form="modal",
                    cells=np.array([3, 4]))

@@ -108,14 +108,17 @@ def test_grid_is_prefix_rejects_out_of_range_lengths():
 
 # ===================================================================== dg/interpolate
 @needs_gkeyll
-def test_interpolate_degenerates_1d_hybrid_to_serendipity():
-  nb = dg.num_basis(1, 1, "serendipity")
+@pytest.mark.parametrize("basis_type,conf_type", [("ser_hybrid", "serendipity"),
+                                                  ("tensor_hybrid", "tensor")])
+def test_interpolate_degenerates_1d_hybrid_to_its_conf_basis(
+    basis_type, conf_type):
+  nb = dg.num_basis(1, 1, conf_type)
   values = np.zeros((5, nb))
   grid = [np.linspace(0.0, 1.0, 6)]
   grid_out, out = dg.interpolate(values,
                                  grid,
                                  poly_order=1,
-                                 basis_type="hybrid")
+                                 basis_type=basis_type)
   assert out.shape[-1] == 1
 
 
@@ -140,11 +143,17 @@ def test_interpolate_converts_nodal_basis_data_through_nodal_to_modal():
 
 
 @needs_gkeyll
-def test_local_poly_degenerates_1d_hybrid_to_serendipity():
-  nb = dg.num_basis(1, 1, "serendipity")
+@pytest.mark.parametrize("basis_type,conf_type", [("ser_hybrid", "serendipity"),
+                                                  ("tensor_hybrid", "tensor")])
+def test_local_poly_degenerates_1d_hybrid_to_its_conf_basis(
+    basis_type, conf_type):
+  nb = dg.num_basis(1, 1, conf_type)
   values = np.zeros((5, nb))
   grid = [np.linspace(0.0, 1.0, 6)]
-  grid_out, out = dg.local_poly(values, grid, poly_order=1, basis_type="hybrid")
+  grid_out, out = dg.local_poly(values,
+                                grid,
+                                poly_order=1,
+                                basis_type=basis_type)
   assert out.shape[-1] == 1
 
 

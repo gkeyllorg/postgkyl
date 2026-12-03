@@ -9,7 +9,8 @@ import postgkyl as pg
 from postgkyl import gpython
 from postgkyl.gdatastate import materialize_point_values
 
-from generate_test_data import ANALYTIC_CONFIGS, analytic_fields
+from generate_test_data import (ANALYTIC_CONFIGS, QUADRATIC_P1_BASES,
+                                analytic_fields)
 
 pytestmark = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
@@ -18,15 +19,25 @@ GEN = Path(__file__).parent / "test_data" / "generated"
 
 @pytest.fixture(params=ANALYTIC_CONFIGS, ids=lambda config: config[0])
 def analytic_data(request):
-  stem, ndim, order, basis = request.param
+  stem, ndim, order, basis, split = request.param
   data = pg.load(GEN / f"{stem}.gkyl")
   assert data.num_dims == ndim
   assert data.backend == "gkyl"
   assert data.ctx["basis_type"] == basis
   assert data.ctx["poly_order"] == order
   assert data.ctx["value_form"] == "modal"
-  assert data.num_comps == 2 * gpython.basis.num_basis(basis, ndim, order)
+  assert data.num_comps == 2 * gpython.basis.num_basis(basis, ndim, order, **
+                                                       split)
+  if split:
+    assert _split(data) == split
   return data
+
+
+def _split(data):
+  """The configuration/velocity split a hybrid dataset resolved at load."""
+  if "num_cdim" not in data.ctx:
+    return {}
+  return {"cdim": data.ctx["num_cdim"], "vdim": data.ctx["num_vdim"]}
 
 
 def _mesh(grid):
@@ -51,6 +62,10 @@ def test_integration_reports_missing_high_dimensional_kernels(
     data = data.represent(to="quad", num_quad=3 if explicit_gauss else None)
   kernel = "gkyl_array_integrate" if axis is None else "gkyl_array_average"
   message = f"{kernel} kernels in libg0core cover"
+  if basis in gpython.basis.VLASOV_HYBRIDS:
+    # The legacy native-kernel signatures carry no configuration/velocity
+    # split, so they refuse the 3v Vlasov hybrids before any kernel lookup.
+    message = "this native operation does not support"
   if representation != "modal" and axis is not None:
     message = "no direct partial quadrature integration kernel"
   with pytest.warns(RuntimeWarning, match=message):
@@ -95,7 +110,8 @@ def test_representation_values_and_inverse_match_analytic_field(
                                rtol=2e-12,
                                atol=2e-12)
   else:
-    nodes = gpython.basis.node_coords(basis, data.num_dims, order)
+    nodes = gpython.basis.node_coords(basis, data.num_dims, order,
+                                      **_split(data))
     centers = _mesh([(edge[:-1] + edge[1:]) / 2 for edge in data.grid])
     widths = np.array([edge[1] - edge[0] for edge in data.grid])
     points = centers[..., None, :] + nodes * widths / 2
@@ -130,7 +146,8 @@ def test_interpolated_gradient_matches_analytic_derivatives(analytic_data):
                              points.shape).copy()
   expected[..., 0] += points[..., -1]
   expected[..., -1] += points[..., 0]
-  if data.ctx["poly_order"] == 2 or data.ctx["basis_type"] == "gkhybrid":
+  if (data.ctx["poly_order"] == 2
+      or data.ctx["basis_type"] in QUADRATIC_P1_BASES):
     expected[..., ndim - 2] += points[..., ndim - 2]
   # Gradient fields are direction-major: [d0_f, d0_g, d1_f, d1_g, ...].
   np.testing.assert_allclose(result.values[..., ::2],

@@ -156,7 +156,7 @@ def load_pkpm(name: str,
     :class:`~postgkyl.gdata.gdata.GData`.
   """
   gf = GData(f"{name!s}-{species!s}_{idx!s}.gkyl",
-             basis_type="hybrid",
+             basis_type="ser_hybrid",
              poly_order=poly_order)
   gvars = GData(f"{name!s}-{species!s}_pkpm_vars_{idx!s}.gkyl",
                 basis_type="serendipity",

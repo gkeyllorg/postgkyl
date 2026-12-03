@@ -14,19 +14,22 @@ GEN = Path(__file__).parent / "test_data" / "generated"
 needs_gkeyll = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
 
+# The analytic 1x2v fixtures: the highest mode of each Vlasov hybrid.
+_HYBRID_HIGHEST = {
+    "ser_hybrid":
+    ("hybrid_1x2v_highest.gkyl",
+     lambda x, v1, v2: 1.5 * np.sqrt(5 / 8) * x * v1 * (3 * v2**2 - 1)),
+    "tensor_hybrid": ("hybrid_tensor_1x2v_highest.gkyl",
+                      lambda x, v1, v2: 5 * np.sqrt(3 / 8) / 4 * x *
+                      (3 * v1**2 - 1) * (3 * v2**2 - 1)),
+}
 
-def _hybrid_highest_field():
-  """Select the analytic fixture for the producer's 1x2v hybrid basis."""
-  count = gpython.basis.num_basis("hybrid", 3, 1, cdim=1, vdim=2)
-  if count == 16:
-    source = pg.load(GEN / "hybrid_1x2v_highest.gkyl")
-    expected = lambda x, v1, v2: 1.5 * np.sqrt(5 / 8) * x * v1 * (3 * v2**2 - 1)
-  elif count == 18:
-    source = pg.load(GEN / "hybrid_tensor_1x2v_highest.gkyl")
-    expected = lambda x, v1, v2: 5 * np.sqrt(3 / 8) / 4 * x * (
-        3 * v1**2 - 1) * (3 * v2**2 - 1)
-  else:
-    raise AssertionError(f"unexpected 1x2v hybrid basis size {count}")
+
+def _hybrid_highest_field(basis_type):
+  """The analytic fixture of a Vlasov hybrid's highest 1x2v mode."""
+  name, expected = _HYBRID_HIGHEST[basis_type]
+  source = pg.load(GEN / name)
+  assert source.ctx["basis_type"] == basis_type
   return source, expected
 
 
@@ -115,10 +118,11 @@ def test_dg_boundary_rejects_incomplete_fields(verb, ncomp):
 
 
 @needs_gkeyll
+@pytest.mark.parametrize("basis_type", sorted(_HYBRID_HIGHEST))
 @pytest.mark.parametrize("form", ["modal", "nodal", "quad"])
-def test_vlasov_hybrid_highest_mode_preserved(form):
+def test_vlasov_hybrid_highest_mode_preserved(form, basis_type):
   """The producer's highest 1x2v hybrid mode retains its exact polynomial."""
-  source, analytic = _hybrid_highest_field()
+  source, analytic = _hybrid_highest_field(basis_type)
   assert (source.ctx["num_cdim"], source.ctx["num_vdim"]) == (1, 2)
   represented = source.represent(to=form)
   if form == "quad":
@@ -134,15 +138,18 @@ def test_vlasov_hybrid_highest_mode_preserved(form):
 
 
 @needs_gkeyll
-def test_hybrid_cache_identity_includes_configuration_velocity_split():
+@pytest.mark.parametrize("basis_type,count_1x2v", [("ser_hybrid", 16),
+                                                   ("tensor_hybrid", 18)])
+def test_hybrid_cache_identity_includes_configuration_velocity_split(
+    basis_type, count_1x2v):
   basis = gpython.basis
-  a = basis.get_basis("hybrid", 3, 1, cdim=1, vdim=2)
-  b = basis.get_basis("hybrid", 3, 1, cdim=2, vdim=1)
-  assert a.num_basis in (16, 18) and b.num_basis == 12 and a is not b
-  for c, v, count in [(1, 2, a.num_basis), (2, 1, 12)]:
-    matrix = basis.interpolation_matrix("hybrid", 3, 1, 3, cdim=c, vdim=v)
+  a = basis.get_basis(basis_type, 3, 1, cdim=1, vdim=2)
+  b = basis.get_basis(basis_type, 3, 1, cdim=2, vdim=1)
+  assert a.num_basis == count_1x2v and b.num_basis == 12 and a is not b
+  for c, v, count in [(1, 2, count_1x2v), (2, 1, 12)]:
+    matrix = basis.interpolation_matrix(basis_type, 3, 1, 3, cdim=c, vdim=v)
     assert matrix.shape == (27, count)
-    assert matrix is basis.interpolation_matrix("hybrid",
+    assert matrix is basis.interpolation_matrix(basis_type,
                                                 3,
                                                 1,
                                                 3,
@@ -151,9 +158,10 @@ def test_hybrid_cache_identity_includes_configuration_velocity_split():
 
 
 @needs_gkeyll
-def test_ambiguous_hybrid_split_requires_explicit_metadata():
+@pytest.mark.parametrize("basis_type", ["ser_hybrid", "tensor_hybrid"])
+def test_ambiguous_hybrid_split_requires_explicit_metadata(basis_type):
   data = pg.GData(ctx={
-      "basis_type": "hybrid",
+      "basis_type": basis_type,
       "poly_order": 1,
       "value_form": "modal"
   })
@@ -186,9 +194,11 @@ def test_clone_isolates_nested_metadata_native_values_and_grids():
 
 
 @needs_gkeyll
+@pytest.mark.parametrize("basis_type", sorted(_HYBRID_HIGHEST))
 @pytest.mark.parametrize("form", ["modal", "nodal", "quad"])
-def test_hybrid_linear_and_pointwise_arithmetic_use_actual_split(form):
-  original, analytic = _hybrid_highest_field()
+def test_hybrid_linear_and_pointwise_arithmetic_use_actual_split(
+    form, basis_type):
+  original, analytic = _hybrid_highest_field(basis_type)
   source = original.represent(to=form)
   transformed = source + source + 2.
   if form == "quad":

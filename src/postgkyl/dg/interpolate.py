@@ -91,7 +91,7 @@ def interpolate(values: np.ndarray,
     grid: 1-D cell edges, except surface face coordinates on ``surface_dir``.
     poly_order: polynomial order of the basis.
     basis_type: long basis name (``"serendipity"``, ``"tensor"``,
-      ``"hybrid"``, or ``"gkhybrid"``).
+      ``"ser_hybrid"``, ``"tensor_hybrid"``, or ``"gkhybrid"``).
     nodal: Whether the data are field-blocked node values per cell;
       converted through the exact ``nodal_to_modal`` matrix first.
     num_interp: interpolation points per cell; defaults to ``poly_order + 1``.
@@ -104,8 +104,9 @@ def interpolate(values: np.ndarray,
   """
   num_dims = len(grid)
   split = {"cdim": cdim, "vdim": vdim}
-  if num_dims == 1 and basis_type == "hybrid":
-    basis_type = "serendipity"  # PKPM hybrid degenerates to serendipity in 1D
+  if num_dims == 1 and basis_type in gpython_basis.VLASOV_HYBRIDS:
+    # A Vlasov hybrid without velocity directions is its p=1 conf basis.
+    basis_type = gpython_basis.HYBRID_CONF_BASIS[basis_type]
   if num_interp is None:
     num_interp = poly_order + 1
 
@@ -176,7 +177,7 @@ def local_poly(values: np.ndarray,
     grid: 1-D cell edges, except surface face coordinates on ``surface_dir``.
     poly_order: polynomial order of the basis.
     basis_type: long basis name (``"serendipity"``, ``"tensor"``,
-      ``"hybrid"``, or ``"gkhybrid"``).
+      ``"ser_hybrid"``, ``"tensor_hybrid"``, or ``"gkhybrid"``).
     nodal: Whether the data use a nodal basis; converted through the exact
       ``nodal_to_modal`` matrix first.
     npoints: evaluation points per cell, from one face to the other.
@@ -190,8 +191,9 @@ def local_poly(values: np.ndarray,
   """
   num_dims = len(grid)
   split = {"cdim": cdim, "vdim": vdim}
-  if num_dims == 1 and basis_type == "hybrid":
-    basis_type = "serendipity"  # PKPM hybrid degenerates to serendipity in 1D
+  if num_dims == 1 and basis_type in gpython_basis.VLASOV_HYBRIDS:
+    # A Vlasov hybrid without velocity directions is its p=1 conf basis.
+    basis_type = gpython_basis.HYBRID_CONF_BASIS[basis_type]
 
   if not isinstance(npoints, (int, np.integer)) or npoints < 2:
     raise ValueError("npoints must be an integer >= 2")

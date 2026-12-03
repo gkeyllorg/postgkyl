@@ -74,7 +74,7 @@ class GDataState:
             defaults[key] = (self.ctx[key],
                              "not specified; spatial data fallback")
 
-      if (self.ctx.get("basis_type") in ("hybrid", "gkhybrid")
+      if (self.ctx.get("basis_type") in gpython.basis.HYBRID_CONF_BASIS
           and not self.ctx.get("interpolated", False)):
         cdim, vdim = resolve_basis_split(self.ctx, self.num_dims,
                                          self.values.shape[-1])

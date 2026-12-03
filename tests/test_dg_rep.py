@@ -109,8 +109,10 @@ def test_materialize_nodal_matches_modal_to_nodal_values():
 @pytest.mark.parametrize("basis_type,ndim,p", [
     ("serendipity", 2, 2),
     ("tensor", 2, 2),
-    ("hybrid", 2, 1),
-    ("hybrid", 4, 1),
+    ("ser_hybrid", 2, 1),
+    ("ser_hybrid", 4, 1),
+    ("tensor_hybrid", 2, 1),
+    ("tensor_hybrid", 4, 1),
     ("gkhybrid", 3, 1),
 ])
 def test_native_quad_roundtrip_multiple_cells_and_fields(basis_type, ndim, p):
@@ -128,8 +130,8 @@ def test_native_quad_materialization_places_values_at_correct_coordinates():
   coeffs = np.zeros((1, 6))
   coeffs[0, 1:3] = np.array([1., 2.]) / (np.sqrt(3) / 2)
   arr = gpython.GkylArray.from_numpy(coeffs)
-  quad = dg.rep.modal_to_quad("hybrid", 2, 1, arr)
-  grid, vals = dg.rep.materialize("hybrid", 2, 1, quad,
+  quad = dg.rep.modal_to_quad("ser_hybrid", 2, 1, arr)
+  grid, vals = dg.rep.materialize("ser_hybrid", 2, 1, quad,
                                   [np.array([-1., 1.])] * 2, "quad")
   x, v = grid
   np.testing.assert_allclose(x, [-1 / np.sqrt(3), 1 / np.sqrt(3)], atol=1e-13)

@@ -45,7 +45,7 @@ def eval_at_points(coeffs: np.ndarray,
     points: ``(*shape, m)`` array of evaluation points in computational
       coordinates, within the mapping's bounds.
     basis_type: long basis name (``"serendipity"``, ``"tensor"``,
-      ``"hybrid"``, or ``"gkhybrid"``).
+      ``"ser_hybrid"``, ``"tensor_hybrid"``, or ``"gkhybrid"``).
     poly_order: polynomial order of the mapping's basis.
     nodal: Whether these are nodal-basis mapping coefficients.
 

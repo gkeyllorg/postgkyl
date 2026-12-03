@@ -247,14 +247,14 @@ def test_conf_phase_mul_is_automatic_and_commutative():
   phase_edges = [np.linspace(0.0, 1.0, 4), np.linspace(-1.0, 1.0, 5)]  # 3x4
 
   cbasis = gpython.basis.get_basis("serendipity", 1, 1)
-  pbasis = gpython.basis.get_basis("hybrid", 2, 1)
+  pbasis = gpython.basis.get_basis("ser_hybrid", 2, 1)
   cop = np.zeros((3, cbasis.num_basis))
   cop[:, 0] = np.sqrt(2.0)  # value 1
   rng = np.random.default_rng(11)
   pop = rng.normal(size=(12, pbasis.num_basis))
 
   conf = _make_modal(conf_edges, [3], "serendipity", 1, cop)
-  phase = _make_modal(phase_edges, [3, 4], "hybrid", 1, pop)
+  phase = _make_modal(phase_edges, [3, 4], "ser_hybrid", 1, pop)
 
   out1 = conf * phase
   out2 = phase * conf
@@ -268,7 +268,7 @@ def test_conf_phase_mul_rejects_non_mul_ops_and_mismatched_grids():
   conf = _make_modal([np.linspace(0.0, 1.0, 4)], [3], "serendipity", 1,
                      np.zeros((3, 2)))
   phase = _make_modal([np.linspace(0.0, 1.0, 4),
-                       np.linspace(-1.0, 1.0, 5)], [3, 4], "hybrid", 1,
+                       np.linspace(-1.0, 1.0, 5)], [3, 4], "ser_hybrid", 1,
                       np.zeros((12, 6)))
   with pytest.raises(ValueError, match="only '\\*' is defined"):
     conf / phase
@@ -277,7 +277,7 @@ def test_conf_phase_mul_rejects_non_mul_ops_and_mismatched_grids():
 
   mismatched = _make_modal(
       [np.linspace(0.0, 2.0, 4),
-       np.linspace(-1.0, 1.0, 5)], [3, 4], "hybrid", 1, np.zeros((12, 6)))
+       np.linspace(-1.0, 1.0, 5)], [3, 4], "ser_hybrid", 1, np.zeros((12, 6)))
   with pytest.raises(ValueError, match="not the same simulation"):
     conf * mismatched
 
