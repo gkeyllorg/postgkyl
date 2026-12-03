@@ -121,7 +121,7 @@ def geometry_components(
     x, y, z = values[..., 0], values[..., 1], values[..., 2]
     return np.sqrt(x**2 + y**2), z, np.arctan2(y, x)
   r, z = values[..., 0], values[..., 1]
-  phi = values[..., 2] if r.ndim == 3 and values.shape[-1] >= 3 else None
+  phi = values[..., 2] if values.shape[-1] >= 3 else None
   return r, z, phi
 
 

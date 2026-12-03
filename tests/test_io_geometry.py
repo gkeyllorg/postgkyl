@@ -18,6 +18,13 @@ def test_geometry_components_support_cartesian_and_rz_layouts():
   major_r, vert_z, phi = file_geometry.geometry_components(
       values_3d, rz, "rz.gkyl")
   assert major_r.shape == vert_z.shape == phi.shape == (2, 2, 2)
+  # A third R/Z component is phi on any grid, as Gkeyll's 2-D runs write it.
+  values_2d = np.array([[[2.0, -1.0, 0.5], [3.0, 1.0, -0.5]]])
+  major_r, vert_z, phi = file_geometry.geometry_components(
+      values_2d, rz, "rz.gkyl")
+  np.testing.assert_array_equal(phi, [[0.5, -0.5]])
+  assert file_geometry.geometry_components(values_2d[..., :2], rz,
+                                           "rz.gkyl")[2] is None
 
 
 @pytest.mark.parametrize(("ctx", "values", "message"), [
