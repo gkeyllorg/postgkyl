@@ -9,14 +9,17 @@ Chaining and callback-before-dispatch are native to ``click.Group(chain=True)``,
 so the only custom code is a small :class:`PgkylGroup.get_command` override for
 command-name abbreviation and treating a bare filename as an implicit ``load``.
 Every subcommand is compiled from a public API callable at import time. This
-module owns only chaining, command aliases, and bare-file dispatch; it
-contains no per-command option or execution definitions.
+module owns only chaining, command aliases, bare-file dispatch and warning
+display; it contains no per-command option or execution definitions.
 """
 
 from __future__ import annotations
 
+import contextlib
 from glob import glob
+import os
 from types import MappingProxyType
+import warnings
 
 import click
 
@@ -88,6 +91,26 @@ class PgkylGroup(click.Group):
           formatter.write_dl(rows)
 
 
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@contextlib.contextmanager
+def _one_line_warnings():
+  """Print Postgkyl's own warnings as one line while the CLI runs."""
+  previous = warnings.formatwarning
+
+  def format_warning(message, category, filename, lineno, line=None) -> str:
+    if os.path.abspath(filename).startswith(_PACKAGE_DIR + os.sep):
+      return f"Warning: {message}\n"
+    return previous(message, category, filename, lineno, line)
+
+  warnings.formatwarning = format_warning
+  try:
+    yield format_warning
+  finally:
+    warnings.formatwarning = previous
+
+
 def _print_version(ctx, param, value) -> None:
   if not value or ctx.resilient_parsing:
     return
@@ -112,6 +135,7 @@ def cli(ctx) -> None:
 
       pgkyl file.gkyl interpolate select --z0 0 plot
   """
+  ctx.with_resource(_one_line_warnings())
   ctx.obj = DataSpace()
 
 

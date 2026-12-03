@@ -10,7 +10,6 @@ from postgkyl.gdatastate.gdatastate import GDataState
 from postgkyl.io.geometry import geometry_prefix
 from postgkyl.numerics import nodal_to_cell_centered_grid
 from .geometry import Geometry, resolve_geometry
-from .interpolate import interpolate
 
 DEFAULT_NZ_INTERP = 12
 
@@ -106,11 +105,6 @@ def _component_coefficients(data: GDataState, comp: int) -> np.ndarray:
   count = num_basis(data.num_dims, int(data.ctx["poly_order"]),
                     data.ctx["basis_type"])
   return np.asarray(data.values)[..., comp * count:(comp + 1) * count]
-
-
-def _interpolate_component(data: GDataState, comp: int) -> np.ndarray:
-  """Interpolate and return a component already checked by the public API."""
-  return interpolate(data).values[..., comp]
 
 
 def _same_grid(left: tuple[np.ndarray, ...] | list[np.ndarray],

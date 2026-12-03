@@ -1,11 +1,28 @@
-"""Tests for postgkyl.numerics.grid_centering -- nodal_to_cell_centered_grid."""
+"""Tests for postgkyl.numerics.grid_centering: cell centers and Gauss points."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from postgkyl.numerics.grid_centering import nodal_to_cell_centered_grid
+from postgkyl.numerics.grid_centering import (gauss_points,
+                                              nodal_to_cell_centered_grid)
+
+
+def test_gauss_points_are_the_legendre_roots_of_each_cell():
+  # Roots of P2 and P3 in each cell.
+  edges = np.array([0.0, 2.0, 5.0])
+  np.testing.assert_allclose(gauss_points(edges), [
+      1 - 1 / np.sqrt(3), 1 + 1 / np.sqrt(3), 3.5 - 1.5 / np.sqrt(3),
+      3.5 + 1.5 / np.sqrt(3)
+  ],
+                             rtol=0,
+                             atol=1e-14)
+  half = 1.5 * np.sqrt(0.6)
+  np.testing.assert_allclose(gauss_points(edges, 3)[3:],
+                             [3.5 - half, 3.5, 3.5 + half],
+                             rtol=0,
+                             atol=1e-14)
 
 
 class TestNodalToCellCenteredGrid:
