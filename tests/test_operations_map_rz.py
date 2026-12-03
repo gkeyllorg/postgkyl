@@ -381,7 +381,7 @@ def test_explicit_geometry_from_another_run_brings_its_own_files(
     field, option, other):
   # A Gkeyll-named geometry file brings its own run's corners and tangents.
   borrowed = pg.resolve_geometry(field, **{option: other})
-  own = pg.resolve_geometry(other)
+  own = pg.resolve_geometry(other, **{option: other})
   for name in ("major_r", "vert_z", "phi"):
     np.testing.assert_array_equal(getattr(borrowed, name), getattr(own, name))
   for actual, expected in zip(borrowed.derivatives, own.derivatives):

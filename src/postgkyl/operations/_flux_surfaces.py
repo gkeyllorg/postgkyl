@@ -42,14 +42,14 @@ def _chord_slope(values: np.ndarray, edges: np.ndarray,
   return (np.diff(values) / np.diff(edges))[cell]
 
 
-def follows_tangents(geometry: Geometry, no_spline: bool) -> bool:
+def follows_tangents(geometry: Geometry | None, no_spline: bool) -> bool:
   """Whether to follow the tangents: unless ``no_spline``; warns if missing."""
   if no_spline:
     return False
-  if geometry.derivatives is None:
+  if geometry is None or geometry.derivatives is None:
     warnings.warn(
-        "Geometry tangents unavailable (geo_int_dxdz missing or unusable): "
-        "using straight lines.",
+        "Geometry tangents unavailable (geometry or geo_int_dxdz missing or "
+        "unusable): using straight lines.",
         stacklevel=3)
     return False
   return True

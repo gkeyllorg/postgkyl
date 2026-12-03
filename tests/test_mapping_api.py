@@ -70,7 +70,7 @@ def test_geometry_overrides_and_validation_errors(tmp_path):
 
   missing = data.clone()
   missing._file_name = str(tmp_path / "absent-field_0.gkyl")
-  with pytest.raises(ValueError, match="Could not find a geometry file"):
+  with pytest.raises(FileNotFoundError, match="Could not find a geometry file"):
     pg.map_to_torus_rz(missing)
   with pytest.raises(ValueError, match="positive integer"):
     pg.map_to_torus_rz(data, nz_interp=0)

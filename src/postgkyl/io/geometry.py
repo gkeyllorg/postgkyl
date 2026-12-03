@@ -86,7 +86,7 @@ def resolve_geometry_files(file_name: str | None,
     path, kind = None, "nodes"
 
   if path is None or not os.path.exists(path):
-    raise ValueError(
+    raise FileNotFoundError(
         "Could not find a geometry file; pass nodes_file= or mapc2p= explicitly."
     )
 

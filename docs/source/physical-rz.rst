@@ -31,7 +31,8 @@ pieces matching their derivatives along every direction in ``geo_int_dxdz``.
 present, closes both parallel ends. The derivatives also count the toroidal
 turns between points, which can exceed half a turn on coarse grids; without
 them, each step is assumed shorter.
-``gk_nodes --spline`` draws the cell edges of the grid the same way.
+``gk_nodes`` draws the cell edges of the grid the same way (``--no_spline``
+for straight lines).
 
 ``data.map_to_torus_phitheta(x_idx=...)`` (CLI verb ``map_to_torus_phitheta``) samples one
 flux surface the same way over a full toroidal turn, on its (phi, theta) plane.

@@ -169,7 +169,7 @@ def nodes(
     nodes_file: str | None = None,
     int_nodes: bool = False,
     surf_nodes: bool = False,
-    spline: bool = False,
+    no_spline: bool = False,
     toroidal_sampling: str = "nearest",
     psi_file: str | None = None,
     wall_file: str | None = None,
@@ -199,11 +199,12 @@ def nodes(
       (``*`` stands for the block index); an absolute path is used as-is.
     int_nodes: Mark interior quadrature nodes without connecting them.
       For 3-D data, use the first toroidal quadrature plane.
-    surf_nodes: Draw curved cell edges through surface nodes and mark them.
-      Uses surf0 and surf1 in 2-D, or surf0 and surf2 in a 3-D R/Z slice.
-    spline: Draw cell edges following Gkeyll's tangents (geo_int_dxdz), as
-      ``map_to_torus_rz`` does; without them, straight lines with a notice.
-      Excludes ``surf_nodes``.
+    surf_nodes: Mark surface nodes and, when cell edges are not splined, draw
+      them through these nodes. Uses surf0 and surf1 in 2-D, or surf0 and
+      surf2 in a 3-D R/Z slice.
+    no_spline: Draw straight cell edges instead of following Gkeyll's
+      tangents (geo_int_dxdz) as ``map_to_torus_rz`` does; without the
+      geometry or its tangents, straight lines are drawn with a notice.
     toroidal_sampling: For 3-D curved edges, ``'nearest'`` uses the first
       toroidal Gauss plane and ``'all'`` draws every plane.
     psi_file: Optional poloidal-flux file to overlay (interpolated p2 tensor
@@ -235,8 +236,6 @@ def nodes(
     raise ValueError("aspect must be a positive finite number.")
   if toroidal_sampling not in ("nearest", "all"):
     raise ValueError(f"Unknown toroidal_sampling: '{toroidal_sampling}'.")
-  if spline and surf_nodes:
-    raise ValueError("Pass either spline or surf_nodes, not both.")
   file_prefix = f"{path}{name}-" if multib == "-10" else f"{path}{name}_b*-"
 
   if nodes_file:
@@ -272,11 +271,12 @@ def nodes(
       for direction in directions:
         surfaces[direction] = _read_surface(prefix, direction, nodes.shape[:-1])
     curves = None
-    if spline:
-      if spatial_dim == 1:
-        raise ValueError("Spline edges require 2D or 3D geometry.")
-      geometry = resolve_geometry(block_file)
-      if follows_tangents(geometry, no_spline=False):
+    if not no_spline and spatial_dim > 1:
+      try:
+        geometry = resolve_geometry(block_file)
+      except FileNotFoundError:
+        geometry = None
+      if follows_tangents(geometry, no_spline):
         curves = _spline_edges(geometry)
     block_nodes[block_idx] = (major_r, vert_z, _surface_rz(nodes, mapc2p),
                               surfaces, interior, curves)
@@ -309,19 +309,10 @@ def nodes(
     ax.plot(major_r, vert_z, marker=".", color="k", linestyle="none")
 
     cell_color = next(block_colors)
-    if surf_nodes:
-      _draw_curves(ax, full_corners, surfaces, cell_color, toroidal_sampling)
-      for direction in ((0, 1) if full_corners[0].ndim == 2 else (0, 2)):
-        surf_r, surf_z = surfaces[direction]
-        if full_corners[0].ndim == 3 and toroidal_sampling == "nearest":
-          surf_r, surf_z = surf_r[:, 0, :], surf_z[:, 0, :]
-        ax.plot(surf_r.ravel(),
-                surf_z.ravel(),
-                marker=".",
-                color=cell_color,
-                linestyle="none")
-    elif curves is not None:
+    if curves is not None:
       ax.add_collection(LineCollection(curves, color=cell_color))
+    elif surf_nodes:
+      _draw_curves(ax, full_corners, surfaces, cell_color, toroidal_sampling)
     elif major_r.ndim <= 1:
       ax.plot(major_r, vert_z, color=cell_color, linestyle="-")
     else:
@@ -329,6 +320,16 @@ def nodes(
       segs_consty = segs_constx.transpose(1, 0, 2)
       ax.add_collection(LineCollection(segs_constx, color=cell_color))
       ax.add_collection(LineCollection(segs_consty, color=cell_color))
+
+    for direction in surfaces:
+      surf_r, surf_z = surfaces[direction]
+      if full_corners[0].ndim == 3 and toroidal_sampling == "nearest":
+        surf_r, surf_z = surf_r[:, 0, :], surf_z[:, 0, :]
+      ax.plot(surf_r.ravel(),
+              surf_z.ravel(),
+              marker=".",
+              color=cell_color,
+              linestyle="none")
 
     if interior is not None:
       ax.plot(interior[0].ravel(),

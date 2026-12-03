@@ -201,7 +201,11 @@ class TestGkNodesSynthetic:
     stub.add(f"{path}sim-geo_int_nodes.gkyl", grid, interior,
              {"geometry_type": 1})
 
-    fig = nodes.nodes("sim", path=path, int_nodes=True, no_show=True)
+    fig = nodes.nodes("sim",
+                      no_spline=True,
+                      path=path,
+                      int_nodes=True,
+                      no_show=True)
     try:
       marker = fig.axes[0].lines[-1]
       assert marker.get_marker() == "x"
@@ -210,7 +214,11 @@ class TestGkNodesSynthetic:
     finally:
       plt.close(fig)
 
-    fig = nodes.nodes("sim", path=path, surf_nodes=True, int_nodes=True)
+    fig = nodes.nodes("sim",
+                      no_spline=True,
+                      path=path,
+                      surf_nodes=True,
+                      int_nodes=True)
     try:
       segments = fig.axes[0].collections[0].get_segments()
       np.testing.assert_allclose(segments[0],
@@ -232,26 +240,30 @@ class TestGkNodesSynthetic:
     stub.add(f"{path}sim-geo_corn_nodes.gkyl", grid, corner,
              {"geometry_type": 1})
     with pytest.raises(ValueError, match="geo_int_nodes.gkyl"):
-      nodes.nodes("sim", path=path, int_nodes=True)
+      nodes.nodes("sim", no_spline=True, path=path, int_nodes=True)
     interior = np.ones((2, 2, 2, 2))
     interior[:, 0, :, 0] = 2.0
     interior[:, 1, :, 0] = 10.0
     stub.add(f"{path}sim-geo_int_nodes.gkyl", grid, interior,
              {"geometry_type": 1})
-    fig = nodes.nodes("sim", path=path, int_nodes=True, no_show=True)
+    fig = nodes.nodes("sim",
+                      no_spline=True,
+                      path=path,
+                      int_nodes=True,
+                      no_show=True)
     try:
       np.testing.assert_allclose(fig.axes[0].lines[-1].get_xdata(), 2.0)
       assert fig.axes[0].lines[-1].get_linestyle() == "None"
     finally:
       plt.close(fig)
     with pytest.raises(ValueError, match="geo_surf0_nodes.gkyl"):
-      nodes.nodes("sim", path=path, surf_nodes=True)
+      nodes.nodes("sim", no_spline=True, path=path, surf_nodes=True)
 
     zero = np.zeros((2, 2, 2, 2))
     stub.add(f"{path}sim-geo_surf0_nodes.gkyl", grid, zero,
              {"geometry_type": 1})
     with pytest.raises(ValueError, match="all zero"):
-      nodes.nodes("sim", path=path, surf_nodes=True)
+      nodes.nodes("sim", no_spline=True, path=path, surf_nodes=True)
 
     for direction, shape in ((0, (2, 2, 2)), (2, (2, 2, 2))):
       surface = np.ones(shape + (2, ))
@@ -260,6 +272,7 @@ class TestGkNodesSynthetic:
                {"geometry_type": 1})
     for sampling, expected in (("nearest", 4), ("all", 8)):
       fig = nodes.nodes("sim",
+                        no_spline=True,
                         path=path,
                         surf_nodes=True,
                         toroidal_sampling=sampling)
@@ -272,7 +285,7 @@ class TestGkNodesSynthetic:
       finally:
         plt.close(fig)
     with pytest.raises(ValueError, match="Unknown toroidal_sampling"):
-      nodes.nodes("sim", path=path, toroidal_sampling="invalid")
+      nodes.nodes("sim", no_spline=True, path=path, toroidal_sampling="invalid")
 
   def test_single_block_no_overlays(self, stub, tmp_path):
     path = str(tmp_path) + "/"
@@ -324,8 +337,8 @@ class TestGkNodesSynthetic:
     stub.add(f"{path}sim-geo_int_nodes.gkyl", [np.arange(3.0)] * 2,
              np.ones((4, 4, 3)))
     result = CliRunner().invoke(cli, [
-        "gk_nodes", "-n", "sim", "-p", path, "-i", "--aspect", "0.8",
-        "--no_show"
+        "gk_nodes", "-n", "sim", "-p", path, "-i", "--no_spline", "--aspect",
+        "0.8", "--no_show"
     ])
     assert result.exit_code == 0, result.output
 
@@ -407,17 +420,11 @@ class TestGkNodesSynthetic:
       plt.close(fig)
     with pytest.raises(ValueError, match="Surface nodes require 2D or 3D"):
       nodes.nodes("sim", path=path, surf_nodes=True)
-    with pytest.raises(ValueError, match="Spline edges require 2D or 3D"):
-      nodes.nodes("sim", path=path, spline=True)
 
   @pytest.mark.parametrize("aspect", [0.0, -1.0, float("nan"), float("inf")])
   def test_invalid_aspect_raises(self, aspect):
     with pytest.raises(ValueError, match="aspect"):
       nodes.nodes("sim", aspect=aspect)
-
-  def test_spline_and_surface_edges_are_exclusive(self):
-    with pytest.raises(ValueError, match="either spline or surf_nodes"):
-      nodes.nodes("sim", spline=True, surf_nodes=True)
 
   def test_interior_shape_must_match_corner_grid(self, stub, tmp_path):
     path = str(tmp_path) + "/"
@@ -573,7 +580,7 @@ class TestGkNodesSpline:
     fine_x, fine_z = (np.linspace(
         e[0], e[-1],
         nodes._SPLINE_POINTS_PER_CELL * (e.size - 1) + 1) for e in (x, z))
-    edges = self._edges(self.TCV, spline=True)
+    edges = self._edges(self.TCV)
     assert len(edges) == x.size + z.size
     # Gkeyll's finite-difference tangents (~1e-4 in dR/dz) bound the error
     # near 1e-5 m; straight chords between corners miss by 1 cm.
@@ -590,7 +597,7 @@ class TestGkNodesSpline:
     # Corners close the parallel ends without wrapping; the outer rows are
     # linear in x within their cell, so they end exactly on them.
     _, corner_r, corner_z = self._corner(self.ASDEX)
-    edges = self._edges(self.ASDEX, spline=True)
+    edges = self._edges(self.ASDEX)
     for row in (0, -1):
       line = edges[:corner_r.shape[0]][row]
       for end in (0, -1):
@@ -602,15 +609,33 @@ class TestGkNodesSpline:
   def test_missing_tangents_draw_straight_edges_and_say_so(self, tmp_path):
     for quantity in ("geo_corn_nodes", "geo_int_nodes"):
       shutil.copy(os.path.join(DATA, f"{self.TCV}-{quantity}.gkyl"), tmp_path)
-    straight = self._edges(self.TCV, path=str(tmp_path))
+    straight = self._edges(self.TCV, path=str(tmp_path), no_spline=True)
     with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
-      fallback = self._edges(self.TCV, path=str(tmp_path), spline=True)
+      fallback = self._edges(self.TCV, path=str(tmp_path))
     assert len(fallback) == len(straight)
     for actual, expected in zip(fallback, straight):
       np.testing.assert_array_equal(actual, expected)
 
-  def test_cli_spline_is_a_bare_flag(self):
+  def test_spline_edges_carry_interior_and_surface_nodes(self):
+    # -i -s: spline edges by default, with every node marked on top.
+    fig = nodes.nodes(self.ASDEX,
+                      path=DATA,
+                      int_nodes=True,
+                      surf_nodes=True,
+                      no_show=True)
+    try:
+      x, z = (self._corner(self.ASDEX)[0][axis] for axis in (0, -1))
+      (edges, ) = fig.axes[0].collections
+      assert len(edges.get_segments()) == x.size + z.size
+      # After the corners: surf0 (x edges), surf2 (z edges), interior.
+      *_, surf0, surf2, interior = fig.axes[0].lines
+      nx, nz = 2 * (x.size - 1), 2 * (z.size - 1)
+      assert [len(line.get_xdata()) for line in (surf0, surf2, interior)
+              ] == [x.size * nz, nx * z.size, nx * nz]
+      assert interior.get_marker() == "x"
+    finally:
+      plt.close(fig)
     result = CliRunner().invoke(
         cli,
-        ["gk_nodes", "-n", self.ASDEX, "-p", DATA, "--spline", "--no_show"])
+        ["gk_nodes", "-n", self.ASDEX, "-p", DATA, "-i", "-s", "--no_show"])
     assert result.exit_code == 0, result.output
