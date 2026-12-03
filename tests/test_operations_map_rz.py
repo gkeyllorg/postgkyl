@@ -40,13 +40,26 @@ needs_gkeyll = pytest.mark.skipif(
 
 @needs_gkeyll
 def test_2d_mapping_reference_grid_and_values():
-  mapped = pg.map_to_torus_rz(pg.load(F2D), nz_interp=2)
+  # nz_interp=1 samples the interpolation centers: the interpolated field.
+  data = pg.load(F2D)
+  mapped = pg.map_to_torus_rz(data, nz_interp=1)
   assert [axis.shape for axis in mapped.grid] == [(33, 33), (33, 33)]
   assert mapped.values.shape == (32, 32, 1)
+  np.testing.assert_allclose(mapped.values,
+                             data.interpolate().values,
+                             rtol=1e-13)
   np.testing.assert_allclose(mapped.values.flat[:5], [
       3.12774618e30, 3.15719364e30, 3.23307916e30, 3.18034806e30, 3.15422838e30
   ],
                              rtol=2e-9)
+  # nz_interp=2 halves each sample cell along z; p1 is linear within a cell,
+  # so each pair of samples averages to the coarse one.
+  refined = pg.map_to_torus_rz(data, nz_interp=2)
+  assert [axis.shape for axis in refined.grid] == [(33, 65), (33, 65)]
+  np.testing.assert_allclose(
+      0.5 * (refined.values[:, 0::2] + refined.values[:, 1::2]),
+      mapped.values,
+      rtol=1e-13)
 
 
 @needs_gkeyll
@@ -251,7 +264,7 @@ def test_spline_reproduces_geometry_cubic_along_flux_surfaces(
                                         geometry,
                                         z_axis=0.4,
                                         nz_interp=3)
-  z = np.linspace(-np.pi, np.pi, 16) if num_dims == 3 else field.grid[-1]
+  z = np.linspace(-np.pi, np.pi, 16)
   r, vert_z = _cubic_shape(*np.meshgrid(field.grid[0], z, indexing="ij"))
   # Roundoff on values of order ten.
   np.testing.assert_allclose(projection.r, r, rtol=0, atol=1e-12)
@@ -286,7 +299,7 @@ def test_spline_follows_the_radial_derivatives_too(gkeyll_like_geometry,
                                          num_dims=num_dims,
                                          corner=False,
                                          slope=slope)
-  z = np.linspace(-np.pi, np.pi, 16) if num_dims == 3 else field.grid[-1]
+  z = np.linspace(-np.pi, np.pi, 16)
   r, vert_z = shape(*np.meshgrid(field.grid[0], z, indexing="ij"))
   splined = pg.resolve_rz_projection(field, geometry, nz_interp=3)
   np.testing.assert_allclose(splined.r, r, rtol=0, atol=1e-12)
@@ -642,7 +655,7 @@ def test_mapping_accepts_filename_free_fields_and_explicit_geometry(num_dims):
   mapped = data.map_to_torus_rz(projection=projection, phi_tor=0.37)
   assert not data.file_name and not mapped.file_name
   assert mapped.backend == "numpy" and mapped.is_interpolated
-  assert mapped.values.shape == (4, 8 if num_dims == 3 else 4, 1)
+  assert mapped.values.shape == (4, 8, 1)
   np.testing.assert_allclose(mapped.values, 7.0)
   np.testing.assert_allclose(mapped.grid[0][:, 0], 2.0 + axes[0])
   np.testing.assert_allclose(mapped.grid[1][0],

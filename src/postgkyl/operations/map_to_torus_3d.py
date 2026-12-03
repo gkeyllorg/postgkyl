@@ -21,7 +21,7 @@ from ._mapping import (
     mappings_by_geometry,
     mapping_for,
 )
-from .map_to_torus_rz import (RzProjection, _rz_projection, _toroidal_samples,
+from .map_to_torus_rz import (RzProjection, _rz_projection, _field_samples,
                               _validate_projection)
 
 _DEFAULT_X_IDX = (2, -3)
@@ -196,7 +196,7 @@ def map_to_torus_3d(
         "Incompatible torus projection: radial rows exceed the data grid.")
 
   def field(rows, angles):
-    return _toroidal_samples(data, comp, rz, rows, angles)
+    return _field_samples(data, comp, rz, rows, angles)
 
   surface = wedge_surface(field,
                           projection.rows,

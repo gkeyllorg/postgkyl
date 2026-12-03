@@ -1606,9 +1606,10 @@ class PostgkylSession:
                       label: str | None = None) -> PostgkylSession:
     r"""Map a modal field component onto a physical R-Z slice.
 
-        Two-dimensional input deforms the interpolated grid. Three-dimensional
-        input is sliced at toroidal angle ``phi_tor``: every sample evaluates the
-        DG field where the geometry places that angle along y. Angles that the
+        Every sample evaluates the DG field exactly, ``nz_interp`` times per
+        interpolation cell along z. Three-dimensional input is sliced at toroidal
+        angle ``phi_tor``: each sample lies where the geometry places that angle
+        along y. Angles that the
         simulated binormal domain covers are exact. Elsewhere the periodic domain
         repeats; unless it spans a whole fraction of the torus, its copies meet
         along field lines with a jump. A geometry file's own grid defines the
@@ -1627,7 +1628,7 @@ class PostgkylSession:
             preferring geo_int_nodes over geo_int_mapc2p. '*' selects the block.
           z_axis: Vertical offset in meters, added to geometry Z.
           phi_tor: Toroidal angle in radians for a 3-D slice.
-          nz_interp: Positive parallel-direction up-sampling factor for 3-D input.
+          nz_interp: Positive parallel-direction up-sampling factor.
           no_spline: Join geometry points with straight lines instead of following
             Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
           comp: Zero-based physical field component to map.

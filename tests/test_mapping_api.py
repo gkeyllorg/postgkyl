@@ -167,7 +167,7 @@ def test_fluid_output_uses_shared_geometry_in_api_and_cli(ndim):
   result = data.map_to_torus_rz(nz_interp=2, z_axis=0.5)
   assert result.get_grid_type() == "mapped"
   assert result.ctx["mapped_axes"] == {0: 0, 1: 0}
-  assert result.values.shape == (4, 8 if ndim == 3 else 4, 1)
+  assert result.values.shape == (4, 8, 1)
   np.testing.assert_allclose(result.values, 8.0)
   np.testing.assert_allclose(result.grid[0][:, 0], np.linspace(3.0, 4.0, 5))
   np.testing.assert_allclose(result.grid[1][0],

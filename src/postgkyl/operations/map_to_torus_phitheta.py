@@ -20,7 +20,7 @@ from ._mapping import (
     mapping_for,
 )
 from .map_to_torus_rz import (RzProjection, resolve_rz_projection,
-                              _toroidal_samples, _validate_projection)
+                              _field_samples, _validate_projection)
 
 _DEFAULT_NPHI = 128
 
@@ -140,8 +140,8 @@ def map_to_torus_phitheta(
   rz = projection.rz
   _validate_projection(data, rz)
   x_idx = _radial_index(projection.x_idx, rz.phi_lo.shape[0])
-  surface = _toroidal_samples(data, comp, rz, x_idx,
-                              projection.phi_tor[:, np.newaxis])
+  surface = _field_samples(data, comp, rz, x_idx,
+                           projection.phi_tor[:, np.newaxis])
   return data._result([projection.phi_tor, rz.zf],
                       surface[..., np.newaxis],
                       inplace=inplace,
