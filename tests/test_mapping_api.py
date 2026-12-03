@@ -70,7 +70,7 @@ def test_geometry_overrides_and_validation_errors(tmp_path):
 
   missing = data.clone()
   missing._file_name = str(tmp_path / "absent-field_0.gkyl")
-  with pytest.raises(ValueError, match="Could not find a geometry file"):
+  with pytest.raises(FileNotFoundError, match="Could not find a geometry file"):
     pg.map_to_torus_rz(missing)
   with pytest.raises(ValueError, match="positive integer"):
     pg.map_to_torus_rz(data, nz_interp=0)
@@ -167,7 +167,7 @@ def test_fluid_output_uses_shared_geometry_in_api_and_cli(ndim):
   result = data.map_to_torus_rz(nz_interp=2, z_axis=0.5)
   assert result.get_grid_type() == "mapped"
   assert result.ctx["mapped_axes"] == {0: 0, 1: 0}
-  assert result.values.shape == (4, 8 if ndim == 3 else 4, 1)
+  assert result.values.shape == (4, 8, 1)
   np.testing.assert_allclose(result.values, 8.0)
   np.testing.assert_allclose(result.grid[0][:, 0], np.linspace(3.0, 4.0, 5))
   np.testing.assert_allclose(result.grid[1][0],
@@ -269,6 +269,8 @@ def test_reusable_mapping_excludes_geometry_and_sampling_overrides(
   for overrides in (options, {"mapc2p": ""}, {"nodes_file": "unused.gkyl"}):
     with pytest.raises(ValueError, match="cannot be combined"):
       getattr(data, verb)(**{keyword: mapping}, **overrides)
+  with pytest.raises(ValueError, match="cannot be combined"):
+    getattr(data, verb)(**{keyword: mapping}, no_spline=True)
 
 
 def test_mapping_callables_have_one_equation_agnostic_public_owner():

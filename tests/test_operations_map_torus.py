@@ -21,6 +21,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
 F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+F3D_OPEN = os.path.join(DATA,
+                        "gk_bgk_im_asdex_33292_high3_3x2v_p1-elc_M0_1.gkyl")
 
 needs_gkeyll = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
@@ -38,7 +40,8 @@ def _boundary_path(rows, angles):
 
 @needs_gkeyll
 def test_surface_values_and_points_follow_the_analytic_field():
-  # Exact p1 polynomials on a twisted geometry with R = 3 + x and Z = z.
+  # Exact p1 polynomials on a twisted geometry with R = 3 + x and Z = z,
+  # whose field lines never close: the surface stops at the last sample.
   data = pg.load(str(GENERATED / "twisted_pos_3d_p1-field_0.gkyl"))
   torus = data.map_to_torus_3d(x_idx=(1, -1),
                                phi_tor=(0.3, 2.0),
@@ -50,24 +53,92 @@ def test_surface_values_and_points_follow_the_analytic_field():
   xs = -1.0 + 0.5 * (np.arange(6) + 0.5)
   zs = 1.0 + (np.arange(4) + 0.5)
   path = _boundary_path([1, 2, 3, 4, 5], np.linspace(0.3, 2.0, 5))
-  z = np.append(zs, zs[0])  # The parallel seam closes on the first column.
   x = np.array([xs[row] for row, _ in path])[:, None]
   phi = np.array([angle for _, angle in path])[:, None]
-  expected = twisted_fields(x, z, phi, TWISTED_SPANS["twisted_pos_3d_p1"])[0]
+  expected = twisted_fields(x, zs, phi, TWISTED_SPANS["twisted_pos_3d_p1"])[0]
 
-  assert torus.values.shape == (len(path), zs.size + 1, 1, 1)
+  assert torus.values.shape == (len(path), zs.size, 1, 1)
   np.testing.assert_allclose(torus.values[..., 0, 0],
                              expected,
                              rtol=1e-13,
                              atol=0)
   r = 3.0 + x
   for actual, coordinate in zip(
-      torus.grid, np.broadcast_arrays(r * np.cos(phi), r * np.sin(phi), z)):
-    assert actual.shape == (len(path), zs.size + 1, 1)
+      torus.grid, np.broadcast_arrays(r * np.cos(phi), r * np.sin(phi), zs)):
+    assert actual.shape == (len(path), zs.size, 1)
     np.testing.assert_allclose(actual[..., 0], coordinate, rtol=0, atol=1e-12)
   assert torus.ctx["grid_type"] == "mapped"
   assert torus.ctx["mapped_axes"] == {0: 0, 1: 0, 2: 0}
   assert torus.backend == "numpy" and torus.is_interpolated
+
+
+@needs_gkeyll
+def test_surface_points_sit_at_the_field_samples(gkeyll_like_geometry):
+  # Exact for a shape cubic along z: points sit at the field samples. The
+  # shape is open, so the surface stops at the last sample.
+  def shape(x, z):
+    return 3.0 + x - 0.05 * z**3, z + 0.1 * z**2
+
+  def slope(x, z):
+    return (np.ones_like(x), -0.15 * z**2), (np.zeros_like(x), 1.0 + 0.2 * z)
+
+  field, geometry = gkeyll_like_geometry(shape, 3, 4, slope=slope)
+  projection = pg.resolve_torus_projection(field,
+                                           geometry,
+                                           x_idx=(0, -1),
+                                           phi_tor=(0.2, 1.4),
+                                           nphi=3,
+                                           nz_interp=2)
+  xs = (np.arange(3) + 0.5) / 3.0
+  zs = -np.pi + (np.arange(8) + 0.5) * np.pi / 4.0
+  path = _boundary_path([0, 1, 2], np.linspace(0.2, 1.4, 3))
+  x = np.array([xs[row] for row, _ in path])[:, None]
+  phi = np.array([angle for _, angle in path])[:, None]
+  r, vert_z = shape(x, zs)
+  for actual, expected in zip(
+      projection.points,
+      np.broadcast_arrays(r * np.cos(phi), r * np.sin(phi), vert_z)):
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("closed", [True, False])
+def test_surface_closes_only_where_the_flux_surfaces_do(gkeyll_like_geometry,
+                                                        closed):
+  # Circles close at z = +-pi; a z-dependent shift opens them by 0.4 m.
+  def shape(x, z):
+    shift = 0.0 if closed else 0.2 * z / np.pi
+    return 2.0 + (0.5 + 0.2 * x) * np.cos(z) + shift, (0.5 +
+                                                       0.2 * x) * np.sin(z)
+
+  def slope(x, z):
+    minor = 0.5 + 0.2 * x
+    shift = 0.0 if closed else 0.2 / np.pi
+    return ((0.2 * np.cos(z), -minor * np.sin(z) + shift), (0.2 * np.sin(z),
+                                                            minor * np.cos(z)))
+
+  field, geometry = gkeyll_like_geometry(shape, 3, 8, slope=slope)
+  projection = pg.resolve_torus_projection(field,
+                                           geometry,
+                                           x_idx=(0, -1),
+                                           nphi=3,
+                                           nz_interp=2)
+  assert projection.closed is closed
+  assert projection.points[0].shape[1] == projection.rz.zf.size + closed
+  torus = field.map_to_torus_3d(projection=projection)
+  assert torus.values.shape[1] == projection.points[0].shape[1]
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("path, closed", [(F3D, True), (F3D_OPEN, False)])
+def test_gkeyll_wedges_close_like_their_geometry(path, closed):
+  # TCV's surfaces close; ASDEX's open SOL ends on two plates.
+  data = pg.load(path)
+  projection = pg.resolve_torus_projection(data,
+                                           pg.resolve_geometry(path),
+                                           nphi=3,
+                                           nz_interp=2)
+  assert projection.closed is closed
 
 
 @needs_gkeyll

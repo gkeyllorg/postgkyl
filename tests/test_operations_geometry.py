@@ -177,5 +177,5 @@ def test_resolve_geometry_honors_explicit_nodes_and_loads_corner(
 
 
 def test_resolve_geometry_without_a_name_requires_an_override():
-  with pytest.raises(ValueError, match="Could not find a geometry file"):
+  with pytest.raises(FileNotFoundError, match="Could not find a geometry file"):
     core_geometry.resolve_geometry(None)

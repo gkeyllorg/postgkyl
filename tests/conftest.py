@@ -137,6 +137,89 @@ def _block_gui_popups():
     pass
 
 
+@pytest.fixture
+def gkeyll_like_geometry():
+  """Build ``(field, geometry)`` with R, Z = ``shape(x, z)`` at Gauss points.
+
+  Optional cell corners; ``slope(x, z)`` gives ((dR/dx, dR/dz), (dZ/dx,
+  dZ/dz)). In 3-D, phi = pi * y + twist * z, wrapped as Gkeyll's atan2.
+  """
+  import numpy as np
+  import postgkyl as pg
+
+  def gauss_points(edges):
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    offsets = np.diff(edges) / (2.0 * np.sqrt(3.0))
+    return np.ravel(np.column_stack([centers - offsets, centers + offsets]))
+
+  def build(shape, nx, nz, *, num_dims=3, corner=True, slope=None, twist=0.3):
+    edges = [np.linspace(0.0, 1.0, nx + 1)]
+    edges += [np.linspace(0.0, 1.0, 3)] if num_dims == 3 else []
+    edges += [np.linspace(-np.pi, np.pi, nz + 1)]
+    field = pg.GData(ctx={
+        "basis_type": "serendipity",
+        "poly_order": 0,
+        "value_form": "modal"
+    })
+    field.push(edges, np.ones([axis.size - 1 for axis in edges] + [1]))
+
+    def sampled(axes):
+      mesh = np.meshgrid(*axes, indexing="ij")
+      major_r, vert_z = shape(mesh[0], mesh[-1])
+      phi = (np.angle(np.exp(1j * (np.pi * mesh[1] + twist * mesh[2])))
+             if num_dims == 3 else None)
+      return major_r, vert_z, phi
+
+    points = [gauss_points(axis) for axis in edges]
+    major_r, vert_z, phi = sampled(points)
+    corner_r, corner_z, _ = sampled(edges)
+    derivatives = None
+    if slope is not None:
+      mesh = np.meshgrid(*points, indexing="ij")
+      (r_x, r_z), (z_x, z_z) = slope(mesh[0], mesh[-1])
+      zero = np.zeros_like(major_r)
+      derivatives = (((r_x, zero, r_z), (z_x, zero, z_z),
+                      (zero, zero + np.pi, zero + twist)) if num_dims == 3 else
+                     ((r_x, r_z), (z_x, z_z), None))
+    return field, pg.Geometry(coords=points,
+                              major_r=major_r,
+                              vert_z=vert_z,
+                              phi=phi,
+                              corner=(edges, corner_r,
+                                      corner_z) if corner else None,
+                              derivatives=derivatives)
+
+  return build
+
+
+@pytest.fixture
+def tcv_miller():
+  """Analytic Miller map of the TCV regression input.
+
+  ``(x, z) -> (R, Z, dR/dx, dZ/dx, dR/dz, dZ/dz)`` with
+  R = R_axis - a_shift r^2 / (2 R_axis) + r cos(z + asin(delta) sin z),
+  Z = kappa r sin z, r = x + a_mid - x_inner.
+  """
+  import numpy as np
+
+  a_shift, r_axis, r_lcfs, x_inner, kappa, delta = (0.5, 0.8867856264,
+                                                    1.0870056099999, 0.04, 1.4,
+                                                    -0.38)
+  a_mid = r_axis / a_shift - np.sqrt(
+      r_axis * (r_axis - 2 * a_shift * r_lcfs + 2 * a_shift * r_axis)) / a_shift
+  eta = np.arcsin(delta)
+
+  def surfaces(x, z):
+    minor, angle = x + a_mid - x_inner, z + eta * np.sin(z)
+    return (r_axis - a_shift * minor**2 / (2 * r_axis) + minor * np.cos(angle),
+            kappa * minor * np.sin(z),
+            -a_shift * minor / r_axis + np.cos(angle), kappa * np.sin(z),
+            -minor * np.sin(angle) * (1.0 + eta * np.cos(z)),
+            kappa * minor * np.cos(z))
+
+  return surfaces
+
+
 @pytest.fixture(autouse=True)
 def _close_matplotlib_figures():
   """Release every pyplot-managed figure after each test."""

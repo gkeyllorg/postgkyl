@@ -1088,6 +1088,7 @@ class PostgkylSession:
                nodes_file: str | None = None,
                int_nodes: bool = False,
                surf_nodes: bool = False,
+               no_spline: bool = False,
                toroidal_sampling: str = 'nearest',
                psi_file: str | None = None,
                wall_file: str | None = None,
@@ -1116,8 +1117,12 @@ class PostgkylSession:
             (``*`` stands for the block index); an absolute path is used as-is.
           int_nodes: Mark interior quadrature nodes without connecting them.
             For 3-D data, use the first toroidal quadrature plane.
-          surf_nodes: Draw curved cell edges through surface nodes and mark them.
-            Uses surf0 and surf1 in 2-D, or surf0 and surf2 in a 3-D R/Z slice.
+          surf_nodes: Mark surface nodes and, when cell edges are not splined, draw
+            them through these nodes. Uses surf0 and surf1 in 2-D, or surf0 and
+            surf2 in a 3-D R/Z slice.
+          no_spline: Draw straight cell edges instead of following Gkeyll's
+            tangents (geo_int_dxdz) as ``map_to_torus_rz`` does; without the
+            geometry or its tangents, straight lines are drawn with a notice.
           toroidal_sampling: For 3-D curved edges, ``'nearest'`` uses the first
             toroidal Gauss plane and ``'all'`` draws every plane.
           psi_file: Optional poloidal-flux file to overlay (interpolated p2 tensor
@@ -1531,6 +1536,7 @@ class PostgkylSession:
                                                       6.283185307179586),
                       nphi: int = 64,
                       nz_interp: int = 12,
+                      no_spline: bool = False,
                       comp: int = 0,
                       inplace: bool = False,
                       tag: str | None = None,
@@ -1538,9 +1544,9 @@ class PostgkylSession:
     r"""Map a modal field component onto the boundary of a toroidal wedge.
 
         The wedge lies between two flux surfaces and two poloidal planes. Its
-        boundary is one closed surface in Cartesian X, Y, Z: the poloidal cap at the
+        boundary is one surface in Cartesian X, Y, Z: the poloidal cap at the
         first angle, the outer flux surface, the cap at the last angle, and the
-        inner flux surface. Every face samples the field as map_to_torus_rz does, so the
+        inner flux surface. It closes along the field lines only if they close. Every face samples the field as map_to_torus_rz does, so the
         caps are its slices and faces agree where they meet. Render it with
         pyvista's surface and no_normalize options.
 
@@ -1559,6 +1565,8 @@ class PostgkylSession:
           phi_tor: First and last toroidal angles in radians, at most 2*pi apart.
           nphi: Number of toroidal samples from the first to the last angle.
           nz_interp: Positive parallel-direction up-sampling factor.
+          no_spline: Join geometry points with straight lines instead of following
+            Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
           comp: Zero-based physical field component to map.
           inplace: Mutate and return data instead of creating a dataset.
           tag: Optional result tag.
@@ -1579,6 +1587,7 @@ class PostgkylSession:
                             x_idx: int = 0,
                             nphi: int = 128,
                             nz_interp: int = 12,
+                            no_spline: bool = False,
                             comp: int = 0,
                             inplace: bool = False,
                             tag: str | None = None,
@@ -1604,6 +1613,8 @@ class PostgkylSession:
             indices count back from the outer edge.
           nphi: Number of toroidal samples over one turn.
           nz_interp: Positive parallel-direction up-sampling factor.
+          no_spline: Join geometry points with straight lines instead of following
+            Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
           comp: Zero-based physical field component to map.
           inplace: Mutate and return data instead of creating a dataset.
           tag: Optional result tag.
@@ -1622,21 +1633,24 @@ class PostgkylSession:
                       z_axis: float = 0.0,
                       phi_tor: float = 0.0,
                       nz_interp: int = 12,
+                      no_spline: bool = False,
                       comp: int = 0,
                       inplace: bool = False,
                       tag: str | None = None,
                       label: str | None = None) -> PostgkylSession:
     r"""Map a modal field component onto a physical R-Z slice.
 
-        Two-dimensional input deforms the interpolated grid. Three-dimensional
-        input is sliced at toroidal angle ``phi_tor``: every sample evaluates the
-        DG field where the geometry places that angle along y. Angles that the
+        Every sample evaluates the DG field exactly, ``nz_interp`` times per
+        interpolation cell along z. Three-dimensional input is sliced at toroidal
+        angle ``phi_tor``: each sample lies where the geometry places that angle
+        along y. Angles that the
         simulated binormal domain covers are exact. Elsewhere the periodic domain
         repeats; unless it spans a whole fraction of the torus, its copies meet
         along field lines with a jump. A geometry file's own grid defines the
         mapping, even when written by another run on a different computational
-        range: the data's grid is placed on it cell for cell. Geometry is shared
-        by all equation systems.
+        range: the data's grid is placed on it cell for cell. Flux surfaces follow
+        Gkeyll's tangents between geometry points unless ``no_spline``. Geometry
+        is shared by all equation systems.
 
         Args:
           data: Un-interpolated 2-D or 3-D modal DG field.
@@ -1648,7 +1662,9 @@ class PostgkylSession:
             preferring geo_int_nodes over geo_int_mapc2p. '*' selects the block.
           z_axis: Vertical offset in meters, added to geometry Z.
           phi_tor: Toroidal angle in radians for a 3-D slice.
-          nz_interp: Positive parallel-direction up-sampling factor for 3-D input.
+          nz_interp: Positive parallel-direction up-sampling factor.
+          no_spline: Join geometry points with straight lines instead of following
+            Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
           comp: Zero-based physical field component to map.
           inplace: Mutate and return data instead of creating a dataset.
           tag: Optional result tag.

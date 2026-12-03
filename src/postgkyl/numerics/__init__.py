@@ -35,7 +35,7 @@ from .fit import (
 )
 from .filters import fft_filtering, butter_filtering
 from .ev_ops import cmds as ev_cmds
-from .grid_centering import nodal_to_cell_centered_grid
+from .grid_centering import gauss_points, nodal_to_cell_centered_grid
 from .downsample import downsample
 from .natural_sort import natural_sort_key
 
@@ -78,6 +78,7 @@ __all__ = [
     "fft_filtering",
     "butter_filtering",
     "ev_cmds",
+    "gauss_points",
     "nodal_to_cell_centered_grid",
     "downsample",
     "natural_sort_key",
