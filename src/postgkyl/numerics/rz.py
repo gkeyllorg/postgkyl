@@ -22,6 +22,22 @@ def binormal_fraction(phi_tor: float | np.ndarray, phi_lo: np.ndarray,
   return np.mod(offset / span, 1.0)
 
 
+def unwrap_along(angle: np.ndarray, slope: np.ndarray, coords: np.ndarray,
+                 axis: int) -> np.ndarray:
+  """Unwrap ``angle`` sampled at ``coords`` along ``axis``, given its slope.
+
+  Each step takes the 2*pi branch nearest the trapezoid estimate from
+  ``slope``, so steps may exceed pi; the estimate must be within pi.
+  """
+  angle, slope = (np.moveaxis(a, axis, -1) for a in (angle, slope))
+  step = np.diff(angle, axis=-1)
+  estimate = np.diff(coords) * 0.5 * (slope[..., :-1] + slope[..., 1:])
+  step += 2.0 * np.pi * np.round((estimate - step) / (2.0 * np.pi))
+  unwrapped = np.concatenate(
+      [angle[..., :1], angle[..., :1] + np.cumsum(step, axis=-1)], axis=-1)
+  return np.moveaxis(unwrapped, -1, axis)
+
+
 def wedge_surface(sample: Callable[[np.ndarray, np.ndarray], np.ndarray],
                   rows: np.ndarray, phi_tor: np.ndarray) -> np.ndarray:
   """Sample the closed boundary of a toroidal wedge as one surface.

@@ -1,4 +1,6 @@
-"""Resample point values between grids: linear tensor grids and Hermite axes."""
+"""Resample point values between grids: linear or cubic Hermite tensor grids."""
+from itertools import combinations
+
 import numpy as np
 from scipy.interpolate import CubicHermiteSpline, RegularGridInterpolator
 
@@ -42,3 +44,38 @@ def hermite_resample(values: np.ndarray, slopes: np.ndarray, src: np.ndarray,
     src = src[::-1]
     values, slopes = np.flip(values, axis=axis), np.flip(slopes, axis=axis)
   return CubicHermiteSpline(src, values, slopes, axis=axis)(np.asarray(dst))
+
+
+def hermite_grid(values: np.ndarray, slopes: list[np.ndarray],
+                 src_coords: list[np.ndarray],
+                 dst_coords: list[np.ndarray]) -> np.ndarray:
+  """Resample ``values`` between tensor grids with cubic Hermite pieces.
+
+  ``slopes[d]`` is the derivative along axis d at ``src_coords``. Mixed
+  derivatives are second-order finite differences of the slope along their
+  last axis. Trailing axes of ``values`` are carried along.
+  """
+  axes = range(len(src_coords))
+
+  def derivative(subset):
+    if not subset:
+      return values
+    out = slopes[subset[-1]]
+    for axis in subset[:-1]:
+      src = src_coords[axis]
+      out = np.gradient(out, src, axis=axis, edge_order=min(2, len(src) - 1))
+    return out
+
+  fields = {
+      subset: derivative(subset)
+      for size in range(len(axes) + 1)
+      for subset in combinations(axes, size)
+  }
+  for axis in reversed(axes):
+    fields = {
+        subset:
+        hermite_resample(fields[subset], fields[subset + (axis, )],
+                         src_coords[axis], dst_coords[axis], axis)
+        for subset in fields if axis not in subset
+    }
+  return fields[()]

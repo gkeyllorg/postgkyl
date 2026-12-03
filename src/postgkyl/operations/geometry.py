@@ -11,8 +11,8 @@ import numpy as np
 from postgkyl.dg import eval_at_points, num_basis
 from postgkyl.gdatastate.gdatastate import GDataState
 from postgkyl.io.geometry import (
-    parallel_tangent_components,
     resolve_geometry_files,
+    tangent_components,
     geometry_components,
     geometry_coordinates,
 )
@@ -30,8 +30,8 @@ class Geometry:
   of the grid a geometry file was written on. That grid defines the mapping:
   data, possibly from another run, is placed on it by normalized position.
   Without a domain, ``coords`` are already the data's coordinates.
-  ``parallel_derivatives`` optionally holds dR/dz, dZ/dz, dphi/dz at
-  ``coords``.
+  ``derivatives`` optionally holds dR, dZ and dphi (None without phi), each
+  along every axis, at ``coords``.
   """
 
   coords: list[np.ndarray]
@@ -40,8 +40,8 @@ class Geometry:
   phi: np.ndarray | None
   corner: tuple[list[np.ndarray], np.ndarray, np.ndarray] | None
   domain: tuple[tuple[float, float], ...] | None = None
-  parallel_derivatives: tuple[np.ndarray, np.ndarray, np.ndarray
-                              | None] | None = None
+  derivatives: tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...],
+                     tuple[np.ndarray, ...] | None] | None = None
 
 
 def _validate_geometry(geometry: Geometry, num_dims: int) -> None:
@@ -87,21 +87,21 @@ def _validate_geometry(geometry: Geometry, num_dims: int) -> None:
         or corner_z.shape != corner_shape):
       raise ValueError(
           "Corner geometry coordinate and R/Z array shapes are incompatible.")
-  if geometry.parallel_derivatives is not None:
-    d_r, d_z, d_phi = geometry.parallel_derivatives
-    if (d_r.shape != shape or d_z.shape != shape
-        or (d_phi is None) != (geometry.phi is None)
-        or (d_phi is not None and d_phi.shape != shape)):
-      raise ValueError(
-          "Geometry parallel derivatives must match its R, Z and phi arrays.")
+  if geometry.derivatives is not None and any(
+      (slopes is None) != (values is None) or slopes is not None and
+      (len(slopes) != num_dims or any(s.shape != shape for s in slopes))
+      for slopes, values in zip(geometry.derivatives, (
+          geometry.major_r, geometry.vert_z, geometry.phi))):
+    raise ValueError(
+        "Geometry derivatives must match R, Z and phi along each axis.")
 
 
 def on_data_grid(geometry: Geometry, grid: list[np.ndarray]) -> Geometry:
   """``geometry`` in the computational coordinates of the data ``grid``.
 
   Each axis of the geometry's domain is mapped linearly onto the data's
-  range, so the geometry grid pairs with the data cell for cell; z
-  derivatives scale accordingly.
+  range, so the geometry grid pairs with the data cell for cell; derivatives
+  scale accordingly.
   """
   if geometry.domain is None:
     return geometry
@@ -116,16 +116,18 @@ def on_data_grid(geometry: Geometry, grid: list[np.ndarray]) -> Geometry:
   corner = geometry.corner
   if corner is not None:
     corner = (place(corner[0]), corner[1], corner[2])
-  derivatives = geometry.parallel_derivatives
+  derivatives = geometry.derivatives
   if derivatives is not None:
-    lower, upper = geometry.domain[-1]
-    scale = (upper - lower) / (grid[-1][-1] - grid[-1][0])
-    derivatives = tuple(None if d is None else d * scale for d in derivatives)
+    scales = [(upper - lower) / (axis[-1] - axis[0])
+              for (lower, upper), axis in zip(geometry.domain, grid)]
+    derivatives = tuple(None if slopes is None else tuple(
+        s * scale for s, scale in zip(slopes, scales))
+                        for slopes in derivatives)
   return replace(geometry,
                  coords=place(geometry.coords),
                  corner=corner,
                  domain=None,
-                 parallel_derivatives=derivatives)
+                 derivatives=derivatives)
 
 
 def _domain(grid) -> tuple[tuple[float, float], ...]:
@@ -186,9 +188,9 @@ def _read_mapc2p_geometry(path: str):
       data.grid), *geometry_components(values, data.ctx, path)
 
 
-def _read_parallel_derivatives(path: str, coords: list[np.ndarray],
-                               major_r: np.ndarray, phi: np.ndarray):
-  """dR/dz, dZ/dz, dphi/dz at ``coords`` from Gkeyll's tangents, or None.
+def _read_derivatives(path: str, coords: list[np.ndarray], major_r: np.ndarray,
+                      phi: np.ndarray):
+  """dR, dZ and dphi along each axis at ``coords`` from Gkeyll's tangents.
 
   They do not vary along y, so one y layer is read. None if the file's x or
   z points differ from the geometry's.
@@ -202,13 +204,17 @@ def _read_parallel_derivatives(path: str, coords: list[np.ndarray],
   if len(plane) == 3:
     plane[1] = plane[1][:1]
     phi = np.unwrap(phi, axis=1)
-  tangent = _modal_values(data, plane,
-                          parallel_tangent_components(_num_components(data)))
-  t_x, t_y, t_z = (tangent[..., k] for k in range(3))
   r_plane, phi_plane = (resample_grid(a, coords, plane) for a in (major_r, phi))
   cos, sin = np.cos(phi_plane), np.sin(phi_plane)
-  derivatives = (t_x * cos + t_y * sin, t_z, (t_y * cos - t_x * sin) / r_plane)
-  return tuple(np.broadcast_to(d, major_r.shape) for d in derivatives)
+
+  def cylindrical(components):
+    t_x, t_y, t_z = np.moveaxis(_modal_values(data, plane, components), -1, 0)
+    return t_x * cos + t_y * sin, t_z, (t_y * cos - t_x * sin) / r_plane
+
+  along = [cylindrical(c) for c in tangent_components(_num_components(data))]
+  return tuple(
+      tuple(np.broadcast_to(s, major_r.shape) for s in slopes)
+      for slopes in zip(*along))
 
 
 def _read_corner_rz(path: str):
@@ -239,8 +245,7 @@ def resolve_geometry(file_name: str | None,
                                           if files.kind == "nodes" else
                                           _read_mapc2p_geometry(files.interior))
   corner = _read_corner_rz(files.corner) if files.corner is not None else None
-  derivatives = (_read_parallel_derivatives(files.tangents, coords, major_r,
-                                            phi)
+  derivatives = (_read_derivatives(files.tangents, coords, major_r, phi)
                  if files.tangents is not None and phi is not None else None)
   geometry = Geometry(coords,
                       major_r,
@@ -248,7 +253,7 @@ def resolve_geometry(file_name: str | None,
                       phi,
                       corner,
                       domain,
-                      parallel_derivatives=derivatives)
+                      derivatives=derivatives)
   _validate_geometry(geometry, len(coords))
   return geometry
 

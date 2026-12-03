@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import shutil
 
 import matplotlib
 
@@ -24,6 +25,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
+import postgkyl as pg
 from postgkyl import gpython
 from postgkyl.cli.app import cli
 from postgkyl.diagnostics.gk import utils as gk_utils
@@ -405,11 +407,17 @@ class TestGkNodesSynthetic:
       plt.close(fig)
     with pytest.raises(ValueError, match="Surface nodes require 2D or 3D"):
       nodes.nodes("sim", path=path, surf_nodes=True)
+    with pytest.raises(ValueError, match="Spline edges require 2D or 3D"):
+      nodes.nodes("sim", path=path, spline=True)
 
   @pytest.mark.parametrize("aspect", [0.0, -1.0, float("nan"), float("inf")])
   def test_invalid_aspect_raises(self, aspect):
     with pytest.raises(ValueError, match="aspect"):
       nodes.nodes("sim", aspect=aspect)
+
+  def test_spline_and_surface_edges_are_exclusive(self):
+    with pytest.raises(ValueError, match="either spline or surf_nodes"):
+      nodes.nodes("sim", spline=True, surf_nodes=True)
 
   def test_interior_shape_must_match_corner_grid(self, stub, tmp_path):
     path = str(tmp_path) + "/"
@@ -538,3 +546,71 @@ class TestGkNodesPsiOverlayRealFixtures:
         assert meshes[0].get_array().shape == (24, 24)
     finally:
       plt.close(fig)
+
+
+@pytest.mark.skipif(not gpython.available(), reason="needs compiled Gkeyll")
+class TestGkNodesSpline:
+  """Cell edges following Gkeyll's tangents (geo_int_dxdz)."""
+
+  TCV = "rt_gk_tcv_nt_iwl_3x2v_p1"
+  ASDEX = "gk_bgk_im_asdex_33292_high3_3x2v_p1"
+
+  @staticmethod
+  def _edges(name, path=DATA, **options):
+    fig = nodes.nodes(name, path=path, no_show=True, **options)
+    try:
+      return [s for c in fig.axes[0].collections for s in c.get_segments()]
+    finally:
+      plt.close(fig)
+
+  @staticmethod
+  def _corner(name):
+    return pg.resolve_geometry(os.path.join(
+        DATA, f"{name}-geo_corn_nodes.gkyl")).corner
+
+  def test_edges_follow_the_analytic_miller_surfaces(self, tcv_miller):
+    x, z = (self._corner(self.TCV)[0][axis] for axis in (0, -1))
+    fine_x, fine_z = (np.linspace(
+        e[0], e[-1],
+        nodes._SPLINE_POINTS_PER_CELL * (e.size - 1) + 1) for e in (x, z))
+    edges = self._edges(self.TCV, spline=True)
+    assert len(edges) == x.size + z.size
+    # Gkeyll's finite-difference tangents (~1e-4 in dR/dz) bound the error
+    # near 1e-5 m; straight chords between corners miss by 1 cm.
+    for drawn, (at_x, at_z) in (
+        (edges[:x.size], np.meshgrid(x, fine_z, indexing="ij")),
+        (edges[x.size:], np.meshgrid(fine_x, z, indexing="xy")),
+    ):
+      major_r, vert_z = tcv_miller(at_x, at_z)[:2]
+      drawn = np.array(drawn)
+      np.testing.assert_allclose(drawn[..., 0], major_r, rtol=0, atol=3e-5)
+      np.testing.assert_allclose(drawn[..., 1], vert_z, rtol=0, atol=3e-5)
+
+  def test_open_field_lines_end_on_their_corner_nodes(self):
+    # Corners close the parallel ends without wrapping; the outer rows are
+    # linear in x within their cell, so they end exactly on them.
+    _, corner_r, corner_z = self._corner(self.ASDEX)
+    edges = self._edges(self.ASDEX, spline=True)
+    for row in (0, -1):
+      line = edges[:corner_r.shape[0]][row]
+      for end in (0, -1):
+        np.testing.assert_allclose(
+            line[end], (corner_r[row, 0, end], corner_z[row, 0, end]),
+            rtol=0,
+            atol=1e-14)
+
+  def test_missing_tangents_draw_straight_edges_and_say_so(self, tmp_path):
+    for quantity in ("geo_corn_nodes", "geo_int_nodes"):
+      shutil.copy(os.path.join(DATA, f"{self.TCV}-{quantity}.gkyl"), tmp_path)
+    straight = self._edges(self.TCV, path=str(tmp_path))
+    with pytest.warns(UserWarning, match="Geometry tangents unavailable"):
+      fallback = self._edges(self.TCV, path=str(tmp_path), spline=True)
+    assert len(fallback) == len(straight)
+    for actual, expected in zip(fallback, straight):
+      np.testing.assert_array_equal(actual, expected)
+
+  def test_cli_spline_is_a_bare_flag(self):
+    result = CliRunner().invoke(
+        cli,
+        ["gk_nodes", "-n", self.ASDEX, "-p", DATA, "--spline", "--no_show"])
+    assert result.exit_code == 0, result.output

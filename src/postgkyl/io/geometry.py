@@ -125,12 +125,12 @@ def geometry_components(
   return r, z, phi
 
 
-def parallel_tangent_components(num_components: int) -> tuple[int, int, int]:
-  """Indices of the z tangent's Cartesian X, Y, Z in ``geo_int_dxdz``."""
+def tangent_components(num_components: int) -> tuple[tuple[int, int, int], ...]:
+  """Indices of each axis's tangent, Cartesian X, Y, Z, in ``geo_int_dxdz``."""
   if num_components != 9:
     raise ValueError(
         f"Tangent geometry must hold nine components; got {num_components}.")
-  return 6, 7, 8
+  return (0, 1, 2), (3, 4, 5), (6, 7, 8)
 
 
 def geometry_coordinates(grid: list[np.ndarray],

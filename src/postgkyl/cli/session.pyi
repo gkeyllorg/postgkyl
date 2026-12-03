@@ -1062,6 +1062,7 @@ class PostgkylSession:
                nodes_file: str | None = None,
                int_nodes: bool = False,
                surf_nodes: bool = False,
+               spline: bool = False,
                toroidal_sampling: str = 'nearest',
                psi_file: str | None = None,
                wall_file: str | None = None,
@@ -1092,6 +1093,9 @@ class PostgkylSession:
             For 3-D data, use the first toroidal quadrature plane.
           surf_nodes: Draw curved cell edges through surface nodes and mark them.
             Uses surf0 and surf1 in 2-D, or surf0 and surf2 in a 3-D R/Z slice.
+          spline: Draw cell edges following Gkeyll's tangents (geo_int_dxdz), as
+            ``map_to_torus_rz`` does; without them, straight lines with a notice.
+            Excludes ``surf_nodes``.
           toroidal_sampling: For 3-D curved edges, ``'nearest'`` uses the first
             toroidal Gauss plane and ``'all'`` draws every plane.
           psi_file: Optional poloidal-flux file to overlay (interpolated p2 tensor

@@ -16,6 +16,8 @@ import numpy as np
 from matplotlib.collections import LineCollection
 
 from postgkyl.io.geometry import is_geo_mapc2p
+from postgkyl.operations._flux_surfaces import follows_tangents, poloidal_rz
+from postgkyl.operations.geometry import Geometry, resolve_geometry
 
 from . import utils
 
@@ -23,6 +25,7 @@ _XY_LABEL_FONT_SIZE = 17
 _TITLE_FONT_SIZE = 17
 _TICK_FONT_SIZE = 14
 _COLORBAR_LABEL_FONT_SIZE = 14
+_SPLINE_POINTS_PER_CELL = 16
 
 
 def nodes_to_RZ(nodes: np.ndarray,
@@ -147,6 +150,17 @@ def _draw_curves(ax, corners, surfaces, color, toroidal_sampling):
   ax.add_collection(LineCollection(segments, color=color))
 
 
+def _spline_edges(geometry: Geometry) -> list[np.ndarray]:
+  """Cell edges following the geometry's tangents, as (R, Z) polylines."""
+  x, z = geometry.corner[0][0], geometry.corner[0][-1]
+  fine_x, fine_z = (np.linspace(e[0], e[-1],
+                                _SPLINE_POINTS_PER_CELL * (e.size - 1) + 1)
+                    for e in (x, z))
+  surfaces = np.stack(poloidal_rz(geometry, x, fine_z, spline=True), axis=-1)
+  radial = np.stack(poloidal_rz(geometry, fine_x, z, spline=True), axis=-1)
+  return [*surfaces, *radial.transpose(1, 0, 2)]
+
+
 def nodes(
     name: str,
     *,
@@ -155,6 +169,7 @@ def nodes(
     nodes_file: str | None = None,
     int_nodes: bool = False,
     surf_nodes: bool = False,
+    spline: bool = False,
     toroidal_sampling: str = "nearest",
     psi_file: str | None = None,
     wall_file: str | None = None,
@@ -186,6 +201,9 @@ def nodes(
       For 3-D data, use the first toroidal quadrature plane.
     surf_nodes: Draw curved cell edges through surface nodes and mark them.
       Uses surf0 and surf1 in 2-D, or surf0 and surf2 in a 3-D R/Z slice.
+    spline: Draw cell edges following Gkeyll's tangents (geo_int_dxdz), as
+      ``map_to_torus_rz`` does; without them, straight lines with a notice.
+      Excludes ``surf_nodes``.
     toroidal_sampling: For 3-D curved edges, ``'nearest'`` uses the first
       toroidal Gauss plane and ``'all'`` draws every plane.
     psi_file: Optional poloidal-flux file to overlay (interpolated p2 tensor
@@ -217,6 +235,8 @@ def nodes(
     raise ValueError("aspect must be a positive finite number.")
   if toroidal_sampling not in ("nearest", "all"):
     raise ValueError(f"Unknown toroidal_sampling: '{toroidal_sampling}'.")
+  if spline and surf_nodes:
+    raise ValueError("Pass either spline or surf_nodes, not both.")
   file_prefix = f"{path}{name}-" if multib == "-10" else f"{path}{name}_b*-"
 
   if nodes_file:
@@ -231,8 +251,8 @@ def nodes(
   vert_z_ex = [1e9, -1e9]
   block_nodes = {}
   for block_idx in blocks:
-    grid, nodes, gdat = utils.read_gfile(
-        resolved_nodes_file.replace("*", str(block_idx)))
+    block_file = resolved_nodes_file.replace("*", str(block_idx))
+    grid, nodes, gdat = utils.read_gfile(block_file)
     mapc2p = is_geo_mapc2p(gdat.ctx)
     major_r, vert_z = nodes_to_RZ(nodes, mapc2p)
     spatial_dim = nodes.ndim - 1
@@ -251,8 +271,15 @@ def nodes(
       directions = (0, 1) if spatial_dim == 2 else (0, 2)
       for direction in directions:
         surfaces[direction] = _read_surface(prefix, direction, nodes.shape[:-1])
+    curves = None
+    if spline:
+      if spatial_dim == 1:
+        raise ValueError("Spline edges require 2D or 3D geometry.")
+      geometry = resolve_geometry(block_file)
+      if follows_tangents(geometry, no_spline=False):
+        curves = _spline_edges(geometry)
     block_nodes[block_idx] = (major_r, vert_z, _surface_rz(nodes, mapc2p),
-                              surfaces, interior)
+                              surfaces, interior, curves)
     major_r_ex = [
         min(major_r_ex[0], np.amin(major_r)),
         max(major_r_ex[1], np.amax(major_r))
@@ -277,7 +304,8 @@ def nodes(
   block_colors = cycle([color_list[0]] if multib_unicolor else color_list)
 
   for block_idx in blocks:
-    major_r, vert_z, full_corners, surfaces, interior = block_nodes[block_idx]
+    major_r, vert_z, full_corners, surfaces, interior, curves = block_nodes[
+        block_idx]
     ax.plot(major_r, vert_z, marker=".", color="k", linestyle="none")
 
     cell_color = next(block_colors)
@@ -292,6 +320,8 @@ def nodes(
                 marker=".",
                 color=cell_color,
                 linestyle="none")
+    elif curves is not None:
+      ax.add_collection(LineCollection(curves, color=cell_color))
     elif major_r.ndim <= 1:
       ax.plot(major_r, vert_z, color=cell_color, linestyle="-")
     else:

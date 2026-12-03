@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from postgkyl.numerics.rz import binormal_fraction, wedge_surface
+from postgkyl.numerics.rz import binormal_fraction, unwrap_along, wedge_surface
 
 
 @pytest.mark.parametrize("span", [2.4, -2.4, 2 * np.pi / 3])
@@ -68,3 +68,30 @@ def test_wedge_surface_walks_and_closes_the_boundary():
                         for z in [*range(nz), 0]] for r, a in path])
   assert surface.shape == (2 * 4 + 2 * 3 - 3, nz + 1, 2)
   np.testing.assert_array_equal(surface, expected)
+
+
+def test_unwrap_follows_the_slope_through_steps_beyond_half_a_turn():
+  # phi = 3 z^3 + 2 z winds up to 1.1 turns between uneven samples; the
+  # trapezoid estimate misses each step by h^3 |phi'''| / 12 <= 0.33 rad.
+  z = np.array([-1.5, -1.1, -0.6, -0.3, 0.2, 0.8, 1.2, 1.5])
+
+  def phi(z):
+    return 3.0 * z**3 + 2.0 * z
+
+  def slope(z):
+    return 9.0 * z**2 + 2.0
+
+  rows = np.array([1.0, -0.5])[:, None, None]
+  angle = rows * phi(z)[None, :, None] + np.array([0.0, 4.0])
+  wrapped = np.angle(np.exp(1j * angle))
+  slopes = np.broadcast_to(rows * slope(z)[None, :, None], angle.shape)
+  assert np.abs(np.diff(angle, axis=1)).max() > 2.0 * np.pi
+  unwrapped = unwrap_along(wrapped, slopes, z, 1)
+  # Anchored at the first sample, so only whole turns separate it.
+  turns = (unwrapped - angle) / (2.0 * np.pi)
+  np.testing.assert_allclose(turns,
+                             np.broadcast_to(np.round(turns[:, :1]),
+                                             turns.shape),
+                             rtol=0,
+                             atol=1e-13)
+  assert not np.allclose(np.unwrap(wrapped, axis=1), unwrapped)

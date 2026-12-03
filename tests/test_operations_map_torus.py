@@ -77,7 +77,7 @@ def test_surface_points_sit_at_the_field_samples(gkeyll_like_geometry):
     return 3.0 + x - 0.05 * z**3, z + 0.1 * z**2
 
   def slope(x, z):
-    return -0.15 * z**2, 1.0 + 0.2 * z
+    return (np.ones_like(x), -0.15 * z**2), (np.zeros_like(x), 1.0 + 0.2 * z)
 
   field, geometry = gkeyll_like_geometry(shape, 3, 4, slope=slope)
   projection = pg.resolve_torus_projection(field,
