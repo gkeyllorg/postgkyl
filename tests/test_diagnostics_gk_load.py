@@ -100,7 +100,7 @@ class TestResolveFrames:
   def test_range_rejects_too_many_fields(self, tmp_path, monkeypatch):
     (tmp_path / "sim-ion_0.gkyl").touch()
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="expected start:stop"):
+    with pytest.raises(ValueError, match="is not a frame number"):
       distf.resolve_frames("0:1:2:3", name="sim", species="ion")
 
   def test_range_with_no_selected_frames_raises(self, tmp_path, monkeypatch):
