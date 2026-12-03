@@ -141,8 +141,9 @@ def _block_gui_popups():
 def gkeyll_like_geometry():
   """Build ``(field, geometry)`` with R, Z = ``shape(x, z)`` at Gauss points.
 
-  Optional cell corners; ``slope(x, z)`` gives ((dR/dx, dR/dz), (dZ/dx,
-  dZ/dz)). In 3-D, phi = pi * y + twist * z, wrapped as Gkeyll's atan2.
+  Optional cell corners and x and parallel faces; ``slope(x, z)`` gives
+  ((dR/dx, dR/dz), (dZ/dx, dZ/dz)). In 3-D, phi = pi * y + twist * z,
+  wrapped as Gkeyll's atan2.
   """
   import numpy as np
   import postgkyl as pg
@@ -152,7 +153,15 @@ def gkeyll_like_geometry():
     offsets = np.diff(edges) / (2.0 * np.sqrt(3.0))
     return np.ravel(np.column_stack([centers - offsets, centers + offsets]))
 
-  def build(shape, nx, nz, *, num_dims=3, corner=True, slope=None, twist=0.3):
+  def build(shape,
+            nx,
+            nz,
+            *,
+            num_dims=3,
+            corner=True,
+            faces=False,
+            slope=None,
+            twist=0.3):
     edges = [np.linspace(0.0, 1.0, nx + 1)]
     edges += [np.linspace(0.0, 1.0, 3)] if num_dims == 3 else []
     edges += [np.linspace(-np.pi, np.pi, nz + 1)]
@@ -173,6 +182,11 @@ def gkeyll_like_geometry():
     points = [gauss_points(axis) for axis in edges]
     major_r, vert_z, phi = sampled(points)
     corner_r, corner_z, _ = sampled(edges)
+
+    def face(normal):
+      axes = [edges[d] if d == normal else points[d] for d in range(num_dims)]
+      return (axes, *sampled(axes)[:2])
+
     derivatives = None
     if slope is not None:
       mesh = np.meshgrid(*points, indexing="ij")
@@ -187,7 +201,9 @@ def gkeyll_like_geometry():
                               phi=phi,
                               corner=(edges, corner_r,
                                       corner_z) if corner else None,
-                              derivatives=derivatives)
+                              derivatives=derivatives,
+                              faces=(face(0),
+                                     face(num_dims - 1)) if faces else None)
 
   return build
 

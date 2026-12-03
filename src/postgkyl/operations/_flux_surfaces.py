@@ -8,8 +8,8 @@ from __future__ import annotations
 import warnings
 import numpy as np
 
-from postgkyl.numerics.resample import (cubic_end_slope, hermite_grid,
-                                        resample_grid)
+from postgkyl.numerics.resample import (complete_slopes, cubic_end_slope,
+                                        hermite_grid, resample_grid)
 from postgkyl.numerics.rz import unwrap_along
 from .geometry import Geometry
 
@@ -71,8 +71,65 @@ def poloidal_rz(geometry: Geometry,
   """R and Z of ``geometry`` on the tensor grid ``x``, ``z``.
 
   Straight lines, or Hermite pieces with ``spline``; no periodicity is
-  assumed. Corner points close the parallel ends. ``z_axis`` is added to Z.
+  assumed. Corner points close the parallel ends; with faces, the curves
+  pass through every face and corner point, so neighbouring blocks meet.
+  ``z_axis`` is added to Z.
   """
+  if geometry.faces is None:
+    major_r, vert_z = _interior_rz(geometry, x, z, spline=spline)
+  else:
+    knots, planes = _knot_grid(geometry)
+    if spline:
+      major_r, vert_z = (hermite_grid(
+          v, s, knots,
+          [x, z
+           ]) for v, s in zip(planes, _knot_slopes(geometry, knots, planes)))
+    else:
+      major_r, vert_z = (resample_grid(v, knots, [x, z]) for v in planes)
+  return major_r, vert_z + float(z_axis)
+
+
+def _knot_slopes(geometry: Geometry, knots, planes):
+  """Slopes along x and z: Gkeyll's tangents at interior points; at face
+  and corner points, from the exact points along each line."""
+  at_gauss = np.ix_(*(np.searchsorted(k, np.asarray(geometry.coords[d]))
+                      for k, d in zip(knots, (0, -1))))
+  slopes = []
+  for plane, along in zip(planes, _derivatives(geometry)[:2]):
+    per_axis = []
+    for axis, tangent in enumerate((along[0], along[-1])):
+      known = np.full_like(plane, np.nan)
+      known[at_gauss] = _plane(tangent)
+      per_axis.append(complete_slopes(plane, known, knots[axis], axis))
+    slopes.append(per_axis)
+  return slopes
+
+
+def _knot_grid(geometry: Geometry):
+  """Exact R and Z on the Gauss points and cell edges along x and z."""
+  (_, x_r, x_z), (_, z_r, z_z) = geometry.faces
+  corner_coords, corner_r, corner_z = geometry.corner
+  gauss = [np.asarray(geometry.coords[0]), np.asarray(geometry.coords[-1])]
+  edges = [np.asarray(corner_coords[0]), np.asarray(corner_coords[-1])]
+  knots = [np.union1d(g, e) for g, e in zip(gauss, edges)]
+  at_gauss, at_edge = ([np.searchsorted(k, p) for k, p in zip(knots, points)]
+                       for points in (gauss, edges))
+  planes = []
+  for interior, x_face, z_face, corner in ((geometry.major_r, x_r, z_r,
+                                            corner_r), (geometry.vert_z, x_z,
+                                                        z_z, corner_z)):
+    plane = np.empty((knots[0].size, knots[1].size))
+    plane[np.ix_(at_gauss[0], at_gauss[1])] = _plane(interior)
+    plane[np.ix_(at_edge[0], at_gauss[1])] = _plane(x_face)
+    plane[np.ix_(at_gauss[0], at_edge[1])] = _plane(z_face)
+    plane[np.ix_(at_edge[0], at_edge[1])] = _plane(corner)
+    planes.append(plane)
+  return knots, planes
+
+
+def _interior_rz(geometry: Geometry, x: np.ndarray, z: np.ndarray, *,
+                 spline: bool) -> tuple[np.ndarray, np.ndarray]:
+  """R and Z from the interior points, closed by the corners along z."""
   coords = [np.asarray(geometry.coords[0]), np.asarray(geometry.coords[-1])]
   planes = [_plane(geometry.major_r), _plane(geometry.vert_z)]
   slopes = ([[_plane(s[0]), _plane(s[-1])]
@@ -108,12 +165,10 @@ def poloidal_rz(geometry: Geometry,
       ]
     coords = [coords[0], closed_z]
   if spline:
-    major_r, vert_z = (hermite_grid(values, slope, coords, [x, z])
-                       for values, slope in zip(planes, slopes))
-  else:
-    major_r, vert_z = (resample_grid(values, coords, [x, z])
-                       for values in planes)
-  return major_r, vert_z + float(z_axis)
+    return tuple(
+        hermite_grid(values, slope, coords, [x, z])
+        for values, slope in zip(planes, slopes))
+  return tuple(resample_grid(values, coords, [x, z]) for values in planes)
 
 
 def surfaces_close(geometry: Geometry,

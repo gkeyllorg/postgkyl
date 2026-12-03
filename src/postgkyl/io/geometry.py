@@ -28,12 +28,16 @@ _NODES, _MAPC2P = "geo_int_nodes", "geo_int_mapc2p"
 
 @dataclass(frozen=True)
 class GeometryFiles:
-  """Resolved geometry files; ``tangents`` is Gkeyll's ``geo_int_dxdz``."""
+  """Resolved geometry files; ``tangents`` is Gkeyll's ``geo_int_dxdz``.
+
+  ``faces`` maps a face's normal axis to its ``geo_surf<d>_nodes`` file.
+  """
 
   interior: str
   kind: Literal["nodes", "mapc2p"]
   corner: str | None
   tangents: str | None
+  faces: dict[int, str]
 
 
 def is_geo_mapc2p(ctx: dict) -> bool:
@@ -98,8 +102,12 @@ def resolve_geometry_files(file_name: str | None,
     found = f"{source}-{name}.gkyl" if source is not None else None
     return found if found is not None and os.path.exists(found) else None
 
+  faces = {d: optional(f"geo_surf{d}_nodes") for d in range(3)}
   return GeometryFiles(path, kind, optional("geo_corn_nodes"),
-                       optional("geo_int_dxdz"))
+                       optional("geo_int_dxdz"), {
+                           d: f
+                           for d, f in faces.items() if f is not None
+                       })
 
 
 def geometry_components(
@@ -138,21 +146,24 @@ def tangent_components(num_components: int,
   return tuple((3 * a, 3 * a + 1, 3 * a + 2) for a in axes)
 
 
-def geometry_coordinates(grid: list[np.ndarray],
-                         values: np.ndarray,
-                         path: str,
-                         *,
-                         corner: bool = False) -> list[np.ndarray]:
-  """Decode interior Gauss points or boundary nodes from a point-file grid."""
-  if corner:
-    return [
-        np.linspace(axis[0], axis[-1], n)
-        for axis, n in zip(grid, values.shape[:-1])
-    ]
+def geometry_coordinates(
+    grid: list[np.ndarray],
+    values: np.ndarray,
+    path: str,
+    *,
+    edge_axes: tuple[int, ...] = ()) -> list[np.ndarray]:
+  """Decode a point file's coordinates: cell edges along ``edge_axes``.
+
+  Elsewhere the points are Gauss points, stored on a 2x-refined grid. Corner
+  files use edges on every axis, face files along their normal.
+  """
   coords = []
   for dim, axis in enumerate(grid):
-    if axis.ndim != 1 or axis.shape[0] != values.shape[dim] + 1 \
-        or values.shape[dim] % 2:
+    n = values.shape[dim]
+    if dim in edge_axes:
+      coords.append(np.linspace(axis[0], axis[-1], n))
+      continue
+    if axis.ndim != 1 or axis.shape[0] != n + 1 or n % 2:
       raise ValueError(f"Unrecognized nodal geometry layout in '{path}'.")
     coords.append(gauss_points(axis[::2]))
   return coords
