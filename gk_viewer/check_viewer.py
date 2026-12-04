@@ -83,8 +83,9 @@
     double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
 20. (2026-12-04) labels: every chart's panels, alone and in pairs, titled as the chart shows them. zoom: a map drawn
     in a box (the exports follow the page's zoom); --browser: the kernel draws the zoom (the static figure's note),
-    each view keeps its own. charts (--browser): a chart's zoom kept by the next chart, set aside while its axis is
-    titled otherwise, drawn by the downloads, reset by a double-click.
+    each view keeps its own. sidebar: the bar whole in every frame the compositor paints as the wheel scrolls past it
+    (a screencast). charts (--browser): a chart's zoom kept by the next chart, set aside while its axis is titled
+    otherwise, drawn by the downloads, reset by a double-click.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
 machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, charts,
 browser, layout, liveplot, picks).
@@ -3993,11 +3994,28 @@ def part_discover():
 # ------------------------------------------------------------------ the sidebar, the title, the floating bar (11-29)
 # the movie's bar: whether it floats, where it is, where its place in the movie is, the frames drawn; and a scroll of
 # the page's own scroller (marimo's #App)
+# (floating: not at its place, the bar's slot; 12-04: the compositor moves it, a scroll-driven animation, no class)
 BAR_STATE = (
-    "(e => { const b = e.querySelector('.bar'), r = b.getBoundingClientRect(); return {floating: "
-    "b.classList.contains('floating'), top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: "
-    "innerHeight, slot: e.querySelector('.bar-slot').getBoundingClientRect().top, draws: "
+    "(e => { const r = e.querySelector('.bar').getBoundingClientRect(), s = e.querySelector('.bar-slot')"
+    ".getBoundingClientRect(); return {floating: Math.abs(r.top - s.top) > 1 || Math.abs(r.left - s.left) > 1, "
+    "top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: innerHeight, slot: s.top, draws: "
     "+(e.dataset.draws || 0)}; })(__deep('.gkv-movie')[0])")
+# the play button painted one colour no other pixel of the page has (BUTTON_RGB), to count it in a screencast's frames
+BUTTON_RGB = (0, 255, 1)
+PAINT_PLAY = (
+    "(m => { const st = document.createElement('style'); st.textContent = '.gkv-movie .bar button.play { "
+    "background: rgb(0, 255, 1) !important; border-color: rgb(0, 255, 1) !important; color: rgb(0, 255, 1) "
+    "!important; }'; (m.getRootNode() === document ? document.head : m.getRootNode()).appendChild(st); "
+    "return true; })(__deep('.gkv-movie')[0])")
+
+
+def button_pixels(png):
+  """How many pixels of a PNG are BUTTON_RGB (within 12 of it, summed over the channels)."""
+  from PIL import Image
+  a = np.asarray(Image.open(io.BytesIO(png)).convert('RGB')).astype(int)
+  return int((np.abs(a - BUTTON_RGB).sum(-1) < 12).sum())
+
+
 SCROLL_PAGE = "(y => { (document.getElementById('App') || document.scrollingElement).scrollTo(0, y); return true; })"
 # the movie's player options (speed, loop, interpolate, the space-time surface), and a choice of them made on the page
 MOVIE_OPTIONS = (
@@ -4060,16 +4078,35 @@ async def _drive_sidebar(url, dbg, shots):
     out['back'] = await c.js(BAR_STATE)
     if shots:
       await c.shot(os.path.join(shots, 'sidebar_top.png'))
-    # the bar's place crossing the window's top edge, 8 px at a time: how much of the bar is in the window at each
+    # the bar's place crossing the window's top edge, 8 px at a time: how much of the bar is out of the window at
+    # each (px)
     top0, out['edge'] = round(out['back']['slot']), []
     for y in range(top0 - 96, top0 + 96, 8):
       await c.strict(f'{SCROLL_PAGE}({y})')
       await asyncio.sleep(0.25)
       b = await c.js(BAR_STATE)
-      out['edge'].append(
-          (y, b['floating'], max(0,
-                                 min(b['bottom'], b['h']) - max(b['top'], 0)) /
-           (b['bottom'] - b['top'])))
+      out['edge'].append((y, b['floating'], b['bottom'] - b['top'] -
+                          max(0,
+                              min(b['bottom'], b['h']) - max(b['top'], 0))))
+    await c.strict(f'{SCROLL_PAGE}(0)')
+    # the frames the compositor paints as the mouse wheel scrolls the page down past the bar's place and back, the
+    # movie paused, then playing: the play button's pixels in each (a bar cut off or gone between two places has
+    # fewer; a JS-placed bar lagged a frame behind the scroll and showed two such frames each way)
+    await c.strict(PAINT_PLAY)
+    await asyncio.sleep(0.5)
+    shot = await c.call('Page.captureScreenshot', format='png')
+    out['button'] = button_pixels(base64.b64decode(shot.get('data', '')))
+    out['cast'] = {}
+    for playing in (False, True):
+      if playing:
+        await c.strict(
+            "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
+        await asyncio.sleep(1)
+      frames = await c.cast([80] * 20 + [-80] * 20)
+      out['cast'][playing] = [button_pixels(f) for f in frames]
+      if playing:
+        await c.strict(
+            "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
     await c.strict(f'{SCROLL_PAGE}(0)')
     # the player's options chosen, then a new movie (the sidebar's 'show' changed)
     await c.strict(SET_OPTIONS)
@@ -4089,8 +4126,9 @@ def part_sidebar(chrome=None, shots=None):
   white on a dark one. --browser: the run drawn over another sits under the run (before the frame); the movie's bar
   stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
   scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up; it is
-  never cut off at the window's edge (it floats unless all of its place is in view); the player's options (speed, loop,
-  interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar."""
+  never cut off at the window's edge (it floats unless all of its place is in view), nor in any frame the compositor
+  paints as the mouse wheel scrolls the page past it, paused or playing (12-04: a screencast); the player's options
+  (speed, loop, interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar."""
   import marimo as mo
   import gkview as gv
   import viewer_plots as vp
@@ -4153,13 +4191,25 @@ def part_sidebar(chrome=None, shots=None):
       f'({scrolled}), its play button drawing frames ({scrolled.get("draws")} -> {played.get("draws")}); back in its '
       f'place when the page scrolls up ({back})')
   edge = r.get('edge') or []
-  # cut off: more than a pixel of the bar's 63 out of the window (its place counts as in view from 99 %: sub-pixel
-  # positions)
-  cut = [(y, f, round(v, 3)) for y, f, v in edge if v < 0.984]
+  # cut off: more than a pixel of the bar out of the window (sub-pixel positions)
+  cut = [(y, f, round(v, 1)) for y, f, v in edge if v > 1]
   check(
       len(edge) >= 20 and not cut,
       f'the bar\'s place crossing the window\'s edge, {len(edge)} scroll positions 8 px apart: the bar wholly in the '
-      f'window at every one, in its place or floating (cut off: {cut})')
+      f'window at every one, in its place or floating (cut off, px: {cut})')
+  # the compositor's frames as the wheel scrolls past the bar's place and back (12-04): the play button whole in each
+  rest, cast = r.get('button') or 0, r.get('cast') or {}
+  short = {
+      p: [(i, n) for i, n in enumerate(c) if n < 0.9 * rest]
+      for p, c in cast.items()
+  }
+  check(
+      rest > 100 and len(cast) == 2
+      and all(len(c) >= 20 for c in cast.values()) and not any(short.values()),
+      f'the bar as the page scrolls (the mouse wheel, 20 steps of 80 px down and back), each frame the compositor '
+      f'painted: the play button whole ({rest} px at rest) in every one, paused and playing '
+      f'({ {p: len(c) for p, c in cast.items()} } frames; cut or gone: {short})'
+  )
   chosen, rebuilt = r.get('chosen') or {}, r.get('rebuilt') or {}
   check(
       chosen.get('fps') == '30'
@@ -5043,6 +5093,7 @@ class CDP:
 
   def __init__(self, ws):
     self.ws, self.i = ws, 0
+    self.frames = None  # a screencast's frames (cast), else None
 
   async def call(self, method, **params):
     self.i += 1
@@ -5059,6 +5110,19 @@ class CDP:
         msg = json.loads(await self.ws.recv())
         if msg.get('id') == mid:
           return msg.get('result', msg)
+        if msg.get(
+            'method') == 'Page.screencastFrame' and self.frames is not None:
+          # kept, and acknowledged (Chrome sends the next frame once it is): its answer is passed over like this
+          self.frames.append(base64.b64decode(msg['params']['data']))
+          self.i += 1
+          await self.ws.send(
+              json.dumps({
+                  'id': self.i,
+                  'method': 'Page.screencastFrameAck',
+                  'params': {
+                      'sessionId': msg['params']['sessionId']
+                  }
+              }))
 
     try:
       return await asyncio.wait_for(wait(), 30)
@@ -5161,6 +5225,26 @@ class CDP:
     r = await self.call('Page.captureScreenshot', format='png')
     if 'data' in r:
       open(path, 'wb').write(base64.b64decode(r['data']))
+
+  async def cast(self, wheel, x=1100, y=600, pause=0.03):
+    """The page's frames as the compositor paints them (PNG bytes, CDP's screencast; a screenshot waits for a
+        settled page) while the mouse wheel turns at (x, y) by each of wheel (px, down positive), pause s apart."""
+    self.frames = []
+    try:
+      await self.call('Page.startScreencast', format='png', everyNthFrame=1)
+      for d in wheel:
+        await self.call('Input.dispatchMouseEvent',
+                        type='mouseWheel',
+                        x=x,
+                        y=y,
+                        deltaX=0,
+                        deltaY=d)
+        await asyncio.sleep(pause)
+      await asyncio.sleep(0.5)
+      await self.call('Page.stopScreencast')
+      return self.frames
+    finally:
+      self.frames = None
 
 
 @contextlib.asynccontextmanager

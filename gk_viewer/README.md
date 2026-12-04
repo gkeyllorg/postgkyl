@@ -498,7 +498,7 @@ theme chosen). What changed:
   work there, so the movie plays while the tabs below are read, and the charts follow it. It goes back to its place
   when the page scrolls up to it. The space-time choice stays in the movie (it is about one of its panels).
   `movie_widget.Movie`: an IntersectionObserver on the bar's place; its height is kept while the bar floats, so the
-  page does not jump.
+  page does not jump. (Since 2026-12-04 the compositor places it: below.)
 - **Never cut off (later on 2026-11-29).** The bar floated only once its place was wholly off screen. While the place
   crossed the window's top or bottom edge (63 px of scrolling each way), the bar stayed in it, cut off down to 5 % of
   its height: it seemed to vanish for a moment as the page scrolled past the movie's top. It now floats unless its
@@ -634,7 +634,7 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
 - a double-click shows the sidebar's view again and probes nothing; so does the reset button;
 - another view chosen in the sidebar is shown whole.
 
-## Axis titles in downloads, zooms that stay (2026-12-04)
+## Axis titles in downloads, zooms that stay, the bar (2026-12-04)
 - **Axis titles in every download.** A download of some panels (the ticked ones, or the panel pointed at for a
   half-width slide) titles each axis as the chart shows it (`viewer_plots.axis_titles`). An x axis the chart shares
   down a column takes the title and tick labels of the one at the column's foot. A y title the chart gives a row once
@@ -650,8 +650,15 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
   (`Movie.rz_zoom`). The static figure, the figure export, the MP4 and the diffusivity maps then draw that box,
   titled *zoomed*, with the arrows' key for the box. The static figure and the movie export also state the box
   (`viewer_plots.zoom_note`).
+- **The bar, placed by the compositor.** A CSS scroll-driven animation (`view-timeline` on the bar's place) now puts
+  the bar in its place or as the tile at the bottom, in the same frame as the scroll. The IntersectionObserver
+  placed it one frame after the scroll. In a screencast of a wheel scroll past the movie, the bar was cut off or gone
+  in 2 frames each way; now in none, playing or not. A browser without scroll-driven animations keeps the observer.
+  The space-time picker moved out of the bar to just above the space-time panel it is about, so the bar is one row.
 
-New checks (`check_viewer.py`; zoom and charts in the browser: `--browser <chrome-headless-shell>`):
+New checks (`check_viewer.py`; sidebar, zoom and charts in the browser: `--browser <chrome-headless-shell>`):
+- `sidebar`: a screencast (CDP's, every frame the compositor paints) while the mouse wheel scrolls 20 × 80 px past
+  the bar's place and back: the play button whole in every frame, paused and playing.
 - `zoom`: a map drawn in a box shows that box, titled zoomed, with the box's key; the kernel draws the page's zoom
   (the Static figure tab's note); another view is shown whole and has no note; the first view chosen again shows its
   zoom and the note again.

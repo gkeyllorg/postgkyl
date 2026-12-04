@@ -467,11 +467,37 @@ class Movie(anywidget.AnyWidget):
   border-radius: 8px; outline: none; box-sizing: border-box; width: 100%; }
 .gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .gkv-movie .bar-slot { margin-bottom: 10px; }
-/* the bar while its place is off screen: a tile at the bottom of the window, over the movie's column */
+/* the bar while its place is not wholly in view: a tile at the bottom of the window, over the movie's column. Where
+   the browser has scroll-driven animations, the bar is always fixed and the scrolling itself moves it (no script:
+   the compositor draws it in its place or as the tile in the same frame as the page it scrolls); elsewhere a script
+   moves it (the class floating), a frame or more after the page has scrolled */
 .gkv-movie .bar.floating { position: fixed; bottom: 14px; z-index: 40; box-sizing: border-box; padding: 8px 12px;
   border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
-.gkv-movie .bar.floating .ring-pick { display: none; }
+@supports (animation-timeline: view()) {
+  /* the slot (as tall as the bar, set by the script) is the timeline: 'entry 100%' to 'exit 0%' is the range where all
+     of it is in view (contain), where the bar lies on it; anywhere else, the tile (--gkv-tile, -in0, -in1: the
+     script's, from the window and the scroller) */
+  .gkv-movie .bar-slot { view-timeline: --gkv-slot block; }
+  .gkv-movie .bar { position: fixed; top: 0; z-index: 40; box-sizing: border-box; animation: gkv-bar-at linear both;
+    animation-timeline: --gkv-slot; }
+  .gkv-movie .bar::before { content: ''; position: absolute; inset: -8px -12px; z-index: -1; pointer-events: none;
+    border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); animation: gkv-bar-tile linear both; animation-timeline: --gkv-slot; }
+}
+@keyframes gkv-bar-at {
+  entry 0%, entry 99.9% { transform: translateY(var(--gkv-tile)); }
+  entry 100% { transform: translateY(var(--gkv-in0)); }
+  exit 0% { transform: translateY(var(--gkv-in1)); }
+  exit 0.1%, exit 100% { transform: translateY(var(--gkv-tile)); }
+}
+@keyframes gkv-bar-tile {
+  entry 0%, entry 99.9% { opacity: 1; }
+  entry 100%, exit 0% { opacity: 0; }
+  exit 0.1%, exit 100% { opacity: 1; }
+}
+/* the space-time surface: over its panel (it was in the bar) */
+.gkv-movie .ring-pick { display: flex; height: 24px; margin: 0 0 6px; font-size: 13px; }
 .gkv-movie button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px;
   border-radius: 6px; border: 1px solid var(--nm-axis); background: var(--nm-grid); color: var(--nm-ink); cursor: pointer;
   padding: 0; }
@@ -601,11 +627,12 @@ function render({ model, el }) {
       <label>speed <select class="fps">${[2, 5, 10, 20, 30, 60].map(f => `<option value="${f}"${f === 10 ? ' selected' : ''}>${f} frames/s</option>`).join('')}</select></label>
       <label><input type="checkbox" class="loop"> loop</label>
       <label title="blend neighbouring frames for display: smoother motion, but the in-between images are not simulation output"><input type="checkbox" class="interp"> interpolate</label>
-      <label class="ring-pick">space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
     </div></div>
     <div class="grid"><div class="left"><canvas class="rz"></canvas><canvas class="prof"></canvas>
       <button class="unzoom" hidden title="back to the view chosen in the sidebar (or double-click the plane)">reset zoom</button></div>
-      <div class="right"><canvas class="strips"></canvas><canvas class="st"></canvas></div></div>
+      <div class="right"><canvas class="strips"></canvas>
+        <label class="ring-pick">space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
+        <canvas class="st"></canvas></div></div>
     <div class="hint"></div>`;
   const $ = s => el.querySelector(s);
   const cmd = cmdBox(el);
@@ -630,9 +657,36 @@ function render({ model, el }) {
   // the bar floats unless all of its place is in view (the page scrolled past the movie's top, not down to it, or the
   // place across the window's edge, where the bar would be cut off): a tile at the bottom of the window over the
   // movie's column, back in its place once that is wholly in view; its place keeps the bar's height meanwhile, so the
-  // page does not jump
-  const bar = $('.bar'), slot = $('.bar-slot');
+  // page does not jump. With scroll-driven animations (CSS: gkv-bar-at), the scrolling moves it, in the frame it is
+  // drawn: here only the sizes it is moved by (the place's height, where the window and the scroller are). Without
+  // them an IntersectionObserver floats it once told, a frame or more after the scroll (more while the page is busy,
+  // the movie playing: the bar was seen scrolled off the top meanwhile)
+  const bar = $('.bar'), slot = $('.bar-slot'), SDA = CSS.supports('animation-timeline', 'view()');
+  function scroller() {   // the nearest scrolling ancestor, across the shadow root (marimo's #App); null: the window
+    for (let n = el.parentNode || el.host; n && n !== document; n = n.parentNode || n.host)
+      if (n.nodeType === 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowY)) return n;
+    return null;
+  }
+  const px = v => (parseFloat(v) || 0);   // a scroll-padding ('auto': 0)
   function placeBar() {
+    const s = slot.getBoundingClientRect();
+    if (SDA) {
+      // the bar's height reserved in its place; where the place is wholly in view the bar lies on it: its top runs from
+      // the scrollport's bottom less that height (entry 100%) to the scrollport's top (exit 0%); else the tile, its
+      // backdrop (8 px round the bar) 14 px off the window's bottom
+      const h = bar.offsetHeight, sc = scroller(), cs = sc && getComputedStyle(sc);
+      const top = sc ? sc.getBoundingClientRect().top + sc.clientTop + px(cs.scrollPaddingTop) : 0;
+      const bottom = sc ? sc.getBoundingClientRect().top + sc.clientTop + sc.clientHeight - px(cs.scrollPaddingBottom)
+                        : document.documentElement.clientHeight;
+      // (set only when changed: on every scroll event the same values would re-resolve the animation for nothing)
+      const set = (e, k, v) => { if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v); };
+      set(slot, 'height', `${h}px`);
+      set(bar, '--gkv-in0', `${bottom - h}px`);
+      set(bar, '--gkv-in1', `${top}px`);
+      set(bar, '--gkv-tile', `${document.documentElement.clientHeight - 14 - 8 - h}px`);
+      set(bar, 'left', `${s.left}px`); set(bar, 'width', `${s.width}px`);
+      return;
+    }
     if (!bar.classList.contains('floating')) return;
     const r = el.getBoundingClientRect(), left = Math.max(r.left, 0);
     bar.style.left = `${left + 8}px`;
@@ -646,9 +700,12 @@ function render({ model, el }) {
     if (on) placeBar(); else bar.style.left = bar.style.width = '';
   }
   // the newest entry: how much of the place is in view (0.99: a place wholly in view, give or take a sub-pixel)
-  const io = new IntersectionObserver(es => floatBar(es[es.length - 1].intersectionRatio < 0.99),
-                                      { threshold: [0, 0.99] });
-  io.observe(slot);
+  const io = SDA ? null : new IntersectionObserver(es => floatBar(es[es.length - 1].intersectionRatio < 0.99),
+                                                   { threshold: [0, 0.99] });
+  if (io) io.observe(slot);
+  // the bar's sizes again when it wraps onto more rows or the movie's column moves (the sidebar opened or closed)
+  const barRO = SDA ? new ResizeObserver(() => placeBar()) : null;
+  if (barRO) { barRO.observe(bar); barRO.observe(el); }
   window.addEventListener('scroll', placeBar, true);   // capture: the page scrolls inside marimo's own containers
   window.addEventListener('resize', placeBar);
   const btn = $('.play'), scrub = $('.scrub'), tlab = $('.time'), fpsSel = $('.fps'), loop = $('.loop'),
@@ -699,7 +756,9 @@ function render({ model, el }) {
     const stripsH = ns * (ST_TOP + SH) + (ns - 1) * ST_GAP + CB;
     const stH = ns * (T_TOP + TH) + (ns - 1) * 10 + 30;
     const PH = sides.length ? 146 : 0, profH = sides.length * PH + (sides.length ? 24 : 0);
-    const rzH = stack ? Math.max(300, Math.min(560, Math.round(0.8 * W))) : Math.max(300, stripsH + stH - profH);
+    // the right column: the strips, the space-time surface's choice (its label's box and margin), the space-time panels
+    const pick = $('.ring-pick'), pickH = pick.offsetHeight + parseFloat(getComputedStyle(pick).marginBottom || 0);
+    const rzH = stack ? Math.max(300, Math.min(560, Math.round(0.8 * W))) : Math.max(300, stripsH + pickH + stH - profH);
     ctx.strips = setup(cv.strips, RW, stripsH); ctx.st = setup(cv.st, RW, stH);
     ctx.rz = setup(cv.rz, LW, rzH); ctx.prof = setup(cv.prof, LW, Math.max(profH, 1));
     geo = { W, LW, RW, ns, SH, ST_TOP, ST_GAP, CB, TH, T_TOP, PH, rzH, stripsH, stH, ML: 82, MR: 10 };
@@ -1258,7 +1317,7 @@ function render({ model, el }) {
     pending = requestAnimationFrame(() => { pending = 0; width = el.clientWidth; layout(); draw(); });
   });
   ro.observe(el);
-  return () => { ro.disconnect(); io.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
+  return () => { ro.disconnect(); if (io) io.disconnect(); if (barRO) barRO.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
     cancelAnimationFrame(panRaf); clearTimeout(clickTimer);
     model.off('msg:custom', onMsg);
                  window.removeEventListener('gkv:background', onBackground);
