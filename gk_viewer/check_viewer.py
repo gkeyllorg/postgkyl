@@ -81,10 +81,13 @@
 19. (2026-12-02) zoom (part_zoom, on this data directory's newest run with drifts): the key the kernel gives a box
     zoomed into is each view's own for its box; --browser: drag a box on the poloidal plane, Shift-drag, click,
     double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
-20. (2026-12-04) labels: every chart's panels, alone and in pairs, titled as the chart shows them.
+20. (2026-12-04) labels: every chart's panels, alone and in pairs, titled as the chart shows them. zoom: a map drawn
+    in a box (the exports follow the page's zoom); --browser: the kernel draws the zoom (the static figure's note),
+    each view keeps its own. charts (--browser): a chart's zoom kept by the next chart, set aside while its axis is
+    titled otherwise, drawn by the downloads, reset by a double-click.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, browser,
-layout, liveplot, picks).
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, charts,
+browser, layout, liveplot, picks).
 Exit status: the number of failures.
 """
 import argparse
@@ -1051,6 +1054,16 @@ def _overlay(summ, other):
                 hist=(gv.dt_history(other), gv.integrated(other),
                       gv.field_energy(other)),
                 idx=idx)
+
+
+def figure_texts(fig):
+  """Every text of a matplotlib figure: its artists' (findobj) and its quiver keys' (which findobj does not reach)."""
+  from matplotlib.quiver import QuiverKey
+  from matplotlib.text import Text
+  return fig.findobj(Text) + [
+      a.text for ax in fig.axes
+      for a in ax.get_children() if isinstance(a, QuiverKey)
+  ]
 
 
 def part_labels():
@@ -4450,6 +4463,17 @@ async def _clicks(c, p, n):
   await asyncio.sleep(0.8)
 
 
+# the Static figure tab, and its note of the box the movie's poloidal plane is zoomed into (viewer_plots.zoom_note:
+# R0 R1 Z0 Z1 as written there, else null), the tab scrolled into view first (a lazy tab's content is drawn again
+# only there: elsewhere it keeps what it showed)
+STATIC_TAB = "__deep('[role=tab]').find(b => (b.textContent || '').trim() === 'Static figure')"
+ZOOM_NOTE = (
+    f"((() => {{ const t = {STATIC_TAB}; if (t) t.scrollIntoView({{block: 'start'}}); return null; }})() || "
+    "(() => { const m = (document.body.innerText + ' ' + __deep('*').filter(e => e.shadowRoot).map(e => "
+    "e.shadowRoot.textContent).join(' ')).match(/Zoomed as the movie's poloidal plane: R (\\S+) to (\\S+) m, Z "
+    "(\\S+) to (\\S+) m/); return m ? m.slice(1).join(' ') : null; })())")
+
+
 async def _drive_zoom(url, dbg, cell, shots):
   """The page's poloidal plane zoomed, panned, clicked and reset with real mouse events around cell (R, Z), a cell's
   centre: what the movie shows after each step (state) and the boxes the steps should give (want)."""
@@ -4557,9 +4581,13 @@ async def _drive_zoom(url, dbg, cell, shots):
     await c.press(f"{movie}.querySelector('.unzoom')")
     await asyncio.sleep(0.8)
     out['button'] = await state()
-    # zoomed again, then another view chosen in the sidebar: that view, not zoomed
+    # zoomed again: the kernel has the box (the Static figure tab's note says it, 12-04); then another view chosen in
+    # the sidebar: that view, not zoomed, no note; the first view again: its zoom again, the note again
     x, y, _ = await page(R, Z)
     await _drag(c, (x - 30, y - 20), (x + 30, y + 20))
+    out['zoom3'] = await state()
+    await c.press(STATIC_TAB)
+    out['note'] = await c.until(ZOOM_NOTE, 120)
     views = await c.strict(
         "[...__deep('select').find(e => [...e.options].some(x => x.textContent.trim() === 'whole domain'))"
         ".options].map(o => o.textContent.trim())")
@@ -4570,7 +4598,13 @@ async def _drive_zoom(url, dbg, cell, shots):
       await choose('whole domain', other)
       await rebuilt(before)
       out['view'] = await state()
+      out['view_note'] = await c.until(f'{ZOOM_NOTE} === null', 120)
       await canvas('other_view')
+      before = out['view']['render']
+      await choose(other, 'whole domain')
+      await rebuilt(before)
+      out['back'] = await state()
+      out['back_note'] = await c.until(ZOOM_NOTE, 120)
   return out
 
 
@@ -4582,7 +4616,9 @@ def part_zoom(chrome=None, shots=None):
   plot area, R and Z on one scale), the title's reset button out, no cell probed, arrows drawn with the kernel's key
   for that box; Shift-drag pans it by the drag; zoomed, a click on the cell still probes it; a new movie made by
   another choice in the sidebar keeps the zoom; a double-click shows the sidebar's view again, probing nothing; so
-  does the reset button; another view chosen in the sidebar is shown whole."""
+  does the reset button. 12-04: the kernel draws the zoom (the Static figure tab's note of the box); another view
+  chosen in the sidebar is shown whole, the static figure too; the first view chosen again shows its zoom again.
+  Headless: a map drawn in a box is that box, titled zoomed, its arrows' key the box's (key_speed)."""
   import movie_widget as mm
   import viewer_plots as vp
   lab, run = _drift_run()
@@ -4610,14 +4646,36 @@ def part_zoom(chrome=None, shots=None):
       and mm.drift_key(None, boxes['whole domain'])['key'] is None,
       f'the key the kernel gives a box zoomed into is each view\'s own for its box: {keys}; none without arrows'
   )
-  if chrome is None:
-    return
   # the middle cell of the block with the most cells
   b = max(range(run.nb),
           key=lambda k: np.prod(np.array(run.nodes[k].shape[:2]) - 1))
   nd = run.nodes[b]
   i, j = (nd.shape[0] - 1) // 2, (nd.shape[1] - 1) // 2
   cell = [float(v) for v in nd[i:i + 2, j:j + 2].reshape(-1, 2).mean(axis=0)]
+  # a map drawn in a box about it (12-04: the exports and the static figure, as the page zooms)
+  zb = (cell[0] - 0.1, cell[0] + 0.1, cell[1] - 0.15, cell[1] + 0.15)
+  fig = vp.map_figure(run,
+                      d['fr'],
+                      d['fr0'],
+                      d['qty_pick'].value,
+                      d['mode_pick'].value,
+                      zoom='whole domain',
+                      pal=d['pal'],
+                      box=zb,
+                      drifts=(layer, d['k']))
+  ax = next(a for a in fig.axes
+            if a.get_title(loc='left').startswith('poloidal plane'))
+  said = vp.speed_text(vp.key_speed(layer.shown, zb))
+  fig.canvas.draw()
+  texts = [t.get_text() for t in figure_texts(fig)]
+  check(
+      np.allclose(ax.get_xlim() + ax.get_ylim(), zb)
+      and ax.get_title(loc='left').endswith(', zoomed') and said in texts,
+      f'a map drawn in a box zoomed into: that box ({ax.get_xlim()}, {ax.get_ylim()} for {zb}), titled '
+      f'{ax.get_title(loc="left")!r}, its key the box\'s ({said!r})')
+  vp.plt.close(fig)
+  if chrome is None:
+    return
   with served(chrome, [w for k, v in launch.items()
                        for w in (f'--{k}', v)]) as (url, dbg):
     check(url is not None, 'the zoom: view.sh serves the page')
@@ -4666,12 +4724,156 @@ def part_zoom(chrome=None, shots=None):
   check((r.get('zoom2') or {}).get('zoomed') is True
         and bt.get('zoomed') is False and bt.get('box') == s0.get('box'),
         'the reset button shows the sidebar\'s view again')
-  v = r.get('view') or {}
+  z3 = r.get('zoom3') or {}
+  said = ' '.join(f'{v:.4g}'.replace('-', '−')
+                  for v in z3['box']) if z3.get('box') else None
+  check(
+      z3.get('zoomed') is True and r.get('note') == said,
+      f'the kernel draws the zoom: the Static figure tab says the box ({r.get("note")!r} for {said!r})'
+  )
+  v, back = r.get('view') or {}, r.get('back') or {}
   check(
       r.get('other') is not None and v.get('view') == r.get('other')
-      and v.get('zoomed') is False,
+      and v.get('zoomed') is False and r.get('view_note') is True,
       f'another view chosen in the sidebar ({r.get("other")!r}) is shown whole: {v.get("view")!r}, zoomed '
-      f'{v.get("zoomed")}')
+      f'{v.get("zoomed")}, the static figure too (no note)')
+  check(
+      back.get('view') == 'whole domain' and back.get('zoomed') is True
+      and back.get('box') == z3.get('box') and r.get('back_note') == said,
+      f'the first view chosen again: its zoom again ({back.get("box")}), the static figure\'s too '
+      f'({r.get("back_note")!r})')
+
+
+# ----------------------------------------------------------------------------- the charts' zoom on the page (12-04)
+CHART_EL = "__deep('.gkv-live').filter(e => e.dataset.chart === %s).slice(-1)[0]"
+# the sidebar's dropdown that has option `has`: option `take` chosen
+CHOOSE_OPTION = (
+    "((has, take) => { const s = __deep('select').find(e => [...e.options].some(x => x.textContent.trim() === has)); "
+    "const o = [...s.options].find(x => x.textContent.trim() === take); s.value = o.value; "
+    "s.dispatchEvent(new Event('change', {bubbles: true})); return true; })")
+
+
+async def _tab(c, tab):
+  """The tab named tab opened with real clicks, its lazy parts loaded (the page scrolled down through it)."""
+  expr = f"__deep('[role=tab]').find(b => (b.textContent || '').trim() === {json.dumps(tab)})"
+  for _ in range(10):
+    await c.press(expr)
+    await asyncio.sleep(1.5)
+    if await c.js(
+        f"(b => !!b && b.getAttribute('aria-selected') === 'true')({expr})"):
+      break
+  for _ in range(15):
+    await c.js("document.getElementById('App').scrollBy(0, 400)")
+    await asyncio.sleep(0.3)
+  await asyncio.sleep(4)
+
+
+async def _drive_charts(url, dbg):
+  """The midplane profiles' chart zoomed by a dragged box (real mouse events), the downloads then, the chart rebuilt
+  by sidebar choices (show; the profiles' x axis and back), a double-click."""
+  out = {}
+  el = CHART_EL % json.dumps('midplane_profiles')
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(
+        "__deep('.gkv-movie')[0] && +(__deep('.gkv-movie')[0].dataset.draws || 0) > 0",
+        600)
+    await _tab(c, 'Midplane profiles')  # (a lazy tab: drawn once scrolled to)
+    if not await c.until(f"{el} && {el}.dataset.zoomed !== undefined", 300):
+      return dict(out, error='no midplane profiles chart on the page')
+
+    async def zoomed():
+      return json.loads(await c.strict(f"{el}.dataset.zoomed || '{{}}'"))
+
+    async def rebuilt(n, has, take):
+      # a sidebar choice: the chart drawn again (kept in view: a lazy tab's content is drawn only there), its zoom
+      # restored
+      await c.strict(f"{CHOOSE_OPTION}({json.dumps(has)}, {json.dumps(take)})")
+      await c.until(
+          f"(e => {{ if (e) e.scrollIntoView({{block: 'center'}}); return !!e && +e.dataset.render > {n} && "
+          f"e.dataset.zoomed !== undefined; }})({el})", 300)
+      await asyncio.sleep(1.5)
+      return int(await c.strict(f"+{el}.dataset.render")), await zoomed()
+
+    async def middle(sub,
+                     f0=0.3,
+                     f1=0.6):  # page px at fractions of a subplot's plot area
+      await c.js(f"{el}.scrollIntoView({{block: 'center'}})")
+      await asyncio.sleep(0.6)
+      r = await c.strict(
+          f"(d => [d.x, d.y, d.width, d.height])({el}.querySelector('.nsewdrag[data-subplot=\"{sub}\"]')"
+          ".getBoundingClientRect())")
+      return (r[0] + f0 * r[2], r[1] + f0 * r[3]), (r[0] + f1 * r[2],
+                                                    r[1] + f1 * r[3])
+
+    p0, p1 = await middle('x3y3')
+    await _drag(c, p0, p1)
+    await asyncio.sleep(1)
+    out['zoomed'] = await zoomed()
+    key = await c.strict(
+        "Object.keys(window.__gkvSlides).filter(k => k.includes('midplane_profiles')).slice(-1)[0]"
+    )
+    k = json.dumps(key)
+    out['full'] = await c.strict(
+        f"(async () => (await window.__gkvSlides[{k}]('full', true)).layout.xaxis3.range)()"
+    )
+    await c.strict(f"window.__gkvPicks[{k}].set(['x3'])")
+    out['picked'] = await c.strict(
+        f"(async () => (await window.__gkvPicks[{k}].figure('half')).layout.xaxis.range)()"
+    )
+    await c.strict(f"window.__gkvPicks[{k}].set([])")
+    n = int(await c.strict(f"+{el}.dataset.render"))
+    n, out['show'] = await rebuilt(n, 'change since the first frame', 'value')
+    n, out['x_R'] = await rebuilt(n, 'distance from the separatrix', 'R')
+    n, out['x_back'] = await rebuilt(n, 'R', 'distance from the separatrix')
+    p0, _ = await middle('x3y3', 0.5)
+    await _clicks(c, p0, 2)
+    await asyncio.sleep(1)
+    out['reset'] = await zoomed()
+    n, out['after'] = await rebuilt(n, 'value', 'change since the first frame')
+  return out
+
+
+def part_charts(chrome, shots=None):
+  """The tabs' charts on the page (2026-12-04), on this data directory's newest run: a box dragged on a panel of the
+  midplane profiles (real mouse events) zooms it; the downloads draw that zoom (the whole chart for a slide, the
+  panel ticked); a new chart made by another choice of show keeps it; one whose x axis is titled otherwise (R) sets
+  that axis's zoom aside, the distance again brings it back; a double-click goes back to the kernel's ranges and the
+  next chart keeps none."""
+  del shots
+  with served(chrome, ['--tab', 'Midplane profiles']) as (url, dbg):
+    check(url is not None, 'the charts: view.sh serves the page')
+    if url is None:
+      return
+    try:
+      r = asyncio.run(_drive_charts(url, dbg))
+    except RuntimeError as e:  # (strict: what failed in the page)
+      r = dict(error=str(e))
+  check(not r.get('error'), f'the charts: the page driven ({r.get("error")})')
+  z = r.get('zoomed') or {}
+  x3 = z.get('xaxis3')
+  check(
+      x3 is not None and 'yaxis3' in z,
+      f'a box dragged on a panel of the midplane profiles zooms its axes: {sorted(z)}'
+  )
+  near = lambda a, b: a is not None and b is not None and np.allclose(
+      a, b)  # noqa: E731
+  check(
+      near(r.get('full'), x3) and near(r.get('picked'), x3),
+      f'the downloads draw the zoom: the slide {r.get("full")}, the ticked panel {r.get("picked")} for {x3}'
+  )
+  check(
+      r.get('show') == z,
+      f'a new chart (another show) keeps it: {r.get("show")}')
+  check(
+      'xaxis3' not in (r.get('x_R') or {}) and r.get('x_back') == z,
+      f'the profiles\' x axis as R: that axis\'s zoom set aside ({sorted(r.get("x_R") or {})}); the distance '
+      f'again: back ({r.get("x_back") == z})')
+  check(
+      r.get('reset') == {} and r.get('after') == {},
+      f'a double-click: the kernel\'s ranges ({r.get("reset")}), and the next chart\'s ({r.get("after")})'
+  )
 
 
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
@@ -5655,6 +5857,7 @@ if __name__ == '__main__':
       'sidebar': lambda: part_sidebar(a.browser, a.shots),
       'drifts': lambda: part_drifts(a.browser, a.shots),
       'zoom': lambda: part_zoom(a.browser, a.shots),
+      'charts': lambda: a.browser and part_charts(a.browser, a.shots),
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),

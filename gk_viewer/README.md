@@ -622,8 +622,8 @@ asks for it once a zoom or a pan ends (`Movie._page_asks`, `movie_widget.drift_k
 **What keeps it.** A new movie made by a change in the sidebar (another quantity, *show*, colour scale, the frames
 played) keeps the zoom, kept in this tab's sessionStorage as the player's options are: for the same view, with the same
 box (`gkv-rz-zoom`). Another view chosen in the sidebar, the half domain shown whole or another simulation's geometry
-show the view whole. The zoom is the page's alone: the static figure, the figure export and the MP4 draw the sidebar's
-view.
+show the view whole. The zoom was the page's alone: the static figure, the figure export and the MP4 drew the sidebar's
+view. Since 2026-12-04 each view keeps its own zoom and the kernel draws it (below).
 
 Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of 11, on run E with E×B arrows:
 - the key the kernel gives a box is each view's own key for that view's box, and none without arrows;
@@ -634,14 +634,30 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
 - a double-click shows the sidebar's view again and probes nothing; so does the reset button;
 - another view chosen in the sidebar is shown whole.
 
-## Axis titles in downloads (2026-12-04)
+## Axis titles in downloads, zooms that stay (2026-12-04)
 - **Axis titles in every download.** A download of some panels (the ticked ones, or the panel pointed at for a
   half-width slide) titles each axis as the chart shows it (`viewer_plots.axis_titles`). An x axis the chart shares
   down a column takes the title and tick labels of the one at the column's foot. A y title the chart gives a row once
   goes on the row's first panel. Before, a panel from the top of a column came without its x title and tick labels,
   and a panel from the right of a row without its y title.
+- **A chart's zoom is kept.** A zoom or pan on a chart's axes is kept for the next chart of the same kind, until a
+  double-click or plotly's reset button. That covers a sidebar change, a frame chosen and a reload: the tab's
+  sessionStorage (`gkv-chart-zoom`) keeps it by chart, axis, the axis's title and its type. An axis whose title
+  changes shows the kernel's range, and gets its zoom back when its title comes back (the profiles' x axis switched
+  to R and back). All three downloads draw the zoom, ticked panels too.
+- **The poloidal zoom, per view and in the exports.** Each view of the sidebar keeps its own zoom (`gkv-rz-zoom`).
+  Another view is shown whole; choose the first one again and its zoom is back. The page tells the kernel the zoom
+  (`Movie.rz_zoom`). The static figure, the figure export, the MP4 and the diffusivity maps then draw that box,
+  titled *zoomed*, with the arrows' key for the box. The static figure and the movie export also state the box
+  (`viewer_plots.zoom_note`).
 
-New check (`check_viewer.py`):
+New checks (`check_viewer.py`; zoom and charts in the browser: `--browser <chrome-headless-shell>`):
+- `zoom`: a map drawn in a box shows that box, titled zoomed, with the box's key; the kernel draws the page's zoom
+  (the Static figure tab's note); another view is shown whole and has no note; the first view chosen again shows its
+  zoom and the note again.
+- `charts` (new): a box dragged on a midplane-profiles panel zooms it. The full slide and the ticked panel draw that
+  zoom. The next chart keeps it; x as R sets the x zoom aside, and the distance again brings it back. A double-click
+  resets it, and the next chart has none.
 - `labels`: every chart's panels, alone and in pairs, titled as the chart shows them.
 
 ## Run it anywhere: a mirror (2026-11-13)

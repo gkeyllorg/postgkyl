@@ -402,14 +402,17 @@ class Movie(anywidget.AnyWidget):
     click picked; a click on the space-time strip also moves to that time), background (background_ref: the device
     picture BackgroundLoader put into the page and where it goes; {} for none), layers (layer_kinds: what the poloidal
     plane draws: 'quantity', the cells, and the kinds of data['lines']), drifts (drift_view: the drift arrows on
-    the poloidal plane, their sum; {} for none: set with show_drifts). run: the run, whose drifts' arrays the page asks
-    for (_page_asks), as it asks for the key of a box it zoomed into."""
+    the poloidal plane, their sum; {} for none: set with show_drifts), rz_zoom (the page's: the box the poloidal
+    plane is zoomed into, {'view': the sidebar's view, 'box': [R0, R1, Z0, Z1] in metres}; {} for none: the exports
+    draw it). run: the run, whose drifts' arrays the page asks for (_page_asks), as it asks for the key of a box it
+    zoomed into."""
   data = traitlets.Dict().tag(sync=True)
   look = traitlets.Dict().tag(sync=True)
   zoom = traitlets.Unicode('whole domain').tag(sync=True)
   background = traitlets.Dict({}).tag(sync=True)
   layers = traitlets.List(layer_kinds(vp.Layers())).tag(sync=True)
   drifts = traitlets.Dict({}).tag(sync=True)
+  rz_zoom = traitlets.Dict({}).tag(sync=True)
   # the frame shown; None: no frame (the empty run)
   frame = traitlets.Int(0, allow_none=True).tag(sync=True)
   probe = traitlets.Int(-1).tag(
@@ -527,18 +530,34 @@ function render({ model, el }) {
   let pos = Math.max(0, D.frames.indexOf(model.get('frame'))); if (D.frames.indexOf(model.get('frame')) < 0) pos = n - 1;
   let playing = false, raf = 0, last = 0, ring = 0, lastSent = null;
   // the poloidal plane zoomed on the page (a box dragged on it, then panned): zbox, its [R0, R1, Z0, Z1] in metres; null:
-  // the box of the view chosen in the sidebar. It outlives the player as the options do, for the same view of the
-  // same box (another quantity, the same run's frames: a sidebar change makes a new movie); another view or box drops it
+  // the box of the view chosen in the sidebar. Each view keeps its own zoom until it is reset (a double-click, the
+  // reset button): it outlives the player as the options do (a sidebar change makes a new movie: another quantity,
+  // show, colour scale, frames, blocks, the half domain shown whole, another run) and another view chosen and then this
+  // one again, while its box still overlaps the view's box. Kept in this tab's sessionStorage, by view; the kernel is
+  // told the one shown (model 'rz_zoom'), so the static figure and the exports draw the same box
   const ZOOM = 'gkv-rz-zoom', viewBox = () => D.boxes[model.get('zoom')] || D.boxes['whole domain'] || null;
+  const overlaps = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+  const kept = () => {   // view -> its zoomed box
+    try { const z = JSON.parse(sessionStorage.getItem(ZOOM) || '{}'); return (z && z.views) || {}; }
+    catch (e) { return {}; }   // none kept, or no storage here: the views' boxes
+  };
   let zbox = null, band = null;   // band: the box being dragged, [x0, y0, x1, y1] in CSS px; null: none
-  try {
-    const z = JSON.parse(sessionStorage.getItem(ZOOM) || '{}'), base = viewBox();
-    if (z.box && base && z.view === model.get('zoom') && JSON.stringify(z.base) === JSON.stringify(base)) zbox = z.box;
-  } catch (e) { /* none kept, or no storage here: the view's box */ }
+  function keptZoom() {   // the chosen view's kept zoom, if its box still overlaps the view's
+    const b = kept()[model.get('zoom')], base = viewBox();
+    return b && b.length === 4 && base && overlaps(b, base) ? b : null;
+  }
+  zbox = keptZoom();
+  function tellZoom() {   // the kernel's copy (Movie.rz_zoom), when it differs
+    const v = zbox ? { view: model.get('zoom'), box: zbox } : {};
+    if (JSON.stringify(model.get('rz_zoom') || {}) !== JSON.stringify(v)) { model.set('rz_zoom', v); model.save_changes(); }
+  }
   const keepZoom = () => {
     try {
-      sessionStorage.setItem(ZOOM, JSON.stringify(zbox ? { view: model.get('zoom'), base: viewBox(), box: zbox } : {}));
+      const v = kept();
+      if (zbox) v[model.get('zoom')] = zbox; else delete v[model.get('zoom')];
+      sessionStorage.setItem(ZOOM, JSON.stringify({ views: v }));
     } catch (e) { /* no storage here: the next movie shows the view's box */ }
+    tellZoom();
   };
   // the drift arrows (model 'drifts', movie_widget.drift_view): the drifts summed, by tag, and each drift's arrays
   // (DT, kept for this movie: per frame played, every cell's (v_R, v_Z)), asked of the kernel once (drift_part)
@@ -570,7 +589,7 @@ function render({ model, el }) {
     if (!playing) draw();
   }
   model.on('msg:custom', onMsg);
-  readDrifts(); askKey();
+  readDrifts(); askKey(); tellZoom();
 
   el.classList.add('gkv-movie'); el.tabIndex = 0;
   el.innerHTML = `<div class="bar-slot"><div class="bar">
@@ -1208,7 +1227,8 @@ function render({ model, el }) {
   });
   model.on('change:frame', () => { if (playing) return; const j = D.frames.indexOf(model.get('frame'));
     if (j >= 0 && j !== Math.floor(pos + 1e-9)) { pos = j; draw(); } });
-  model.on('change:zoom', () => setZoom(null));   // another view chosen in the sidebar: that view, not zoomed
+  // another view chosen in the sidebar (this movie's trait; the notebook makes a new movie for it): its kept zoom, if any
+  model.on('change:zoom', () => { zbox = keptZoom(); zkey = null; tellZoom(); askKey(); buildRZ(); if (!playing) draw(); });
   model.on('change:background', () => { if (!playing) draw(); });
   model.on('change:layers', () => { if (!playing) draw(); });
   model.on('change:drifts', () => { readDrifts(); zkey = null; askKey(); if (!playing) draw(); });
@@ -1369,10 +1389,17 @@ class LivePlot(anywidget.AnyWidget):
     the same image as a data URL; (size, true): the figure drawn). panels: the chart's subplots (viewer_plots.
     subplot_refs; none for a single plot), each with a box to tick: with any ticked, the buttons download those panels
     as a chart of their own, laid out by the kernel when the boxes change (_picked; source and pal: the chart and its
-    look, kept for it; window.__gkvPicks[name]: set(refs), figure(size), image(size), for the checks)."""
+    look, kept for it; window.__gkvPicks[name]: set(refs), figure(size), image(size), for the checks). The zoom: an
+    axis zoomed or panned on the page keeps its range in a new chart of the same kind (chart: its kind, e.g.
+    'midplane_profiles') whose axis is titled the same (titles: viewer_plots.axis_titles), until reset (a
+    double-click, plotly's reset button); kept in this tab's sessionStorage ('gkv-chart-zoom'), so a sidebar change, a
+    frame chosen or a reload keep it. The downloads draw it, a slide's and the ticked panels' too (their specs' axes:
+    their axes' keys -> the chart's)."""
   fig = traitlets.Dict().tag(sync=True)
   slides = traitlets.Dict().tag(sync=True)
   name = traitlets.Unicode('chart').tag(sync=True)
+  chart = traitlets.Unicode('').tag(sync=True)
+  titles = traitlets.Dict({}).tag(sync=True)
   live = traitlets.Dict().tag(sync=True)
   frame = traitlets.Int(-1).tag(sync=True)
   panels = traitlets.List().tag(sync=True)
@@ -1486,10 +1513,14 @@ function merge(a, b) {
   return a;
 }
 function slideFigure(gd, spec) {
-  // spec.indices / spec.shapes: the page's traces and shapes it draws (a whole chart, or one subplot of it)
+  // spec.indices / spec.shapes: the page's traces and shapes it draws (a whole chart, or one subplot of it); spec.axes:
+  // its axes -> the page's, whose zoom it takes (gd.__gkvZoomed: the axes zoomed or panned on the page)
   const data = spec.indices.map((i, k) => merge(structuredClone(gd.data[i]), spec.traces[k] || {}));
   const layout = Object.assign(structuredClone(spec.layout), { width: spec.width, height: spec.height });
   (layout.shapes || []).forEach((s, k) => { const c = (gd.layout.shapes || [])[spec.shapes[k]]; if (c) for (const q of ['x0', 'x1', 'y0', 'y1']) s[q] = c[q]; });
+  const z = gd.__gkvZoomed ? gd.__gkvZoomed() : {};
+  for (const [k, pk] of Object.entries(spec.axes || {}))
+    if (z[pk]) layout[k] = Object.assign(layout[k] || {}, { range: z[pk].slice(), autorange: false });
   return { data, layout };
 }
 function pick(spec, gd) {   // a half-width spec of several subplots: the one last pointed at
@@ -1608,7 +1639,8 @@ function picker(model, div, wrap) {
 async function render({ model, el }) {
   // marimo renders a re-run cell's chart into the same element: the earlier one goes first
   if (el.__gkvDone) el.__gkvDone();
-  for (const k of ['frame', 'updates', 'path', 'ms', 'error']) delete el.dataset[k];
+  for (const k of ['frame', 'updates', 'path', 'ms', 'error', 'zoomed']) delete el.dataset[k];
+  el.dataset.render = window.__gkvLives = (window.__gkvLives || 0) + 1;   // for the checks: this render's number
   el.classList.add('gkv-live');
   const wrap = document.createElement('div'), div = document.createElement('div'), note = document.createElement('div');
   wrap.className = 'gkv-wrap';
@@ -1689,9 +1721,48 @@ async function render({ model, el }) {
     finally { busy = false; if (want !== null && want !== shown) schedule(); }
   }
   const sl = model.get('slides') || {};
+  // each axis's range as the kernel drew it (plotly takes Fg.layout itself and changes it as the page zooms): an axis
+  // with a range of its own is zoomed while its range differs; one plotly ranges itself, while it does not
+  const AXES = Object.keys(Fg.layout).filter(k => /^[xy]axis\d*$/.test(k));
+  const BASE = Object.fromEntries(AXES.map(k => { const a = Fg.layout[k] || {};
+    return [k, Array.isArray(a.range) && a.autorange !== true ? a.range.slice() : null]; }));
+  div.__gkvZoomed = () => {   // the page's zoomed or panned axes: layout key -> range
+    const out = {};
+    for (const k of AXES) {
+      const a = div.layout[k], b = BASE[k];
+      if (!a || !Array.isArray(a.range)) continue;
+      const moved = b ? Math.abs(a.range[0] - b[0]) + Math.abs(a.range[1] - b[1]) > 1e-9 * (Math.abs(b[1] - b[0]) || 1)
+                      : a.autorange === false;
+      if (moved) out[k] = a.range.slice();
+    }
+    return out;
+  };
   await Plotly.newPlot(div, Fg.data, Fg.layout, { responsive: true, displaylogo: false,
                                                    modeBarButtonsToAdd: exportButtons(model, div, picks),
                                                    modeBarButtonsToRemove: sl.page ? ['toImage'] : [] });
+  // the zoom kept for this kind of chart (sessionStorage, by axis, its title and type): set again after the first
+  // drawing, so that a double-click still goes back to the kernel's ranges
+  const ZOOMS = 'gkv-chart-zoom', kind = model.get('chart') || model.get('name'), titles = model.get('titles') || {};
+  el.dataset.chart = kind;   // for the checks
+  const ident = k => `${k}|${titles[k] || ''}|${(div._fullLayout[k] || {}).type || ''}`;
+  const keptZooms = () => { try { return JSON.parse(sessionStorage.getItem(ZOOMS) || '{}') || {}; } catch (e) { return {}; } };
+  const saveZoom = () => {
+    try {
+      const all = keptZooms(), mine = all[kind] || {}, z = div.__gkvZoomed();
+      for (const k of AXES) { if (z[k]) mine[ident(k)] = z[k]; else delete mine[ident(k)]; }
+      all[kind] = mine;
+      sessionStorage.setItem(ZOOMS, JSON.stringify(all));
+    } catch (e) { /* no storage here: the next chart shows the kernel's ranges */ }
+    el.dataset.zoomed = JSON.stringify(div.__gkvZoomed());   // for the checks
+  };
+  {
+    const mine = keptZooms()[kind] || {}, want = {};
+    for (const k of AXES) { const r = mine[ident(k)]; if (Array.isArray(r) && r.length === 2) { want[`${k}.range`] = r; want[`${k}.autorange`] = false; } }
+    if (Object.keys(want).length) { try { await within(Plotly.relayout(div, want), 3000); } catch (e) { el.dataset.error = String((e && e.message) || e); } }
+  }
+  if (gone) return done;
+  div.on('plotly_relayout', saveZoom);
+  el.dataset.zoomed = JSON.stringify(div.__gkvZoomed());
   // the subplot last pointed at (hover or click): what a half-width download takes
   const point = ev => { const p = ev && ev.points && ev.points[0]; if (p) div.__gkvPanel = p.data.xaxis || 'x'; };
   div.on('plotly_hover', point);
@@ -1753,11 +1824,11 @@ export default { render };
 """
 
 
-def live_plot(fig, summ, frame, frames=None, pal=None, name='chart'):
+def live_plot(fig, summ, frame, frames=None, pal=None, name='chart', chart=''):
   """A LivePlot of a plotly figure built by viewer_plots: its tagged parts follow the movie in the page (the y
     axes they move on fixed to their span over frames, the movie's: viewer_plots.live_spec, on a copy of fig), and it
     downloads as shown or for a slide, whole or the panels ticked (pal: its look, none: plotly's own camera only;
-    name: the files' stem)."""
+    name: the files' stem; chart: its kind, whose zoom a new chart of it keeps: none, name's)."""
   import json
   import plotly.graph_objects as go
   fig = go.Figure(fig)
@@ -1772,6 +1843,8 @@ def live_plot(fig, summ, frame, frames=None, pal=None, name='chart'):
                   frame=-1 if frame is None else int(frame),
                   slides=slides,
                   name=name,
+                  chart=chart or name,
+                  titles=vp.axis_titles(fig),
                   panels=refs if slides and len(refs) > 1 else [],
                   source=fig,
                   pal=pal)

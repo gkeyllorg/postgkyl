@@ -766,6 +766,25 @@ def _(boot, frames, gv, mo, prefs, run):
 
 
 @app.cell
+def _(mo):
+  # the poloidal plane's zoom on the page, as the movie reports it (Movie.rz_zoom: {'view', 'box'}; {} none). No inputs:
+  # it outlives another run or simulation, as the page's zoom does (kept by view in the tab's sessionStorage)
+  get_rz, set_rz = mo.state({})
+  rz_seen = {'zoom': {}}
+  return get_rz, rz_seen, set_rz
+
+
+@app.cell
+def _(get_rz, zoom_pick):
+  # the box [R0, R1, Z0, Z1] the page shows the sidebar's view zoomed into, which the static figure, the figure export,
+  # the movie export and the diffusivity map draw too (None: the view's own box)
+  _z = get_rz()
+  rz_box = tuple(_z['box']) if _z.get('box') and _z.get(
+      'view') == zoom_pick.value else None
+  return (rz_box, )
+
+
+@app.cell
 def _(frames, get_k, mo, set_k):
   # no frames (the empty run): the slider in its place, idle (a slider needs a step: 0, never read)
   frame_pick = mo.ui.slider(steps=frames or [0],
@@ -1139,14 +1158,18 @@ def _(drift_layer, movie, movie_frames):
 
 
 @app.cell
-def _(movie, now, set_k, set_probe):
-  # the page wrote its frame (playback paused, a scrub or a step) or picked a cell: the notebook follows
+def _(movie, now, rz_seen, set_k, set_probe, set_rz):
+  # the page wrote its frame (playback paused, a scrub or a step), picked a cell or zoomed the poloidal plane: the
+  # notebook follows
   if movie.widget.frame != now['k'] and movie.widget.frame in movie.widget.data[
       'frames']:
     set_k(movie.widget.frame)
   if movie.widget.probe != now['probe']:
     now['probe'] = movie.widget.probe
     set_probe(movie.widget.probe)
+  if (movie.widget.rz_zoom or {}) != rz_seen['zoom']:
+    rz_seen['zoom'] = dict(movie.widget.rz_zoom or {})
+    set_rz(rz_seen['zoom'])
   return
 
 
@@ -1312,6 +1335,7 @@ def _(
     pal,
     qty_pick,
     run,
+    rz_box,
     scale_pick,
     summ,
     vp,
@@ -1320,7 +1344,7 @@ def _(
 
   def static_figure(title='', slide=None):
     """The map of the shown frame as a matplotlib figure (the Static figure tab, the figure export; slide: laid
-        out for a slide, viewer_plots.SLIDE_SIZES)."""
+        out for a slide, viewer_plots.SLIDE_SIZES), in the sidebar's view as the page shows it (zoomed: rz_box)."""
     _whole = scale_pick.value == 'whole run'
     return vp.map_figure(run,
                          fr,
@@ -1335,6 +1359,7 @@ def _(
                          fr_prev=fr_prev,
                          title=title,
                          blocks=blocks,
+                         box=rz_box,
                          slide=slide,
                          background=bg_shown,
                          mirror=mirror_on,
@@ -1474,6 +1499,7 @@ def _(
     pal,
     qty_pick,
     run,
+    rz_box,
     summ,
     traceback,
     vp,
@@ -1482,7 +1508,8 @@ def _(
   movie_msg = mo.md(
       f'_{len(movie_frames)} frames (the sidebar\'s movie frames), {movie_fps.value} frames/s: '
       f'{len(movie_frames) / max(movie_fps.value, 1):.1f} s; about '
-      f'{0.3 * len(movie_frames):.0f} s to render._')
+      f'{0.3 * len(movie_frames):.0f} s to render._' +
+      ('' if rz_box is None else f' _{vp.zoom_note(rz_box)}_'))
   if make_movie_btn.value:
     _slide = None if export_size.value == 'page' else export_size.value
     _path = out_path(
@@ -1505,6 +1532,7 @@ def _(
           _path,
           fps=int(movie_fps.value),
           blocks=blocks,
+          box=rz_box,
           slide=_slide,
           background=bg_shown,
           mirror=mirror_on,
@@ -1581,6 +1609,7 @@ def _(
     qty_pick,
     ro,
     run,
+    rz_box,
     save_fig_btn,
     save_view_btn,
     scale_pick,
@@ -1630,8 +1659,9 @@ def _(
 
   def _live(fig, chart):
     # a chart that follows the movie in the page (its profiles, target curves and time cursors), the kernel idle;
-    # its y axes span the movie's frames; its toolbar downloads it for a slide (<run>_<chart>_frame<k>_slide_*.png).
-    # Its curves: those the sidebar's switches show (viewer_plots.shown_curves), the slides too; none, a note
+    # its y axes span the movie's frames; its toolbar downloads it for a slide (<run>_<chart>_frame<k>_slide_*.png);
+    # a zoom on it is kept by the next chart of its kind (chart). Its curves: those the sidebar's switches show
+    # (viewer_plots.shown_curves), the slides too; none, a note
     _shown = vp.shown_curves(fig, curves_shown)
     if _shown is None:
       return mo.callout(mo.md(
@@ -1640,7 +1670,7 @@ def _(
                         kind='neutral')
     _name = f"{run.sim.replace(' ', '').lower()}_{run.name}_{chart}_frame{k}"
     return mo.ui.anywidget(
-        mm.live_plot(_shown, live_summ, k, movie_frames, pal, _name))
+        mm.live_plot(_shown, live_summ, k, movie_frames, pal, _name, chart))
 
   def _fetch():
     # the Fetch button where the shot has no Flux copy yet (no data, the workflow's copy without beam power, or a
@@ -2011,6 +2041,7 @@ def _(
                                   zoom_pick.value,
                                   pal=pal,
                                   blocks=blocks,
+                                  box=rz_box,
                                   species=_s,
                                   background=bg_shown,
                                   mirror=mirror_on,
@@ -2046,7 +2077,9 @@ def _(
     vp.plt.close(_fig)
     return mo.vstack([
         scale_pick,
-        mo.md('<small>Click the figure for its pgkyl command.</small>'), _out
+        mo.md('<small>Click the figure for its pgkyl command.' +
+              ('' if rz_box is None else ' ' + vp.zoom_note(rz_box)) +
+              '</small>'), _out
     ])
 
   def _run():

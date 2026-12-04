@@ -1172,11 +1172,13 @@ def arrow_anchors(run, shown, box, step):
   return pts[keep], owner[keep]
 
 
-def _draw_drifts(ax, fig, run, layer, k, shown, zoom, pal, lw, fs, y_note):
+def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
+                 y_note):
   """The drift arrows on the poloidal plane ax (its limits and aspect set) in the view zoom, at frame k: from
-    arrow_anchors arrow_spacing apart (by the drawn cells' area in the view), its key length per the view's key speed,
-    capped at DRIFT_CAP key arrows; the key in the upper right, the label in the lower left at y_note (axes fraction).
-    None where the layer has no frame k."""
+    arrow_anchors arrow_spacing apart (by the drawn cells' area in the view), its key length per the view's key speed
+    (zbox: a box zoomed into on the page, its own key, key_speed, as the page's), capped at DRIFT_CAP key arrows; the
+    key in the upper right, the label in the lower left at y_note (axes fraction). None where the layer has no
+    frame k."""
   v = layer.cells.at(k)
   if v is None:
     return
@@ -1192,7 +1194,8 @@ def _draw_drifts(ax, fig, run, layer, k, shown, zoom, pal, lw, fs, y_note):
   vec = v[cell].astype(float)
   ok = np.isfinite(vec).all(axis=1)
   pts, vec = pts[ok], vec[ok]
-  speed = layer.speed(zoom)
+  speed = (None if zbox is None else key_speed(layer.shown,
+                                               zbox)) or layer.speed(zoom)
   unit = key_px / px / speed  # metres of arrow per m/s
   sp = np.hypot(*vec.T)
   vec = vec * (np.minimum(sp, DRIFT_CAP * speed) /
@@ -1314,6 +1317,14 @@ def zoom_boxes(run, blocks=None, mirror=False):
   return out
 
 
+def zoom_note(box):
+  """What a figure drawn in a box the page's poloidal plane is zoomed into says of it (box: R0, R1, Z0, Z1)."""
+  r0, r1, z0, z1 = (f'{v:.4g}'.replace('-', '−') for v in box)
+  return (
+      f'Zoomed as the movie\'s poloidal plane: R {r0} to {r1} m, Z {z0} to {z1} m (a double-click on the plane, '
+      'or its reset zoom button: the view chosen in the sidebar).')
+
+
 def map_figure(run,
                fr,
                fr0,
@@ -1333,7 +1344,8 @@ def map_figure(run,
                background=None,
                mirror=False,
                layers=Layers(),
-               drifts=None):
+               drifts=None,
+               box=None):
   """Poloidal plane (true R-Z, wall, separatrix) + every cell unrolled; x = cells with n <= 0 (any species).
     scale: a fixed_scale() dict (one colour scale over a movie's frames), else colour_norm's. blocks: draw only these
     (None: all; the colour scale and the 'whole domain' view are theirs). vals: block -> values to draw instead of the
@@ -1342,7 +1354,8 @@ def map_figure(run,
     background: device_background(), drawn behind the cells on the poloidal plane (None: none). mirror: a half
     domain drawn whole on the poloidal plane, its mirror image across Z = 0 too (z_signs; the strips stay one half).
     layers: what the poloidal plane draws (Layers; mirrored with its cells). drifts: (DriftLayer, frame k), drift
-    arrows on the poloidal plane at frame k (on the simulated half alone), or None."""
+    arrows on the poloidal plane at frame k (on the simulated half alone), or None. box: (R0, R1, Z0, Z1), a box the
+    page's poloidal plane is zoomed into, shown in place of the view zoom's box (None: the view's)."""
   shown = shown_blocks(run, blocks)
   sel = None if len(shown) == run.nb else set(shown)
   if vals is None:
@@ -1501,13 +1514,17 @@ def map_figure(run,
                  zorder=5,
                  path_effects=halo)
     boxes = zoom_boxes(run, sel, mirror)
-    box = boxes.get(zoom, boxes['whole domain'])
-    if box is not None:  # None: nothing drawn (the empty run), the axes left as they are
-      ax.set_xlim(box[0], box[1])
-      ax.set_ylim(box[2], box[3])
+    shown_box = boxes.get(zoom, boxes['whole domain'])
+    zoomed = box is not None and shown_box is not None
+    if zoomed:
+      shown_box = tuple(box)
+    if shown_box is not None:  # None: nothing drawn (the empty run), the axes left as they are
+      ax.set_xlim(shown_box[0], shown_box[1])
+      ax.set_ylim(shown_box[2], shown_box[3])
     ax.set_aspect('equal')
     if drifts is not None:  # after the limits: the arrows are thinned and sized in the view's pixels
-      _draw_drifts(ax, fig, run, *drifts, shown, zoom, pal, lw, fs,
+      _draw_drifts(ax, fig, run, *drifts, shown, zoom,
+                   shown_box if zoomed else None, pal, lw, fs,
                    0.05 if layers.grid and not edges['curved'] else 0.01)
     # few, short tick labels: a zoomed view's 0.0025 m steps ('−0.0075') ran into each other and pushed the Z
     # label off the figure
@@ -1521,6 +1538,7 @@ def map_figure(run,
     ax.set_ylabel('Z (m)', labelpad=1)
     ax.set_title('poloidal plane' +
                  ('' if zoom == 'whole domain' else f': {zoom}') +
+                 (', zoomed' if zoomed else '') +
                  ('' if sel is None else f' (blocks {block_list(shown)})'),
                  loc='left',
                  fontfamily=title_font)
@@ -2548,8 +2566,9 @@ def selection_spec(fig, refs, pal, name):
 
 
 def _size_spec(f, idx, sidx, axes, size, pal, file):
-  """The download of a chart f (on the page: its traces idx, shapes sidx and axes, its axes' layout keys -> the page's)
-    for a size of EXPORT_NAMES: f as it is ('page') or laid out for a slide (slide_figure)."""
+  """The download of a chart f (on the page: its traces idx, shapes sidx and axes, its axes' layout keys -> the
+    page's, whose zoom it takes) for a size of EXPORT_NAMES: f as it is ('page') or laid out for a slide
+    (slide_figure)."""
   if size == 'page':
     return dict(_spec(f, idx, sidx, axes, file, PAGE_DPI),
                 label=EXPORT_NAMES[size])
@@ -4364,9 +4383,10 @@ def diffusivity_map(run,
                     species=None,
                     background=None,
                     mirror=False,
-                    layers=Layers()):
+                    layers=Layers(),
+                    box=None):
   """The diffusivity of every cell (its cell average) on the poloidal plane and the unrolled strips (map_figure;
-  background, mirror, layers: its)."""
+  background, mirror, layers, box: its)."""
   s = species or next(iter(Dinfo['species']))
   cells = Dinfo['species'][s]['cells']
   V = np.concatenate([cells[b].ravel() for b in shown_blocks(run, blocks)])
@@ -4388,7 +4408,8 @@ def diffusivity_map(run,
                     vals=cells,
                     background=background,
                     mirror=mirror,
-                    layers=layers)
+                    layers=layers,
+                    box=box)
 
 
 PROBE_ROWS = [('n', r'$n$ ($10^{19}\,\mathrm{m^{-3}}$)'), ('T', '$T$ (eV)'),
@@ -4577,10 +4598,11 @@ def render_movie(run,
                  background=None,
                  mirror=False,
                  layers=Layers(),
-                 drifts=None):
+                 drifts=None,
+                 box=None):
   """An MP4 of the map over the given frame numbers, one colour scale for all of them, the time and frame on each.
     H.264 from imageio-ffmpeg's ffmpeg (the system ffmpeg has no H.264 encoder). progress(iterable, total) wraps the
-    loop. slide, background, mirror, layers: map_figure's (frames drawn at 110 dpi x 1.5 for a slide). drifts: a
+    loop. slide, background, mirror, layers, box: map_figure's (frames drawn at 110 dpi x 1.5 for a slide). drifts: a
     DriftLayer (one key for every frame), or None. Returns the path."""
   import imageio_ffmpeg
   allf = [int(k) for k in summ['frames']]
@@ -4623,7 +4645,8 @@ def render_movie(run,
           background=background,
           mirror=mirror,
           layers=layers,
-          drifts=None if drifts is None else (drifts, k))
+          drifts=None if drifts is None else (drifts, k),
+          box=box)
       if slide:
         fig.set_dpi(165)  # 1980 px across a full-width slide
       fig.canvas.draw()
