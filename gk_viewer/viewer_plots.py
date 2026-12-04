@@ -1172,13 +1172,20 @@ def arrow_anchors(run, shown, box, step):
   return pts[keep], owner[keep]
 
 
+def _halo(pal, lw):
+  """A stroke of the surface colour round a mark or a text (lw: the line widths' scale), so it reads on light and dark
+    cells and over the wall."""
+  return [patheffects.withStroke(linewidth=lw(2.4), foreground=pal.surf)]
+
+
 def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
                  y_note):
   """The drift arrows on the poloidal plane ax (its limits and aspect set) in the view zoom, at frame k: from
     arrow_anchors arrow_spacing apart (by the drawn cells' area in the view), its key length per the view's key speed
     (zbox: a box zoomed into on the page, its own key, key_speed, as the page's), capped at DRIFT_CAP key arrows; the
-    key in the upper right, the label in the lower left at y_note (axes fraction). None where the layer has no
-    frame k."""
+    key in the upper right, the label in the lower left at y_note (axes fraction), as wide as the plane (as the movie
+    fits it: the label without the cap's note, else wrapped), both haloed (on cells and the wall). None where the
+    layer has no frame k."""
   v = layer.cells.at(k)
   if v is None:
     return
@@ -1213,24 +1220,34 @@ def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
                 headaxislength=3.5,
                 zorder=4)
   q = ax.quiver(pts[:, 0], pts[:, 1], vec[:, 0], vec[:, 1], **arrows)
-  ax.quiverkey(q,
-               0.97,
-               0.97,
-               speed,
-               speed_text(speed),
-               labelpos='W',
-               coordinates='axes',
-               color=pal.ink,
-               labelcolor=pal.ink2,
-               fontproperties={'size': fs(8)})
+  key = ax.quiverkey(q,
+                     0.97,
+                     0.97,
+                     speed,
+                     speed_text(speed),
+                     labelpos='W',
+                     coordinates='axes',
+                     color=pal.ink,
+                     labelcolor=pal.ink2,
+                     fontproperties=dict(size=fs(8)))
+  key.text.set_path_effects(_halo(pal, lw))
+  font = theme_fonts(pal.theme)[0]
+  # the plane's drawn width (pt; R and Z on one scale)
+  room = 0.95 * min(W / (x1 - x0), H / (y1 - y0)) * (x1 - x0) * 72 / fig.dpi
+  # the label as it fits: with the cap's note, without it, else wrapped
+  says = [layer.label]
+  if (sp > DRIFT_CAP * speed).any():
+    says.insert(0, layer.label + f' (capped at {DRIFT_CAP:g} keys)')
+  label = next((t for t in says if text_px(t, fs(7.5), font) <= room),
+               wrap_text(says[-1], fs(7.5), font, room))
   ax.text(0.01,
           y_note,
-          layer.label + (f' (capped at {DRIFT_CAP:g} keys)' if
-                         (sp > DRIFT_CAP * speed).any() else ''),
+          label,
           transform=ax.transAxes,
           fontsize=fs(7.5),
           color=pal.ink2,
-          va='bottom')
+          va='bottom',
+          path_effects=_halo(pal, lw))
 
 
 def separatrix_rows(run, blocks=None):
@@ -1381,8 +1398,7 @@ def map_figure(run,
       lambda pt: max(SLIDE_PT, pt * SLIDE_PT / 10.5))  # noqa: E731
   lw = (lambda w: w) if slide is None else (lambda w: 2.5 * w)  # noqa: E731
   title_font = mpl_fonts(pal)[1]
-  halo = [patheffects.withStroke(linewidth=lw(2.4), foreground=pal.surf)
-          ]  # x marks readable on light and dark cells
+  halo = _halo(pal, lw)  # x marks readable on light and dark cells
   lay = run.layout
   strips = gv.select_strips(lay, sel)
   nstrip = max(len(strips), 1)
@@ -2031,22 +2047,42 @@ def _lines(s, font, size, width):
 STANDOFF = 0.3  # tick labels from their axis on a slide, in lines of text
 
 
-def _legend_rows(f, F, font, width):
-  """How many rows plotly's horizontal legend takes across width px (its entries: line sample, text, gap)."""
-  if f.layout.showlegend is False:
-    return 0
-  names = [
-      tr.name for tr in f.data if tr.name and tr.visible is not False and (
-          tr.showlegend if tr.showlegend is not None else tr.type not in (
-              'heatmap', 'contour', 'surface'))
-  ]
-  rows, used = (1 if names else 0), 0.0
-  for n in names:
-    w = 40 + text_px(re.sub(r'<[^>]+>', '', n), F, font) + 0.9 * F
-    if used and used + w > width:
-      rows, used = rows + 1, 0.0
-    used += w
-  return rows
+def _legend_height(f, F, font, width):
+  """How tall (px) plotly draws a chart's horizontal legend across width px, as it packs the entries (each 1.3 lines
+    of text + 3 px tall; 40 px of line sample and gaps, its text, 5 px wide). Grouped (its default once a trace has a
+    legend group; a trace of none is a group of its own): each group a column of its entries, as wide as its widest,
+    the groups side by side, a row ending where the next does not fit, rows tracegroupgap apart. Ungrouped: one row
+    if all fit, else columns as wide as the widest entry. Text is counted 12 % wider (the browser draws wider: _lines).
+    """
+  lay = f.layout
+  if lay.showlegend is False:
+    return 0.0
+  groups = {}  # legend group -> its entries' widths (px)
+  for i, tr in enumerate(f.data):
+    listed = tr.showlegend if tr.showlegend is not None else tr.type not in (
+        'heatmap', 'contour', 'surface')
+    if tr.name and tr.visible is not False and listed:
+      w = 45 + 1.12 * text_px(re.sub(r'<[^>]+>', '', tr.name), F, font)
+      groups.setdefault(tr.legendgroup or i, []).append(w)
+  if not groups:
+    return 0.0
+  # each group: its entries, as wide as its widest
+  ws = [[max(g)] * len(g) for g in groups.values()]
+  order = lay.legend.traceorder or ('grouped' if any(
+      tr.legendgroup for tr in f.data) else 'normal')
+  if 'grouped' not in order:
+    flat = [w for g in groups.values() for w in g]
+    ws = [[w]
+          for w in (flat if sum(flat) <= width else [max(flat)] * len(flat))]
+  rows, used = [0], 0.0
+  for g in ws:
+    if used and used + g[0] > width:
+      rows.append(0)
+      used = 0.0
+    used += g[0]
+    rows[-1] = max(rows[-1], len(g))
+  gap = 10 if lay.legend.tracegroupgap is None else lay.legend.tracegroupgap
+  return sum(rows) * (1.3 * F + 3) + (len(rows) - 1) * gap + 10
 
 
 def _slide_grid(f, W, H, F, T, font):
@@ -2056,7 +2092,8 @@ def _slide_grid(f, W, H, F, T, font):
     half of a tick label that overhangs a plot's edge. The plots share what is left in their page proportions. An x
     title repeated down a column is kept on the bottom row, titles longer than their column wrap, tick counts follow
     the axis length (log axes: decades, or 1-2-5 over less than 1.5), the legend sits just above the plots, and labels
-    at curves' ends are spaced by their height inside their plot."""
+    at curves' ends are spaced by their height inside their plot. The plots are as tall as 0.6 of their width as far as
+    the slide allows, and at least 2.5 lines of text."""
   lay = f.layout
   xs = sorted(k for k in lay.to_plotly_json()
               if re.fullmatch(r'xaxis\d*', k)) or ['xaxis']
@@ -2087,6 +2124,10 @@ def _slide_grid(f, W, H, F, T, font):
       for _, x in xa[:-1]:
         lay[x].title.text = None
   nl = lambda s: (s or '').count('<br>') + 1  # noqa: E731
+  # a text's height in sizes of its font: 1.3 a line, a superscript or a subscript reaching 0.25 past them
+  tall = lambda s: 1.3 * nl(s) + 0.25 * ('<sup>' in
+                                         (s or '')) + 0.25 * (  # noqa: E731
+                                             '<sub>' in (s or ''))
   xtick = {x: _tick_width(f, lay[x], x, F, font) for x, _ in pairs}
   ylab = {}  # y titles moved above their plot: (row, col) -> annotation
 
@@ -2094,23 +2135,23 @@ def _slide_grid(f, W, H, F, T, font):
     top, bottom, left, gapx = [], [], [], []
     for r in range(len(rows)):
       tls = [
-          nl(a.text) for c in range(len(cols)) for a in titles.get((r, c), [])
+          tall(a.text) for c in range(len(cols)) for a in titles.get((r, c), [])
       ]
-      yl = [nl(a['text']) for (rr, c), a in ylab.items() if rr == r]
-      top.append((T * 1.3 * max(tls) if tls else 0) +
-                 (F * 1.3 * max(yl) if yl else 0) + 0.7 * F)
+      yl = [tall(a['text']) for (rr, c), a in ylab.items() if rr == r]
+      top.append((T * max(tls) if tls else 0) + (F * max(yl) if yl else 0) +
+                 0.7 * F)
       # x tick labels (set off their axis by STANDOFF) and title; at least the halves of two rows' end
       # tick labels that overhang the plots' edges
       bottom.append(
           max([(F * 1.5 + STANDOFF *
                 F if lay[x].showticklabels is not False else 0.25 * F) +
-               (F * 1.3 * nl(lay[x].title.text) if lay[x].title.text else 0)
+               (F * tall(lay[x].title.text) if lay[x].title.text else 0)
                for x, _ in pairs if rc[x][0] == r] + [0]) + 0.3 * F)
     for c in range(len(cols)):
       left.append(
           max([
               _tick_width(f, lay[y], y, F, font) + STANDOFF * F +
-              (F * 1.3 * nl(lay[y].title.text) if lay[y].title.text else 0)
+              (F * tall(lay[y].title.text) if lay[y].title.text else 0)
               for x, y in pairs if rc[x][1] == c
           ] + [0]) + 0.6 * F)
       half = max([0.5 * xtick[x] for x, _ in pairs if rc[x][1] == c] + [0])
@@ -2122,18 +2163,22 @@ def _slide_grid(f, W, H, F, T, font):
     return top, bottom, left, gaps
 
   def place():
-    nonlocal H
+    nonlocal H, legend_h
     top, bottom, left, gaps = bands()
-    t, r = head(), max(0.6 * F, gapx_last())
+    r = max(0.6 * F, gapx_last())
     b, l = bottom[-1], max(left[0], 0.5 * xtick_first())
-    # every plot at least 2.5 lines of text tall: a chart with more rows than the slide holds grows taller; a
-    # single plot as tall as 0.6 of its width, as far as the slide allows
-    H = max(H, t + b + sum(top) + sum(bottom[:-1]) + 2.5 * F * len(rows))
-    if len(rows) == 1 and len(cols) == 1:
-      H = max(
-          H, min(SLIDE_SIZES['full'][1] * 96,
-                 t + b + top[0] + 0.6 * (W - l - r)))
-    Hp, Wp = H - t - b, W - l - r
+    Wp = W - l - r
+    legend_h = _legend_height(
+        f, F, font, Wp)  # (a legend within x 0-1 wraps at the plots' width)
+    t = head()
+    # every plot as tall as 0.6 of its width, as far as the slide allows, and at least 2.5 lines of text (a chart with
+    # more rows than the slide holds grows taller)
+    fixed = t + b + sum(top) + sum(bottom[:-1])
+    ws = [d[1] - d[0] for d in cols]
+    tall = 0.6 * (Wp - sum(gaps)) * max(ws) / sum(ws)
+    H = max(H, min(SLIDE_SIZES['full'][1] * 96, fixed + tall * len(rows)),
+            fixed + 2.5 * F * len(rows))
+    Hp = H - t - b
     hs = [d[1] - d[0] for d in rows]
     avail = Hp - sum(top) - sum(bottom[:-1])
     ydom, y = [], 1 - top[0] / Hp
@@ -2141,7 +2186,6 @@ def _slide_grid(f, W, H, F, T, font):
       h = max(avail * hh / sum(hs), 2.5 * F) / Hp
       ydom.append((max(y - h, 0.0), y))
       y = y - h - (bottom[i] + (top[i + 1] if i + 1 < len(rows) else 0)) / Hp
-    ws = [d[1] - d[0] for d in cols]
     availw = Wp - sum(gaps)
     xdom, x = [], 0.0
     for i, ww in enumerate(ws):
@@ -2160,8 +2204,8 @@ def _slide_grid(f, W, H, F, T, font):
   # the top margin: the chart's own title (wrapped to the figure), then the legend's rows under it
   if lay.title.text:
     lay.title.text = _lines(lay.title.text, font, T, W - 0.8 * F)
-  title_h = (T * 1.3 * nl(lay.title.text) + 0.45 * F) if lay.title.text else 0.0
-  legend_h = _legend_rows(f, F, font, W - 0.8 * F) * F * 1.6
+  title_h = (T * tall(lay.title.text) + 0.45 * F) if lay.title.text else 0.0
+  legend_h = 0.0  # (place: its rows across the plots' width)
 
   def head():
     return 0.3 * F + title_h + legend_h + (0.3 * F if legend_h else 0)
@@ -2215,8 +2259,7 @@ def _slide_grid(f, W, H, F, T, font):
     lay[x].ticklabelstandoff = lay[y].ticklabelstandoff = round(STANDOFF * F)
   for (ri, ci), ann in titles.items(
   ):  # centred above the plot (and above a moved y label)
-    lift = (F * 1.3 * max([(ylab[k]['text'].count('<br>') + 1)
-                           for k in ylab if k[0] == ri] or [0]))
+    lift = F * max([tall(ylab[k]['text']) for k in ylab if k[0] == ri] or [0])
     for a in ann:
       a.update(x=0.5 * sum(xdom[ci]), y=ydom[ri][1], yshift=lift + 0.3 * F)
   for (ri, ci), a in ylab.items():
@@ -2323,18 +2366,19 @@ def axis_titles(fig):
   return out
 
 
-def panels_figure(fig, refs):
+def panels_figure(fig, refs, ncols=None):
   """Some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a chart of their own: their traces,
     the legend keys, their lines, end labels, axes and titles, filling in that order a grid of the chart's column
-    count (fewer panels than columns: one row). The columns are the chart's where all are filled, else even, with its
-    gaps; the rows are as tall as the chart's, with its gaps, and the height follows them (the legend keeping its gap
-    above). One panel's title is the chart's. Each axis is titled as the chart shows it (axis_titles), once where the
-    chart titles it once: a column of the figure whose x axes the chart shares is titled, and has tick labels, at its
-    lowest panel (the others share its range); a row's y title the chart gives its first panel stays there. Returns
+    count (fewer panels than columns: one row; ncols: that many columns instead). The columns are the chart's where
+    all are filled, else even, with its gaps; the rows are as tall as the chart's, with its gaps, and the height
+    follows them (the legend keeping its gap above). One panel's title is the chart's. Each axis is titled as the chart
+    shows it (axis_titles), once where the chart titles it once: a column of the figure whose x axes the chart shares
+    is titled, and has tick labels, at its lowest panel (the others share its range); a row's y title the chart gives
+    its first panel stays there. Returns
     (figure, the traces' indices in the chart, its shapes' indices, its axes' layout keys -> the chart's). Built from
-    the layout's JSON, taken once, and the panels' traces' (the figure's own JSON would hold the arrays as base64), with
-    the chart's template merged into the default once per template (_merged_template: it was ~0.2 of the ~0.25 s a panel
-    took)."""
+    the layout's JSON, taken once, and the panels' traces' (the figure's own JSON would hold the arrays as base64),
+    with the chart's template merged into the default once per template (_merged_template: it was ~0.2 of the ~0.25 s
+    a panel took)."""
   lay, data = fig.layout.to_plotly_json(), fig.data
   ys = {
       x: (lay.get('xaxis' + x[1:]) or {}).get('anchor') or 'y'
@@ -2361,7 +2405,7 @@ def panels_figure(fig, refs):
   rows = sorted({rnd(dom('yaxis' + y[1:]))
                  for y in ys.values()},
                 key=lambda d: -d[1])
-  c = min(len(refs), len(cols))
+  c = min(len(refs), ncols or len(cols))
   r = -(-len(refs) // c)
   gap = mean([b[0] - a[1] for a, b in zip(cols, cols[1:])])
   w = (1 - (c - 1) * gap) / c
@@ -2552,15 +2596,16 @@ def _same_axes(fig):
 def selection_spec(fig, refs, pal, name):
   """What the page needs to download some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a
     chart of their own (panels_figure), for each of EXPORT_NAMES: as shown (the page's look; the page sets the width)
-    and laid out for a slide. The files are named for the panels' numbers (subplot_refs order, from 1)."""
-  pf, idx, sidx, axes = panels_figure(fig, refs)
+    and laid out for a slide, on the chart's columns; for a half-width slide in one column (two side by side there
+    left each a sliver of the slide). The files are named for the panels' numbers (subplot_refs order, from 1)."""
   every = subplot_refs(fig)
   tag = '-'.join(str(every.index(x) + 1) for x in refs)
   return {
       size:
       _size_spec(
-          pf, idx, sidx, axes, size, pal, f'{name}_panels{tag}' +
-          ('' if size == 'page' else f'_slide_{size}') + '.png')
+          *panels_figure(fig, refs, 1 if size == 'half' else None), size, pal,
+          f'{name}_panels{tag}' + ('' if size == 'page' else f'_slide_{size}') +
+          '.png')
       for size in EXPORT_NAMES
   }
 

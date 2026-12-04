@@ -1453,7 +1453,8 @@ class LivePlot(anywidget.AnyWidget):
     'midplane_profiles') whose axis is titled the same (titles: viewer_plots.axis_titles), until reset (a
     double-click, plotly's reset button); kept in this tab's sessionStorage ('gkv-chart-zoom'), so a sidebar change, a
     frame chosen or a reload keep it. The downloads draw it, a slide's and the ticked panels' too (their specs' axes:
-    their axes' keys -> the chart's)."""
+    their axes' keys -> the chart's). width0: the width (px) the chart's layout was made for (viewer_plots.
+    SCREEN_WIDTH); drawn narrower, its columns keep the gaps they have there in px (columnFit)."""
   fig = traitlets.Dict().tag(sync=True)
   slides = traitlets.Dict().tag(sync=True)
   name = traitlets.Unicode('chart').tag(sync=True)
@@ -1462,6 +1463,7 @@ class LivePlot(anywidget.AnyWidget):
   live = traitlets.Dict().tag(sync=True)
   frame = traitlets.Int(-1).tag(sync=True)
   panels = traitlets.List().tag(sync=True)
+  width0 = traitlets.Int(vp.SCREEN_WIDTH).tag(sync=True)
 
   def __init__(self, *, source=None, pal=None, **traits):
     super().__init__(**traits)
@@ -1486,7 +1488,8 @@ class LivePlot(anywidget.AnyWidget):
 
   _css = CMD_CSS + """.gkv-live { width: 100%; }
 .gkv-live .gkv-live-note { min-height: 1.3em; font-size: 12px; opacity: 0.75; padding-left: 60px; }
-.gkv-live .gkv-wrap { position: relative; }
+.gkv-live .gkv-wrap { position: relative; margin-top: 26px; }
+.gkv-live .modebar-container { top: -26px !important; }   /* a band of its own: on the plot it hid the legend's end */
 .gkv-live .gkv-picks { position: absolute; inset: 0; pointer-events: none; }
 .gkv-live .gkv-pick { position: absolute; pointer-events: auto; line-height: 0; padding: 2px; border-radius: 3px;
   background: rgba(127, 127, 127, 0.15); opacity: 0; transition: opacity 0.15s; cursor: pointer; }
@@ -1603,9 +1606,50 @@ async function slideImage(gd, spec) {
     return c.toDataURL('image/png');
   } finally { URL.revokeObjectURL(src); }
 }
+// A layout drawn width px wide, its columns keeping the gaps between them as wide in px as at width0, the width it
+// was made for (the tick labels and titles in them would run into the next plot): the plots give way, and paper
+// annotations (subplot titles) move with their columns. A column: an x domain holding no other (one spanning several
+// columns keeps its ends on theirs). Returns plotly relayout updates: x domains and annotations' x, as made at width0
+// and wider (or with no columns side by side); the gaps at most half the row.
+function columnFit(layout, width, width0) {
+  const m = layout.margin || {}, side = v => (v == null ? 80 : v), out = {};
+  const P = width - side(m.l) - side(m.r), P0 = width0 - side(m.l) - side(m.r);
+  const xs = Object.keys(layout).filter(k => /^xaxis\d*$/.test(k)), doms = xs.map(k => (layout[k] || {}).domain || [0, 1]);
+  const uniq = [...new Map(doms.map(d => [d.map(v => v.toFixed(4)).join(), d])).values()];
+  const cols = uniq.filter(d => !uniq.some(e => e !== d && e[0] >= d[0] - 1e-6 && e[1] <= d[1] + 1e-6)).sort((a, b) => a[0] - b[0]);
+  const apart = cols.length > 1 && cols.every((c, i) => !i || c[0] >= cols[i - 1][1] - 1e-6);
+  let map = v => v;
+  if (apart && P > 0 && P < P0) {
+    let gaps = cols.slice(1).map((c, i) => (c[0] - cols[i][1]) * P0 / P);
+    const lo = cols[0][0], hi = cols[cols.length - 1][1], sum = a => a.reduce((x, y) => x + y, 0);
+    gaps = gaps.map(g => g * Math.min(1, 0.5 * (hi - lo) / (sum(gaps) || 1)));
+    const ws = cols.map(c => c[1] - c[0]), room = hi - lo - sum(gaps), from = [], to = [];
+    let x = lo;
+    cols.forEach((c, i) => { const w = ws[i] / sum(ws) * room; from.push(c[0], c[1]); to.push(x, x + w); x += w + (gaps[i] || 0); });
+    map = v => {   // piecewise linear over the columns' edges; outside them as made
+      if (v <= from[0] || v >= from[from.length - 1]) return v;
+      let i = 1;
+      while (from[i] < v) i++;
+      return to[i - 1] + (v - from[i - 1]) * (to[i] - to[i - 1]) / ((from[i] - from[i - 1]) || 1);
+    };
+  }
+  xs.forEach((k, i) => { out[`${k}.domain`] = doms[i].map(map); });
+  (layout.annotations || []).forEach((a, i) => { if (a.xref === 'paper' && typeof a.x === 'number') out[`annotations[${i}].x`] = map(a.x); });
+  return out;
+}
+function setPath(o, key, v) {   // a relayout update ('xaxis2.domain', 'annotations[3].x') written into a layout
+  const p = key.replace(/\[(\d+)\]/g, '.$1').split('.');
+  for (const q of p.slice(0, -1)) o = o[q] = o[q] || {};
+  o[p[p.length - 1]] = v;
+}
 function sized(spec, gd) {   // a download as shown: the chart's width on the page; no layout of its own: the page's
   const fl = gd._fullLayout;
-  if (spec.layout) return spec.width ? spec : { ...spec, width: fl.width };
+  if (spec.layout) {   // the ticked panels': laid out for width0, drawn the page's width (columnFit)
+    if (spec.width) return spec;
+    const layout = structuredClone(spec.layout);
+    for (const [k, v] of Object.entries(columnFit(spec.layout, fl.width, gd.__gkvWidth0 || fl.width))) setPath(layout, k, v);
+    return { ...spec, layout, width: fl.width };
+  }
   return { ...spec, layout: gd.layout, traces: [], indices: gd.data.map((_, i) => i),
            shapes: (gd.layout.shapes || []).map((_, i) => i), width: fl.width, height: fl.height };
 }
@@ -1796,6 +1840,12 @@ async function render({ model, el }) {
     }
     return out;
   };
+  // the columns' gaps as wide as at width0 (columnFit), from the layout as made; again as the chart's width changes
+  const W0 = model.get('width0'), made = structuredClone({ margin: Fg.layout.margin, annotations: Fg.layout.annotations,
+    ...Object.fromEntries(AXES.filter(k => k[0] === 'x').map(k => [k, { domain: (Fg.layout[k] || {}).domain }])) });
+  let fitW = div.clientWidth;
+  div.__gkvWidth0 = W0;
+  if (fitW) for (const [k, v] of Object.entries(columnFit(made, fitW, W0))) setPath(Fg.layout, k, v);
   await Plotly.newPlot(div, Fg.data, Fg.layout, { responsive: true, displaylogo: false,
                                                    modeBarButtonsToAdd: exportButtons(model, div, picks),
                                                    modeBarButtonsToRemove: sl.page ? ['toImage'] : [] });
@@ -1842,6 +1892,12 @@ async function render({ model, el }) {
   };
   if (gone) return done;
   const rebind = () => {   // every redraw by plotly (a resize, settle) draws plotly's data: bind again, redraw ours
+    const w = div._fullLayout && div._fullLayout.width;
+    if (w && Math.abs(w - fitW) > 0.5) {   // a new width: the columns fitted to it (its redraw binds)
+      fitW = w;
+      Plotly.relayout(div, columnFit(made, w, W0)).catch(e => { el.dataset.error = String((e && e.message) || e); });
+      return;
+    }
     picks.place();
     F = bind(div, traces, L.shapes);
     el.dataset.path = F ? 'svg' : 'plotly';

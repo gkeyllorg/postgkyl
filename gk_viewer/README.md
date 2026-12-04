@@ -634,7 +634,7 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
 - a double-click shows the sidebar's view again and probes nothing; so does the reset button;
 - another view chosen in the sidebar is shown whole.
 
-## Axis titles in downloads, zooms that stay, the bar (2026-12-04)
+## Axis titles in downloads, zooms that stay, the bar, a text audit (2026-12-04)
 - **Axis titles in every download.** A download of some panels (the ticked ones, or the panel pointed at for a
   half-width slide) titles each axis as the chart shows it (`viewer_plots.axis_titles`). An x axis the chart shares
   down a column takes the title and tick labels of the one at the column's foot. A y title the chart gives a row once
@@ -655,17 +655,51 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
   placed it one frame after the scroll. In a screencast of a wheel scroll past the movie, the bar was cut off or gone
   in 2 frames each way; now in none, playing or not. A browser without scroll-driven animations keeps the observer.
   The space-time picker moved out of the bar to just above the space-time panel it is about, so the bar is one row.
+- **A text audit.** Every chart of every tab was audited on the page at 1680, 1440, 1280 and 1100 px windows, with
+  their downloads (slides of the chart and of each panel, ticked sets as shown and for a slide). So were the map
+  figures (as shown, for a slide, zoomed, with drift arrows) and the movie's canvas. Each text's box was checked
+  against the others, the plots, the figure's edge, the modebar and the pick boxes. Found and fixed:
+  - a half-width slide of ticked panels set them side by side, each a sliver; they now go in one column;
+  - the slide legend's height assumed entries flowing across, but plotly packs a grouped legend in a column per group
+    (and an ungrouped one that does not fit a row in columns as wide as its widest entry). `_legend_height` now
+    follows plotly's rule, so the legend no longer runs over the subplot titles;
+  - slide plots are now as tall as 0.6 of their width as far as the slide allows (single plots already were); rows
+    2.5 lines tall drew their y tick labels on top of one another;
+  - a superscript or subscript makes a line taller, and the slide layout now counts it: the subplot title touched the
+    y label under it (|q∥| at the plate (MW m⁻²));
+  - on the page, plotly's toolbar has a band of its own above the chart. On the plot it covered the right end of the
+    legend;
+  - a chart narrower than its layout was made for (1000 px; 832 px in a 1440 px window with the sidebar open) keeps
+    the gaps between its columns at their width in px (`columnFit`, movie_widget). The right column's y titles had
+    run into the left plots;
+  - the drift arrows' label fits the plane's width (as the movie's does: without the cap note, else wrapped), and the
+    label and the key have a halo. On a half-width slide the label had crossed the lower divertor into the colour
+    bar's labels;
+  - in passing: a map with drift arrows drawn in a zoomed box failed (`_draw_drifts`' box argument was shadowed by
+    its own axes box).
 
-New checks (`check_viewer.py`; sidebar, zoom and charts in the browser: `--browser <chrome-headless-shell>`):
-- `sidebar`: a screencast (CDP's, every frame the compositor paints) while the mouse wheel scrolls 20 × 80 px past
-  the bar's place and back: the play button whole in every frame, paused and playing.
-- `zoom`: a map drawn in a box shows that box, titled zoomed, with the box's key; the kernel draws the page's zoom
-  (the Static figure tab's note); another view is shown whole and has no note; the first view chosen again shows its
-  zoom and the note again.
-- `charts` (new): a box dragged on a midplane-profiles panel zooms it. The full slide and the ticked panel draw that
-  zoom. The next chart keeps it; x as R sets the x zoom aside, and the distance again brings it back. A double-click
-  resets it, and the next chart has none.
-- `labels`: every chart's panels, alone and in pairs, titled as the chart shows them.
+  Left as is: with the sidebar open in a window of about 1100 px (charts under 500 px wide), two subplot titles are
+  wider than their columns; close the sidebar. The drift label and key still sit in the plane's corners, as in the
+  movie, over the cells or the wall; the halos keep them readable.
+
+Checked with `check_viewer.py --browser <chrome-headless-shell>`:
+- `sidebar`, 9 of 9. New: a screencast (CDP's, every frame the compositor paints) while the mouse wheel scrolls
+  20 × 80 px past the bar's place and back. The play button was whole in all 104 frames paused and all 109 playing.
+  The same measurement on the old bar found it cut off or gone in 2 frames each way.
+- `zoom`, 15 of 15. New: a map drawn in a box shows that box, titled zoomed, with the box's key; maps with drift
+  arrows, as shown, for a slide and in the box, have no text over another; the kernel draws the page's zoom (the
+  Static figure tab's note); another view is shown whole and has no note; the first view chosen again shows its zoom
+  and the note again.
+- `charts` (new), 8 of 8. A box dragged on a midplane-profiles panel zooms it. The full slide and the ticked panel
+  draw that zoom. The next chart keeps it; x as R sets the x zoom aside, and the distance again brings it back. A
+  double-click resets it, and the next chart has none. The text audit, on the page at 1680 and 1280 px and in the
+  downloads, finds nothing in 20 charts.
+- `labels`, 3 of 3. New: maps for a slide and in a box (898 texts over 3 simulations); every chart's panels, alone
+  and in pairs (258 sets, in the chart's columns and in one), titled as the chart shows them.
+- `picks`, `liveplot`, `drifts`, `themes`, `fonts`, `discover`: 36 of 37. The one failure is liveplot's heat-burst
+  check, which needs Sim 2's Perlmutter data and failed the same way before this work.
+
+yapf 0.43.0 and ruff 0.12.11 are clean.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that

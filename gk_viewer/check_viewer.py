@@ -81,11 +81,13 @@
 19. (2026-12-02) zoom (part_zoom, on this data directory's newest run with drifts): the key the kernel gives a box
     zoomed into is each view's own for its box; --browser: drag a box on the poloidal plane, Shift-drag, click,
     double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
-20. (2026-12-04) labels: every chart's panels, alone and in pairs, titled as the chart shows them. zoom: a map drawn
-    in a box (the exports follow the page's zoom); --browser: the kernel draws the zoom (the static figure's note),
-    each view keeps its own. sidebar: the bar whole in every frame the compositor paints as the wheel scrolls past it
-    (a screencast). charts (--browser): a chart's zoom kept by the next chart, set aside while its axis is titled
-    otherwise, drawn by the downloads, reset by a double-click.
+20. (2026-12-04) labels: the map figures for a slide and in a box too; every chart's panels, alone and in pairs, titled
+    as the chart shows them. zoom: a map drawn in a box (the exports follow the page's zoom), its arrows' label and
+    key clear of other text; --browser: the kernel draws the zoom (the static figure's note), each view keeps its own.
+    sidebar: the bar whole in every frame the compositor paints as the wheel scrolls past it (a screencast). charts
+    (--browser): a chart's zoom kept by the next chart, set aside while its axis is titled otherwise, drawn by the
+    downloads, reset by a double-click; every tab's charts and their downloads clear of text overlaps at 1680 and
+    1280 px windows.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
 machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, charts,
 browser, layout, liveplot, picks).
@@ -99,6 +101,7 @@ import datetime
 import io
 import glob
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -1067,13 +1070,41 @@ def figure_texts(fig):
   ]
 
 
+def text_clashes(fig, tag):
+  """A matplotlib figure's drawn texts (Agg; tick labels of ticks in view; figure_texts) over one another or off the
+    figure, as problems tagged tag; and how many texts it draws."""
+  fig.canvas.draw()
+  r = fig.canvas.get_renderer()
+  skip = {
+      id(lb)
+      for ax in fig.axes
+      for axis in (ax.xaxis, ax.yaxis)
+      for tk in axis.get_major_ticks() + axis.get_minor_ticks()
+      for lb in (tk.label1, tk.label2) if not min(axis.get_view_interval()) -
+      1e-9 <= tk.get_loc() <= max(axis.get_view_interval()) + 1e-9
+  }
+  boxes = [(t.get_text(), t.get_window_extent(r)) for t in figure_texts(fig)
+           if t.get_visible() and t.get_text().strip() and id(t) not in skip]
+  W, H = fig.bbox.width, fig.bbox.height
+  bad = [
+      f'{tag}: {ta[:30]!r} over {tb[:30]!r}'
+      for (ta, a), (tb, b) in itertools.combinations(boxes, 2)
+      if min(a.x1, b.x1) - max(a.x0, b.x0) > 1 and min(a.y1, b.y1) -
+      max(a.y0, b.y0) > 1
+  ]
+  bad += [
+      f'{tag}: {t[:30]!r} off the figure' for t, b in boxes
+      if b.x0 < -1 or b.y0 < -1 or b.x1 > W + 1 or b.y1 > H + 1
+  ]
+  return bad, len(boxes)
+
+
 def part_labels():
-  """No text overlaps: the matplotlib maps measured exactly (every drawn text's box, Agg); the plotly charts by
-    construction (no text but the subplot titles and the legend above the plots, the legend clear of the titles); every
-    chart's panels taken alone and in pairs (viewer_plots.panels_figure, 12-04) titled as the chart shows them: an x
-    title and tick labels at the foot of each column (a panel above shares its axis), a y title in each row."""
-  import itertools
-  from matplotlib.text import Text
+  """No text overlaps: the matplotlib maps measured exactly (every drawn text's box, Agg: text_clashes), as shown,
+    for a slide (full and half width) and zoomed into a box (12-04); the plotly charts by construction (no text but
+    the subplot titles and the legend above the plots, the legend clear of the titles); every chart's panels taken
+    alone and in pairs (viewer_plots.panels_figure, 12-04) titled as the chart shows them: an x title and tick
+    labels at the foot of each column (a panel above shares its axis), a y title in each row."""
   import gkview as gv
   import viewer_plots as vp
   bad, n = [], 0
@@ -1091,37 +1122,21 @@ def part_labels():
     ]
     figs += [(z, dict(zoom=z)) for z in vp.zoom_boxes(run)
              if z != 'whole domain']
+    b0 = vp.zoom_boxes(run)['whole domain']
+    figs += [(f'slide {sz}', dict(slide=sz, title=figs[1][1]['title']))
+             for sz in vp.SLIDE_SIZES
+             ] + [('in a box',
+                   dict(box=(b0[0], 0.5 * (b0[0] + b0[1]), b0[2], 0.5 *
+                             (b0[2] + b0[3]))))]
     for name, kw in figs:
       fig = vp.map_figure(run, fr, fr0, 'q_par', 'value', **kw)
-      fig.canvas.draw()
-      r = fig.canvas.get_renderer()
-      skip = {
-          id(lb)
-          for ax in fig.axes
-          for axis in (ax.xaxis, ax.yaxis)
-          for tk in axis.get_major_ticks() + axis.get_minor_ticks()
-          for lb in (tk.label1, tk.label2)
-          if not min(axis.get_view_interval()) -
-          1e-9 <= tk.get_loc() <= max(axis.get_view_interval()) + 1e-9
-      }
-      boxes = [(t.get_text(), t.get_window_extent(r)) for t in fig.findobj(Text)
-               if t.get_visible() and t.get_text().strip() and id(t) not in skip
-               ]
-      W, H = fig.bbox.width, fig.bbox.height
-      for (ta, a), (tb, b) in itertools.combinations(boxes, 2):
-        if min(a.x1, b.x1) - max(a.x0, b.x0) > 1 and min(a.y1, b.y1) - max(
-            a.y0, b.y0) > 1:
-          bad.append(f'{lab} {name}: {ta[:30]!r} over {tb[:30]!r}')
-      bad += [
-          f'{lab} {name}: {t[:30]!r} off the figure' for t, b in boxes
-          if b.x0 < -1 or b.y0 < -1 or b.x1 > W + 1 or b.y1 > H + 1
-      ]
-      n += len(boxes)
+      got, k = text_clashes(fig, f'{lab} {name}')
+      bad, n = bad + got, n + k
       vp.plt.close(fig)
   check(
       not bad,
-      f'map figures: {n} texts over 3 simulations (whole, zoomed, titled, blocks), none over another '
-      f'or off the figure{bad[:6] or ""}')
+      f'map figures: {n} texts over 3 simulations (whole, zoomed, titled, blocks, for a slide, in a box), none over '
+      f'another or off the figure{bad[:6] or ""}')
   bad, nfig = [], 0
   for lab, d, dflt, _ in gv.SIMS:
     run = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab)
@@ -1150,30 +1165,32 @@ def part_labels():
       shown = vp.axis_titles(fig)
       for sel in [[x] for x in refs
                   ] + [list(p) for p in itertools.combinations(refs, 2)]:
-        nset += 1
-        pf, _, _, axes = vp.panels_figure(fig, sel)
-        lay, xs = pf.layout, vp.subplot_refs(pf)
-        for nx in xs:
-          xa = lay['xaxis' + nx[1:]]
-          yk = 'yaxis' + (xa.anchor or 'y')[1:]
-          ya = lay[yk]
-          row = [
-              lay['yaxis' + (lay['xaxis' + k[1:]].anchor or 'y')[1:]]
-              for k in xs
-              if tuple(lay['yaxis' +
-                           (lay['xaxis' + k[1:]].anchor or 'y')[1:]].domain) ==
-              tuple(ya.domain)
-          ]
-          if not (xa.matches or
-                  (xa.title.text and xa.showticklabels is not False)):
-            bad.append(f'{lab} {name} {sel}: {nx} untitled')
-          if shown[axes[yk]] and not any(y.title.text for y in row):
-            bad.append(f'{lab} {name} {sel}: row of {nx} has no y title')
-          if xa.title.text and xa.title.text not in shown.values():
-            bad.append(f'{lab} {name} {sel}: {nx} titled {xa.title.text!r}')
+        for ncols in (None, 1):
+          nset += 1
+          pf, _, _, axes = vp.panels_figure(fig, sel, ncols)
+          lay, xs = pf.layout, vp.subplot_refs(pf)
+          for nx in xs:
+            xa = lay['xaxis' + nx[1:]]
+            yk = 'yaxis' + (xa.anchor or 'y')[1:]
+            ya = lay[yk]
+            row = [
+                lay['yaxis' + (lay['xaxis' + k[1:]].anchor or 'y')[1:]]
+                for k in xs
+                if tuple(lay['yaxis' +
+                             (lay['xaxis' + k[1:]].anchor or 'y')[1:]].domain)
+                == tuple(ya.domain)
+            ]
+            if not (xa.matches or
+                    (xa.title.text and xa.showticklabels is not False)):
+              bad.append(f'{lab} {name} {sel} {ncols}: {nx} untitled')
+            if shown[axes[yk]] and not any(y.title.text for y in row):
+              bad.append(
+                  f'{lab} {name} {sel} {ncols}: row of {nx} has no y title')
+            if xa.title.text and xa.title.text not in shown.values():
+              bad.append(f'{lab} {name} {sel}: {nx} titled {xa.title.text!r}')
   check(
       not bad and nset > 50,
-      f'every chart\'s panels alone and in pairs ({nset} sets): an x title and '
+      f'every chart\'s panels alone and in pairs ({nset} sets, as the chart\'s columns and in one): an x title and '
       f'tick labels at each column\'s foot, a y title in each row the chart titles, the titles the chart shows'
       f'{bad[:6] or ""}')
 
@@ -4724,6 +4741,29 @@ def part_zoom(chrome=None, shots=None):
       f'a map drawn in a box zoomed into: that box ({ax.get_xlim()}, {ax.get_ylim()} for {zb}), titled '
       f'{ax.get_title(loc="left")!r}, its key the box\'s ({said!r})')
   vp.plt.close(fig)
+  # the arrows' label and key on maps as shown, for a slide and in the box (12-04: on a half-width slide the label ran
+  # past the plane into the colour bar's labels)
+  clash = []
+  for sz in (None, 'full', 'half'):
+    for bx in (None, zb):
+      fig = vp.map_figure(run,
+                          d['fr'],
+                          d['fr0'],
+                          d['qty_pick'].value,
+                          d['mode_pick'].value,
+                          zoom='whole domain',
+                          pal=d['pal'],
+                          box=bx,
+                          slide=sz,
+                          title='a movie\'s title · a run · a quantity',
+                          drifts=(layer, d['k']))
+      clash += text_clashes(fig,
+                            f'{sz or "page"}{" in the box" if bx else ""}')[0]
+      vp.plt.close(fig)
+  check(
+      not clash,
+      f'maps with drift arrows, as shown, for a slide (full, half) and in the box: no text over another or off the '
+      f'figure{clash[:4] or ""}')
   if chrome is None:
     return
   with served(chrome, [w for k, v in launch.items()
@@ -4794,7 +4834,80 @@ def part_zoom(chrome=None, shots=None):
       f'({r.get("back_note")!r})')
 
 
-# ----------------------------------------------------------------------------- the charts' zoom on the page (12-04)
+# ------------------------------------------------------------- the charts' zoom and their texts on the page (12-04)
+# window.__textAudit(gd, tag): a plotly chart's texts (axis titles, tick labels, annotations, legend entries, titles)
+# over one another, running into a plot they do not belong to, off the figure, or under the modebar or a pick box;
+# window.__auditFigure(f, tag): a figure ({data, layout}) drawn off screen at its size and so audited
+TEXT_AUDIT = r"""// Text audit of a plotly chart drawn in div gd: every text's box (axis titles, tick labels, annotations, legend
+// entries, the title) against every other one and against every plot area; and inside the figure. Returns problems.
+window.__textAudit = (gd, tag) => {
+  const out = [], R = gd.getBoundingClientRect();
+  const kind = t => {
+    for (let n = t; n && n !== gd; n = n.parentNode) {
+      const c = (n.getAttribute && n.getAttribute('class')) || '';
+      if (/\bx\d*tick\b/.test(c)) return 'xtick'; if (/\by\d*tick\b/.test(c)) return 'ytick';
+      if (/\b[xy]\d*title\b/.test(c) || /\bg-[xy]title\b/.test(c)) return 'axtitle';
+      if (c.split(/\s+/).includes('annotation')) {   // on the paper (a subplot title): outside the plots; else in its own plot
+        const a = ((gd._fullLayout || {}).annotations || [])[+n.getAttribute('data-index')] || {};
+        return a.xref === 'paper' && a.yref === 'paper' ? 'title' : 'ann';
+      }
+      if (/\blegend\b/.test(c)) return 'legend';
+      if (/\bgtitle\b/.test(c)) return 'title';
+    }
+    return 'other';
+  };
+  const texts = [...gd.querySelectorAll('svg text')].filter(t => {
+    if (!(t.textContent || '').trim()) return false;
+    const s = getComputedStyle(t); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false;
+    for (let n = t; n && n !== gd; n = n.parentNode) if (n.style && (n.style.display === 'none' || n.style.opacity === '0')) return false;
+    const b = t.getBoundingClientRect(); return b.width > 0 && b.height > 0;
+  }).map(t => {
+    const b = t.getBoundingClientRect(), k = kind(t);
+    // a data annotation (end label, in-plot note): its own plot is home
+    return { t, k, txt: t.textContent.trim().slice(0, 40), x0: b.left, x1: b.right, y0: b.top, y1: b.bottom };
+  });
+  const plots = [...gd.querySelectorAll('.nsewdrag')].map(d => { const b = d.getBoundingClientRect();
+    return { id: d.getAttribute('data-subplot'), x0: b.left, x1: b.right, y0: b.top, y1: b.bottom }; });
+  const inter = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const pad = 0.5;   // sub-pixel touching is not overlap
+  const shrink = a => ({ x0: a.x0 + pad, x1: a.x1 - pad, y0: a.y0 + pad, y1: a.y1 - pad });
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i], b = texts[j];
+    if (inter(shrink(a), shrink(b)) > 1) out.push(`${tag}: "${a.txt}" (${a.k}) overlaps "${b.txt}" (${b.k})`);
+  }
+  for (const a of texts) {
+    if (a.k === 'ann' || a.k === 'other') {   // a data annotation inside a plot: fine; a paper one (titles): outside
+      const home = plots.filter(p => inter(shrink(a), p) > 1);
+      const ref = a.t.closest && a.t.closest('.annotation');
+      if (home.length > 1) out.push(`${tag}: "${a.txt}" (annotation) runs over ${home.length} plots`);
+      continue;
+    }
+    for (const p of plots) if (inter(shrink(a), p) > 2) out.push(`${tag}: "${a.txt}" (${a.k}) runs into plot ${p.id}`);
+  }
+  // on the page: the modebar (shown on hover) and the panels' pick boxes cover no text
+  const live = gd.closest && gd.closest('.gkv-live');
+  const covers = [...gd.querySelectorAll('.modebar')].map(m => ['the modebar', m])
+    .concat(live ? [...live.querySelectorAll('.gkv-pick')].map(m => ['a pick box', m]) : []);
+  for (const [what, m] of covers) {
+    const b = m.getBoundingClientRect(); if (!b.width) continue;
+    const box = { x0: b.left, x1: b.right, y0: b.top, y1: b.bottom };
+    for (const a of texts) if (inter(shrink(a), box) > 1) out.push(`${tag}: "${a.txt}" (${a.k}) under ${what}`);
+  }
+  for (const a of texts) if (a.x0 < R.left - 1 || a.x1 > R.right + 1 || a.y0 < R.top - 1 || a.y1 > R.bottom + 1)
+    out.push(`${tag}: "${a.txt}" (${a.k}) runs off the figure`);
+  return out;
+};
+// a figure ({data, layout}) drawn off screen at its size, audited, removed
+window.__auditFigure = async (f, tag) => {
+  const d = document.createElement('div');
+  d.style.cssText = `position: absolute; left: -20000px; top: 0; width: ${f.layout.width}px; height: ${f.layout.height}px`;
+  document.body.appendChild(d);
+  try { await Plotly.newPlot(d, f.data, f.layout, { staticPlot: true }); return __textAudit(d, tag); }
+  finally { Plotly.purge(d); d.remove(); }
+};
+'ok';"""
+TEXT_TABS = ('Midplane profiles', 'Targets', 'Time traces', 'Probe',
+             'Balance & power', 'Diffusivity')
 CHART_EL = "__deep('.gkv-live').filter(e => e.dataset.chart === %s).slice(-1)[0]"
 # the sidebar's dropdown that has option `has`: option `take` chosen
 CHOOSE_OPTION = (
@@ -4820,7 +4933,9 @@ async def _tab(c, tab):
 
 async def _drive_charts(url, dbg):
   """The midplane profiles' chart zoomed by a dragged box (real mouse events), the downloads then, the chart rebuilt
-  by sidebar choices (show; the profiles' x axis and back), a double-click."""
+  by sidebar choices (show; the profiles' x axis and back), a double-click; then every tab's charts audited for their
+  texts (TEXT_AUDIT) on the page at two window widths, and (the first) their downloads: the whole chart for a slide,
+  full and half width, each panel for a half-width slide, and ticked sets of panels as shown and for a slide."""
   out = {}
   el = CHART_EL % json.dumps('midplane_profiles')
   async with opened(url, dbg) as c:
@@ -4829,6 +4944,7 @@ async def _drive_charts(url, dbg):
     await c.until(
         "__deep('.gkv-movie')[0] && +(__deep('.gkv-movie')[0].dataset.draws || 0) > 0",
         600)
+    await c.js(TEXT_AUDIT)
     await _tab(c, 'Midplane profiles')  # (a lazy tab: drawn once scrolled to)
     if not await c.until(f"{el} && {el}.dataset.zoomed !== undefined", 300):
       return dict(out, error='no midplane profiles chart on the page')
@@ -4882,6 +4998,57 @@ async def _drive_charts(url, dbg):
     await asyncio.sleep(1)
     out['reset'] = await zoomed()
     n, out['after'] = await rebuilt(n, 'value', 'change since the first frame')
+    # the texts
+    problems, seen, out['charts'] = [], set(), []
+    for width in (1680, 1280):
+      await c.call('Emulation.setDeviceMetricsOverride',
+                   width=width,
+                   height=1000,
+                   deviceScaleFactor=1,
+                   mobile=False)
+      await asyncio.sleep(2)
+      for tab in TEXT_TABS:
+        await _tab(c, tab)
+        names = await c.js(
+            "__deep('.gkv-live').filter(e => e.querySelector('.js-plotly-plot')).map(e => e.dataset.chart)"
+        ) or []
+        for name in names:
+          if (name, width) in seen:
+            continue
+          seen.add((name, width))
+          out['charts'].append(f'{name} at {width}')
+          ce = CHART_EL % json.dumps(name)
+          await c.js(f"{ce}.scrollIntoView({{block: 'center'}})")
+          await asyncio.sleep(0.8)
+          problems += await c.js(
+              f"__textAudit({ce}.querySelector('.js-plotly-plot'), {json.dumps(f'{name} at {width} px')})"
+          ) or []
+          if width != 1680:
+            continue
+          key = json.dumps(await c.strict(
+              f"Object.keys(window.__gkvSlides).filter(k => k.includes({json.dumps(name)})).slice(-1)[0]"
+          ))
+          panels = await c.js(
+              f"[...{ce}.querySelectorAll('.gkv-pick input')].map(i => i.dataset.ref)"
+          ) or []
+          for size, x in [('full', None),
+                          ('half', None)] + [('half', x) for x in panels]:
+            tag = json.dumps(f'{name} slide {size} {x or ""}')
+            problems += await c.js(
+                f"(async () => __auditFigure(await window.__gkvSlides[{key}]({json.dumps(size)}, true, "
+                f"{json.dumps(x)}), {tag}))()") or []
+          sets = [list(p) for p in itertools.combinations(panels, 2)
+                  ][:6] + ([panels[:3]] if len(panels) > 3 else [])
+          for sel in sets:
+            await c.js(f"window.__gkvPicks[{key}].set({json.dumps(sel)})")
+            for size in ('page', 'full', 'half'):
+              tag = json.dumps(f'{name} ticked {sel} {size}')
+              problems += await c.js(
+                  f"(async () => {{ const f = await window.__gkvPicks[{key}].figure({json.dumps(size)}); "
+                  f"f.layout.width = f.layout.width || 1000; return __auditFigure(f, {tag}); }})()"
+              ) or []
+          await c.js(f"window.__gkvPicks[{key}].set([])")
+    out['texts'] = problems
   return out
 
 
@@ -4890,7 +5057,9 @@ def part_charts(chrome, shots=None):
   midplane profiles (real mouse events) zooms it; the downloads draw that zoom (the whole chart for a slide, the
   panel ticked); a new chart made by another choice of show keeps it; one whose x axis is titled otherwise (R) sets
   that axis's zoom aside, the distance again brings it back; a double-click goes back to the kernel's ranges and the
-  next chart keeps none."""
+  next chart keeps none. Every tab's charts (TEXT_TABS) at 1680 and 1280 px windows: no text over another, running
+  into a plot or off the figure, none under the modebar or a pick box; their downloads (slides of the chart and of
+  each panel, ticked sets of panels as shown and for a slide) alike."""
   del shots
   with served(chrome, ['--tab', 'Midplane profiles']) as (url, dbg):
     check(url is not None, 'the charts: view.sh serves the page')
@@ -4924,6 +5093,12 @@ def part_charts(chrome, shots=None):
       r.get('reset') == {} and r.get('after') == {},
       f'a double-click: the kernel\'s ranges ({r.get("reset")}), and the next chart\'s ({r.get("after")})'
   )
+  t = r.get('texts')
+  check(
+      t == [] and len(r.get('charts') or []) >= 16,
+      f'the charts\' texts on the page at 1680 and 1280 px and in their downloads ({len(r.get("charts") or [])} '
+      f'charts): none over another, in a plot not its own, off the figure, under the modebar or a pick box '
+      f'{(t or [])[:6]}')
 
 
 # --------------------------------------------------------------------- flux coordinates, the sheath entrance (11-19)
