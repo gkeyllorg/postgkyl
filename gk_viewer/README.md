@@ -634,6 +634,16 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
 - a double-click shows the sidebar's view again and probes nothing; so does the reset button;
 - another view chosen in the sidebar is shown whole.
 
+## Axis titles in downloads (2026-12-04)
+- **Axis titles in every download.** A download of some panels (the ticked ones, or the panel pointed at for a
+  half-width slide) titles each axis as the chart shows it (`viewer_plots.axis_titles`). An x axis the chart shares
+  down a column takes the title and tick labels of the one at the column's foot. A y title the chart gives a row once
+  goes on the row's first panel. Before, a panel from the top of a column came without its x title and tick labels,
+  and a panel from the right of a row without its y title.
+
+New check (`check_viewer.py`):
+- `labels`: every chart's panels, alone and in pairs, titled as the chart shows them.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a

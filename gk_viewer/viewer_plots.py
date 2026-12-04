@@ -2279,15 +2279,44 @@ def _merged_template(t):
   return _TEMPLATES[key]
 
 
+def axis_titles(fig):
+  """Each axis's title as the chart shows it (layout key -> its text, '' for none): its own; an x axis without one,
+    that of the axis it matches (a column of shared x axes is titled at its foot); a y axis without one, that of the
+    leftmost titled y axis of its row (a row of one quantity, as a profile's two midplanes, is titled at its left)."""
+  lay = fig.layout.to_plotly_json()
+  keys = [k for k in lay if re.fullmatch(r'[xy]axis\d*', k)]
+  own = {k: (lay[k].get('title') or {}).get('text') or '' for k in keys}
+  dom = lambda k: tuple(
+      round(v, 4)
+      for v in (lay.get(k) or {}).get('domain') or (0, 1))  # noqa: E731
+  left = lambda y: dom('xaxis' +
+                       ((lay[y].get('anchor') or 'x')[1:]))  # noqa: E731
+  out = dict(own)
+  for k in keys:
+    if own[k]:
+      continue
+    if k[0] == 'x':
+      out[k] = own.get('xaxis' + (lay[k].get('matches') or 'x')[1:],
+                       '') if lay[k].get('matches') else ''
+    else:
+      row = sorted((left(y), own[y]) for y in keys
+                   if y[0] == 'y' and own[y] and dom(y) == dom(k))
+      out[k] = row[0][1] if row else ''
+  return out
+
+
 def panels_figure(fig, refs):
   """Some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a chart of their own: their traces,
     the legend keys, their lines, end labels, axes and titles, filling in that order a grid of the chart's column
     count (fewer panels than columns: one row). The columns are the chart's where all are filled, else even, with its
     gaps; the rows are as tall as the chart's, with its gaps, and the height follows them (the legend keeping its gap
-    above). One panel's title is the chart's. Returns (figure, the traces' indices in the chart, its shapes' indices).
-    Built from the layout's JSON, taken once, and the panels' traces' (the figure's own JSON would hold the arrays as
-    base64), with the chart's template merged into the default once per template (_merged_template: it was ~0.2 of
-    the ~0.25 s a panel took)."""
+    above). One panel's title is the chart's. Each axis is titled as the chart shows it (axis_titles), once where the
+    chart titles it once: a column of the figure whose x axes the chart shares is titled, and has tick labels, at its
+    lowest panel (the others share its range); a row's y title the chart gives its first panel stays there. Returns
+    (figure, the traces' indices in the chart, its shapes' indices, its axes' layout keys -> the chart's). Built from
+    the layout's JSON, taken once, and the panels' traces' (the figure's own JSON would hold the arrays as base64), with
+    the chart's template merged into the default once per template (_merged_template: it was ~0.2 of the ~0.25 s a panel
+    took)."""
   lay, data = fig.layout.to_plotly_json(), fig.data
   ys = {
       x: (lay.get('xaxis' + x[1:]) or {}).get('anchor') or 'y'
@@ -2364,6 +2393,37 @@ def panels_figure(fig, refs):
     out['yaxis' + ny[1:]] = dict(strip(lay.get('yaxis' + ys[x][1:])),
                                  domain=list(dy),
                                  anchor=nx)
+  shown = axis_titles(fig)
+  titled = lambda a, t: dict(a, title=dict(a.get('title') or {}, text=t)
+                             )  # noqa: E731
+  share = lambda x: (lay.get('xaxis' + x[1:]) or {}).get('matches'
+                                                         ) or x  # noqa: E731
+  for k, x in enumerate(
+      refs):  # x: shared down a column of the figure, titled at its foot
+    xk = 'xaxis' + new[x][0][1:]
+    low = [
+        z for j, z in enumerate(refs) if j % c == k % c and share(z) == share(x)
+    ][-1]
+    if x == low:
+      out[xk] = titled(out[xk], shown['xaxis' + x[1:]])
+      if out[xk].get('showticklabels') is False and x != share(
+          x):  # hidden on the chart: shown at another's foot
+        del out[xk]['showticklabels']
+    else:
+      out[xk] = dict(titled(out[xk], None),
+                     matches=new[low][0],
+                     showticklabels=False)
+  for r in range(
+      -(-len(refs) // c)
+  ):  # y: a row's title where the chart gives one, else once, at the first panel
+    seen = set()
+    for x in refs[r * c:(r + 1) * c]:
+      yk, t = 'yaxis' + new[x][1][1:], shown['yaxis' + ys[x][1:]]
+      own = ((lay.get('yaxis' + ys[x][1:]) or {}).get('title')
+             or {}).get('text')
+      if not own and t and t not in seen:
+        out[yk] = titled(out[yk], t)
+      seen.add(t)
   first = lambda r: r.split(' ')[0] if r else None  # noqa: E731
   ref = lambda r: axis[first(r)] + r[len(first(r)):] if first(
       r) in axis else None  # noqa: E731
@@ -2402,16 +2462,26 @@ def panels_figure(fig, refs):
     out['legend'] = dict(legend, y=1 + (legend['y'] - 1) * P / P2)
   if 'template' in lay:
     out['template'] = _merged_template(lay['template'])
-  return go.Figure(dict(data=traces, layout=out)), idx, sidx
+  axes = {
+      **{
+          'xaxis' + n[0][1:]: 'xaxis' + x[1:]
+          for x, n in new.items()
+      },
+      **{
+          'yaxis' + n[1][1:]: 'yaxis' + ys[x][1:]
+          for x, n in new.items()
+      }
+  }
+  return go.Figure(dict(data=traces, layout=out)), idx, sidx, axes
 
 
 def panel_figure(fig, x):
   """One subplot of a chart (x: its x axis ref) as a chart of its own (panels_figure), as tall as the chart: the panel
-    pointed at, downloaded for a half-width slide. Returns (figure, the traces' indices in the chart, its shapes'
-    indices)."""
-  pf, idx, sidx = panels_figure(fig, [x])
+    pointed at, downloaded for a half-width slide. Returns panels_figure's (figure, trace indices, shape indices,
+    axes)."""
+  pf, idx, sidx, axes = panels_figure(fig, [x])
   pf.update_layout(height=fig.layout.height, legend_y=fig.layout.legend.y)
-  return pf, idx, sidx
+  return pf, idx, sidx, axes
 
 
 def _no_arrays(d):
@@ -2446,36 +2516,49 @@ def slide_spec(fig, size, pal, name):
                 dpi=SLIDE_DPI,
                 label=EXPORT_NAMES[size] + ' (the panel pointed at)')
   return _size_spec(fig, list(range(len(fig.data))),
-                    list(range(len(fig.layout.shapes))), size, pal,
-                    f'{name}_slide_{size}.png')
+                    list(range(len(fig.layout.shapes))), _same_axes(fig), size,
+                    pal, f'{name}_slide_{size}.png')
+
+
+def _same_axes(fig):
+  """A chart's axes' layout keys, each to itself (the axes of a download of the whole chart)."""
+  return {
+      k: k
+      for k in fig.layout.to_plotly_json() if re.fullmatch(r'[xy]axis\d*', k)
+  } or {
+      'xaxis': 'xaxis',
+      'yaxis': 'yaxis'
+  }
 
 
 def selection_spec(fig, refs, pal, name):
   """What the page needs to download some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a
     chart of their own (panels_figure), for each of EXPORT_NAMES: as shown (the page's look; the page sets the width)
     and laid out for a slide. The files are named for the panels' numbers (subplot_refs order, from 1)."""
-  pf, idx, sidx = panels_figure(fig, refs)
+  pf, idx, sidx, axes = panels_figure(fig, refs)
   every = subplot_refs(fig)
   tag = '-'.join(str(every.index(x) + 1) for x in refs)
   return {
       size:
       _size_spec(
-          pf, idx, sidx, size, pal, f'{name}_panels{tag}' +
+          pf, idx, sidx, axes, size, pal, f'{name}_panels{tag}' +
           ('' if size == 'page' else f'_slide_{size}') + '.png')
       for size in EXPORT_NAMES
   }
 
 
-def _size_spec(f, idx, sidx, size, pal, file):
-  """The download of a chart f (on the page: its traces idx and shapes sidx) for a size of EXPORT_NAMES: f as it is
-    ('page') or laid out for a slide (slide_figure)."""
+def _size_spec(f, idx, sidx, axes, size, pal, file):
+  """The download of a chart f (on the page: its traces idx, shapes sidx and axes, its axes' layout keys -> the page's)
+    for a size of EXPORT_NAMES: f as it is ('page') or laid out for a slide (slide_figure)."""
   if size == 'page':
-    return dict(_spec(f, idx, sidx, file, PAGE_DPI), label=EXPORT_NAMES[size])
-  return dict(_spec(slide_figure(f, size, pal), idx, sidx, file, SLIDE_DPI),
+    return dict(_spec(f, idx, sidx, axes, file, PAGE_DPI),
+                label=EXPORT_NAMES[size])
+  return dict(_spec(slide_figure(f, size, pal), idx, sidx, axes, file,
+                    SLIDE_DPI),
               label=EXPORT_NAMES[size])
 
 
-def _spec(sf, idx, sidx, file, dpi):
+def _spec(sf, idx, sidx, axes, file, dpi):
   import json
   j = json.loads(sf.to_json())
   lay = j['layout']
@@ -2492,6 +2575,7 @@ def _spec(sf, idx, sidx, file, dpi):
               traces=traces,
               indices=idx,
               shapes=sidx,
+              axes=axes,
               width=lay.get('width'),
               height=lay['height'],
               dpi=dpi,

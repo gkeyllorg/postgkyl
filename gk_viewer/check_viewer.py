@@ -81,6 +81,7 @@
 19. (2026-12-02) zoom (part_zoom, on this data directory's newest run with drifts): the key the kernel gives a box
     zoomed into is each view's own for its box; --browser: drag a box on the poloidal plane, Shift-drag, click,
     double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
+20. (2026-12-04) labels: every chart's panels, alone and in pairs, titled as the chart shows them.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
 machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, browser,
 layout, liveplot, picks).
@@ -1054,7 +1055,9 @@ def _overlay(summ, other):
 
 def part_labels():
   """No text overlaps: the matplotlib maps measured exactly (every drawn text's box, Agg); the plotly charts by
-    construction (no text but the subplot titles and the legend above the plots, the legend clear of the titles)."""
+    construction (no text but the subplot titles and the legend above the plots, the legend clear of the titles); every
+    chart's panels taken alone and in pairs (viewer_plots.panels_figure, 12-04) titled as the chart shows them: an x
+    title and tick labels at the foot of each column (a panel above shares its axis), a y title in each row."""
   import itertools
   from matplotlib.text import Text
   import gkview as gv
@@ -1125,6 +1128,40 @@ def part_labels():
       not bad,
       f'{nfig} charts: above the plots only subplot titles and the legend, the legend clear of the '
       f'titles{bad[:6] or ""}')
+  bad, nset = [], 0
+  for lab, d, dflt, _ in gv.SIMS[1:2]:
+    run = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab)
+    for name, fig in _charts(run, gv.summary(run)).items():
+      refs = vp.subplot_refs(fig)
+      shown = vp.axis_titles(fig)
+      for sel in [[x] for x in refs
+                  ] + [list(p) for p in itertools.combinations(refs, 2)]:
+        nset += 1
+        pf, _, _, axes = vp.panels_figure(fig, sel)
+        lay, xs = pf.layout, vp.subplot_refs(pf)
+        for nx in xs:
+          xa = lay['xaxis' + nx[1:]]
+          yk = 'yaxis' + (xa.anchor or 'y')[1:]
+          ya = lay[yk]
+          row = [
+              lay['yaxis' + (lay['xaxis' + k[1:]].anchor or 'y')[1:]]
+              for k in xs
+              if tuple(lay['yaxis' +
+                           (lay['xaxis' + k[1:]].anchor or 'y')[1:]].domain) ==
+              tuple(ya.domain)
+          ]
+          if not (xa.matches or
+                  (xa.title.text and xa.showticklabels is not False)):
+            bad.append(f'{lab} {name} {sel}: {nx} untitled')
+          if shown[axes[yk]] and not any(y.title.text for y in row):
+            bad.append(f'{lab} {name} {sel}: row of {nx} has no y title')
+          if xa.title.text and xa.title.text not in shown.values():
+            bad.append(f'{lab} {name} {sel}: {nx} titled {xa.title.text!r}')
+  check(
+      not bad and nset > 50,
+      f'every chart\'s panels alone and in pairs ({nset} sets): an x title and '
+      f'tick labels at each column\'s foot, a y title in each row the chart titles, the titles the chart shows'
+      f'{bad[:6] or ""}')
 
 
 def part_pgkyl():
