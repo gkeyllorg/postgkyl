@@ -852,6 +852,173 @@ def time_unit(t):
   return (1e6, 'µs') if np.max(t, initial=0.0) < 1e-3 else (1e3, 'ms')
 
 
+# ------------------------------------------------------------------------- static: every movie frame at once
+# The sidebar's static switch draws a profile at each of the movie frames on one plot, each curve coloured by its
+# time: viridis from its dark blue end up to its green, TIME_CUT of the way (its yellow end left out), early to late.
+# A chart draws at most STATIC_MOST curves a profile: the movie frames evenly thinned, the first and last kept.
+TIME_CUT = 0.82
+STATIC_MOST = 40
+SPECIES_DASH = {
+    'elc': 'solid',
+    'ion': 'dash'
+}  # a static chart's species: time takes the colour
+# a static chart's targets (time takes the colour): a dash each, in every panel of the Targets tab
+TARGET_DASH = {
+    ('lower', 'outer'): 'solid',
+    ('upper', 'outer'): 'dash',
+    ('lower', 'inner'): 'dot',
+    ('upper', 'inner'): 'dashdot'
+}
+MPL_DASH = {'solid': '-', 'dash': (0, (5, 2.5)), 'dot': ':', 'dashdot': '-.'}
+
+
+@dataclass(frozen=True)
+class StaticFrames:
+  """What a static chart draws: summ (gkview.summary) and its rows to draw (time order), their frames and times
+    (s); of: how many movie frames the summary holds, the rows taken from those."""
+  summ: dict
+  rows: tuple
+  frames: tuple
+  t: tuple
+  of: int
+
+
+def static_frames(summ, movie_frames, most=STATIC_MOST):
+  """The summary rows of the movie frames: at most `most`, evenly thinned (the first and last kept)."""
+  want = {int(f) for f in movie_frames}
+  rows = [i for i, f in enumerate(np.asarray(summ['frames'])) if int(f) in want]
+  of = len(rows)
+  if len(rows) > most:
+    rows = [
+        rows[i] for i in np.unique(
+            np.round(np.linspace(0,
+                                 len(rows) - 1, most)).astype(int))
+    ]
+  return StaticFrames(summ, tuple(rows),
+                      tuple(int(summ['frames'][i]) for i in rows),
+                      tuple(float(summ['t'][i]) for i in rows), of)
+
+
+def static_note(st, brief=False):
+  """What a static chart draws, in words; brief: for a figure's title (its colour bar says the rest)."""
+  if not st.rows:
+    return 'no movie frame has been read yet'
+  ts, tu = time_unit(np.array(st.t))
+  span = f't\u00a0=\u00a0{st.t[0] * ts:.4g}–{st.t[-1] * ts:.4g}\u00a0{tu}'  # one word to wrap_text
+  thinned = len(st.rows) < st.of
+  if brief:
+    return (f'{len(st.rows)} of {st.of}'
+            if thinned else f'{st.of}') + f' movie frames, {span}'
+  part = f', {len(st.rows)} of the {st.of} drawn (evenly spaced)' if thinned else ''
+  return (f'every movie frame{part}: frames {st.frames[0]}–{st.frames[-1]}, '
+          f'{span}, coloured by time')
+
+
+def time_colour(st, t):
+  """The colour of the curve at time t (s) among st's times."""
+  t0, t1 = st.t[0], st.t[-1]
+  f = 0.0 if t1 <= t0 else (t - t0) / (t1 - t0)
+  return matplotlib.colors.to_hex(matplotlib.colormaps['viridis'](TIME_CUT * f))
+
+
+def time_cmap():
+  """The time colours as a matplotlib colour map (a colour bar's)."""
+  return LinearSegmentedColormap.from_list(
+      'time', matplotlib.colormaps['viridis'](np.linspace(0.0, TIME_CUT, 64)))
+
+
+def time_colourbar(fig, st, under=None):
+  """A plotly colour bar of st's times (no data drawn): at the figure's right, or across under the panel whose x
+    domain (paper fraction) is `under`, below its axis title."""
+  ts, tu = time_unit(np.array(st.t))
+  where = dict(x=1.01, xanchor='left', thickness=12) if under is None else dict(
+      orientation='h',
+      x=0.5 * (under[0] + under[1]),
+      xanchor='center',
+      len=under[1] - under[0],
+      lenmode='fraction',
+      y=-0.3,
+      yanchor='top',
+      thickness=10)
+  fig.add_trace(
+      go.Scatter(x=[None],
+                 y=[None],
+                 mode='markers',
+                 showlegend=False,
+                 hoverinfo='skip',
+                 marker=dict(colorscale=_scale([
+                     matplotlib.colors.to_hex(c)
+                     for c in time_cmap()(np.linspace(0, 1, 9))
+                 ]),
+                             cmin=st.t[0] * ts,
+                             cmax=st.t[-1] * ts,
+                             color=[st.t[0] * ts],
+                             showscale=True,
+                             colorbar=dict(title=dict(
+                                 text=f'time ({tu})',
+                                 side='right' if under is None else 'bottom'),
+                                           **where))))
+
+
+def static_profile_figure(run,
+                          st,
+                          qty,
+                          x_mode='distance',
+                          pal=LOOKS['dark'],
+                          slide=None,
+                          title=''):
+  """The quantity at the outboard midplane (the inboard one where the run has no outboard stack) at each of st's
+    frames, coloured by time, a colour bar of the times: the static switch's export. slide: laid out for a slide
+    (SLIDE_SIZES: 'full' or 'half'; text at SLIDE_PT and up, lines SLIDE_LW pt), None: the page's."""
+  side = 'outboard' if 'outboard' in run.layout.stacks else next(
+      iter(run.layout.stacks))
+  label, sym, unit, scale, kind = gv.quantities(run)[qty]
+  R, rsep = gv.midplane_radii(run, side)
+  x, xsep, xlab = side_coordinate(R, rsep, side, x_mode)
+  ts, tu = time_unit(np.array(st.t))
+  width, height = (7.5,
+                   4.6) if slide is None else (SLIDE_SIZES[slide][0],
+                                               5.6 if slide == 'full' else 5.0)
+  title_font = mpl_fonts(pal)[1]
+  with plt.rc_context(mpl_style(pal, slide)):
+    fig, ax = plt.subplots(figsize=(width, height),
+                           dpi=110,
+                           layout='constrained')
+    fig.gkv_slide = slide
+    fig.gkv_fonts = {
+        render_font(f): f
+        for f in theme_fonts(pal.theme) if render_font(f) != f
+    }  # save_figure
+    cmap, norm = time_cmap(), Normalize(st.t[0] * ts, st.t[-1] * ts)
+    for row, t in zip(st.rows, st.t):
+      ax.plot(x,
+              st.summ[f'mid|{side}|{qty}'][row] * scale,
+              color=cmap(norm(t * ts)),
+              lw=SLIDE_LW if slide else 1.3)
+    if np.isfinite(xsep):
+      ax.axvline(xsep,
+                 color=pal.muted,
+                 lw=SLIDE_LW if slide else 1.0,
+                 ls=(0, (5, 3)))
+    bar = fig.colorbar(ScalarMappable(norm, cmap), ax=ax, pad=0.02)
+    bar.set_label(f'time ({tu})')
+    bar.outline.set_visible(False)
+    ax.set_xlabel(tl.mpl(xlab))
+    ax.set_ylabel(tl.unit(label, unit))
+    size = SLIDE_PT if slide else 11
+    ax.set_title('\n'.join(
+        wrap_text(part, size,
+                  theme_fonts(pal.theme)[1], (width - 0.6) * 72)
+        for part in (title, f'{side} midplane, {static_note(st, brief=True)}')
+        if part),
+                 loc='left',
+                 fontsize=size,
+                 fontfamily=title_font)
+    for name in ('top', 'right'):
+      ax.spines[name].set_visible(False)
+  return fig
+
+
 def nice_limit(x):
   """Smallest 1, 2, 2.5 or 5 x 10^n >= x (a colour limit; for a relative change 1 = 100 %)."""
   if not np.isfinite(x) or x <= 0:
@@ -3251,12 +3418,14 @@ def profiles_figure(run,
                     pal=LOOKS['dark'],
                     measured=None,
                     cmp=None,
-                    blocks=None):
+                    blocks=None,
+                    static=None):
   """Outboard and inboard midplane profiles: rows = quantity, both species; solid = shown frame, dotted = first.
     measured = (thomson.Shot, t0, t1 in s): every measured profile over that window (thomson.profiles: Thomson n_e and
     T_e, CHERS T_i, TRANSP T_i and n_D) on its row and species, placed from the run's separatrix at its time.
     cmp: a Cmp, its profiles at its matched frame (long dashes, following the movie). blocks: only the rows of these
-    blocks (None: all)."""
+    blocks (None: all). static: a StaticFrames: its frames' profiles instead (the summary's), each coloured by its
+    time, the species by dash (SPECIES_DASH), a colour bar of the times; no first frame, no cmp."""
   qs = gv.quantities(run)
   rows = [
       r for r in PROFILE_ROWS
@@ -3298,6 +3467,26 @@ def profiles_figure(run,
         name = gv.species_tag(s)[0] + 's' if s else 'potential'
         first = c == 1 and name not in seen
         seen.add(name)
+        if static is not None:
+          ts, tu = time_unit(np.array(static.t))
+          for row, k_, t in zip(static.rows, static.frames, static.t):
+            fig.add_trace(go.Scatter(
+                x=x[keep],
+                y=static.summ[f'mid|{side}|{key}'][row][keep] * scale,
+                mode='lines',
+                line=dict(color=time_colour(static, t),
+                          width=1.5,
+                          dash=SPECIES_DASH.get(s, 'solid')),
+                name=name,
+                legendgroup=name,
+                showlegend=False,
+                meta=dict(pgkyl=pc.midplane(run, side, key, k_, blocks),
+                          curve=curve_tag(run, s)),
+                hovertemplate=f'{name}, frame {k_} ({t * ts:.4g} {tu}): '
+                f'%{{y:.4g}} {unit}<extra></extra>'),
+                          row=r,
+                          col=c)
+          continue
         fig.add_trace(go.Scatter(
             x=x[keep],
             y=v0[keep] * scale,
@@ -3383,11 +3572,22 @@ def profiles_figure(run,
                        row=r,
                        col=c)
     fig.update_xaxes(title_text=tl.html(xlab), row=len(rows), col=c)
-  # solid: the shown frame (the species' own entries); the overlay has its entry (long dashes)
-  legend_key(fig,
-             'first frame',
-             line=dict(color=pal.ink2, width=1.5, dash='dot'),
-             curve=curve_tag(run))
+  if static is None:
+    # solid: the shown frame (the species' own entries); the overlay has its entry (long dashes)
+    legend_key(fig,
+               'first frame',
+               line=dict(color=pal.ink2, width=1.5, dash='dot'),
+               curve=curve_tag(run))
+  else:  # the species by dash, the time by colour (its bar)
+    for s in run.species:
+      legend_key(fig,
+                 gv.species_tag(s)[0] + 's',
+                 line=dict(color=pal.ink2,
+                           width=2,
+                           dash=SPECIES_DASH.get(s, 'solid')),
+                 curve=curve_tag(run, s))
+    if static.rows:
+      time_colourbar(fig, static)
   legend_key(fig,
              'separatrix',
              line=dict(color=pal.muted, width=1, dash='dash'))
@@ -3396,6 +3596,8 @@ def profiles_figure(run,
                'TRANSP, predicted by its model',
                line=dict(MODEL_LINE, color=pal.ink2, dash='dot'),
                curve=predicted)
+  if static is not None:  # one curve a frame: the hover names the one under the pointer
+    return _layout(fig, 190 * len(rows) + 120, pal, r=90, hovermode='closest')
   return _layout(fig, 190 * len(rows) + 120, pal, hovermode='x unified')
 
 
@@ -3508,10 +3710,13 @@ def targets_figure(run,
                    t_now,
                    pal=LOOKS['dark'],
                    cmp=None,
-                   blocks=None):
+                   blocks=None,
+                   static=None):
   """q_par at each target against the midplane distance of its flux surface (shown frame, lambda_q as vertical
     lines); lambda_q and the peak q_par over time. cmp: a Cmp, its targets of the same name in long dashes. blocks:
-    the targets whose leg is chosen."""
+    the targets whose leg is chosen. static: a StaticFrames: the first panel draws its frames' q_par instead (the
+    summary's), each coloured by its time, a target by its dash in every panel (TARGET_DASH), a colour bar of the
+    times; no lambda_q lines, no cmp."""
   ts, tu = time_unit(summ['t'])
   tgs = shown_targets(run, blocks)
   if not tgs and run.nb:  # the empty run: the panels, empty
@@ -3519,15 +3724,16 @@ def targets_figure(run,
         'no target among the chosen blocks (a target belongs to the SOL block holding its plate)'
         if run.layout.targets else
         'this run has no target plate (no physical theta face off Z = 0)')
-  fig = subplots(rows=1,
-                 cols=3,
-                 horizontal_spacing=0.07,
-                 column_widths=[0.38, 0.31, 0.31],
-                 subplot_titles=[
-                     'heat flux at the targets (shown frame)',
-                     tl.html(r'heat-flux width $\lambda_\mathrm{q}$'),
-                     'peak heat flux'
-                 ])
+  fig = subplots(
+      rows=1,
+      cols=3,
+      horizontal_spacing=0.07,
+      column_widths=[0.38, 0.31, 0.31],
+      subplot_titles=[
+          'heat flux at the targets (' +
+          ('every movie frame' if static is not None else 'shown frame') + ')',
+          tl.html(r'heat-flux width $\lambda_\mathrm{q}$'), 'peak heat flux'
+      ])
   flow = summ[
       't'] > 0  # t = 0 has no flow yet (q_par = 0): left out of the time traces, as on the posters
   t = summ['t'][flow] * ts
@@ -3540,36 +3746,59 @@ def targets_figure(run,
   shown_cmp = False
   for tg in tgs:
     st = target_style(pal, tg)
+    if static is not None:
+      st['dash'] = TARGET_DASH.get((tg.updown, tg.side), st['dash'])
     line = dict(color=st['color'], width=2, dash=st['dash'])
     q, x, lam = gv.target_heat_flux(run, fr, tg)
     mk = dict(size=8,
               symbol=st['symbol'],
               line=dict(color=pal.surf, width=1.5),
               maxdisplayed=12)
-    fig.add_trace(go.Scatter(
-        x=x,
-        y=q / 1e6,
-        mode='lines+markers',
-        marker=mk,
-        line=line,
-        name=tg.name,
-        legendgroup=tg.name,
-        meta=dict(live=f'q|{tg.name}',
-                  scale=1e-6,
-                  pgkyl=pc.plate(run, tg, '{frame}'),
-                  curve=curve_tag(run)),
-        hovertemplate=
-        f'{tg.name}: %{{y:.4g}} MW/m² at %{{x:.3g}} mm<extra></extra>'),
-                  row=1,
-                  col=1)
+    if static is not None:
+      ts_, tu_ = time_unit(np.array(static.t))
+      for row, k_, t_ in zip(static.rows, static.frames, static.t):
+        fig.add_trace(go.Scatter(
+            x=x,
+            y=static.summ[f'q|{tg.name}'][row] / 1e6,
+            mode='lines',
+            line=dict(color=time_colour(static, t_), width=1.5,
+                      dash=st['dash']),
+            name=tg.name,
+            legendgroup=tg.name,
+            showlegend=False,
+            meta=dict(pgkyl=pc.plate(run, tg, k_), curve=curve_tag(run)),
+            hovertemplate=f'{tg.name}, frame {k_} ({t_ * ts_:.4g} {tu_}): '
+            f'%{{y:.4g}} MW/m² at %{{x:.3g}} mm<extra></extra>'),
+                      row=1,
+                      col=1)
+      legend_key(fig, tg.name, line=line, marker=mk, curve=curve_tag(run))
+    else:
+      fig.add_trace(go.Scatter(
+          x=x,
+          y=q / 1e6,
+          mode='lines+markers',
+          marker=mk,
+          line=line,
+          name=tg.name,
+          legendgroup=tg.name,
+          meta=dict(live=f'q|{tg.name}',
+                    scale=1e-6,
+                    pgkyl=pc.plate(run, tg, '{frame}'),
+                    curve=curve_tag(run)),
+          hovertemplate=
+          f'{tg.name}: %{{y:.4g}} MW/m² at %{{x:.3g}} mm<extra></extra>'),
+                    row=1,
+                    col=1)
     # always drawn, transparent where lambda_q is undefined (a LivePlot moves it and shows it per frame); parked
-    # on the curve's middle then, so it widens no axis
-    fig.add_vline(x=lam if np.isfinite(lam) else float(x[len(x) // 2]),
-                  row=1,
-                  col=1,
-                  name=f'lam|{tg.name}',
-                  line=dict(color=st['color'], width=1.4, dash=st['lam_dash']),
-                  opacity=1.0 if np.isfinite(lam) else 0.0)
+    # on the curve's middle then, so it widens no axis. Not on a static chart: one frame's
+    if static is None:
+      fig.add_vline(x=lam if np.isfinite(lam) else float(x[len(x) // 2]),
+                    row=1,
+                    col=1,
+                    name=f'lam|{tg.name}',
+                    line=dict(color=st['color'], width=1.4,
+                              dash=st['lam_dash']),
+                    opacity=1.0 if np.isfinite(lam) else 0.0)
     for c, y, fmt in ((2, summ[f'lam|{tg.name}'][flow], '%{y:.3f} mm'),
                       (3, np.nanmax(summ[f'q|{tg.name}'][flow], axis=1) / 1e6,
                        '%{y:.4g} MW/m²')):
@@ -3591,7 +3820,7 @@ def targets_figure(run,
                     row=1,
                     col=c)
     tb = cmp_tg.get(tg.name)
-    if tb is None:
+    if tb is None or static is not None:
       continue
     lb = cmp_line(line)
     qb, xb, lamb = gv.target_heat_flux(
@@ -3679,6 +3908,10 @@ def targets_figure(run,
       dtick='D2',
       row=1,
       col=3)
+  if static is not None:  # each target's entry: its hue (side) and dash; the first panel's colour: time
+    if static.rows:
+      time_colourbar(fig, static, under=fig.layout.xaxis.domain)
+    return _layout(fig, 520, pal, b=150, hovermode='closest')
   # each target's entry shows its hue (side) and dash (upper / lower); the overlay has its own entry
   legend_key(fig,
              tl.html(r'$\lambda_\mathrm{q}$ (vertical lines)'),

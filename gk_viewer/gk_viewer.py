@@ -804,6 +804,17 @@ def _(get_rz, zoom_pick):
 
 
 @app.cell
+def _(mo, prefs):
+  # static: the Midplane profiles and Targets charts draw every movie frame at once, each curve coloured by its time,
+  # and the movie export is a picture of the shown quantity at the outboard midplane over them; dynamic (off): the
+  # shown frame, the playback, the movie
+  static_pick = mo.ui.switch(value=bool(prefs.get('static', False)),
+                             label='static: every movie frame at once',
+                             on_change=lambda v: prefs.update(static=v))
+  return (static_pick, )
+
+
+@app.cell
 def _(frames, get_k, mo, set_k):
   # no frames (the empty run): the slider in its place, idle (a slider needs a step: 0, never read)
   frame_pick = mo.ui.slider(steps=frames or [0],
@@ -913,6 +924,7 @@ def _(
     reload_btn,
     run_pick,
     sim_pick,
+    static_pick,
     sync_btn,
     sync_note,
     theme_pick,
@@ -936,6 +948,10 @@ def _(
           mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')
           if cmp_err else mo.md(''),
           mo.md('---'),
+          static_pick,
+          mo.
+          md('<small>Static: the profile tabs draw every movie frame, coloured by time (dark blue to green); '
+             'off (dynamic): the frame below, the playback</small>'),
           frame_pick,
           mo.
           md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
@@ -1432,6 +1448,8 @@ def _(frames, mo):
                           full_width=True)
   movie_fps = mo.ui.number(start=1, stop=60, step=1, value=10, label='frames/s')
   make_movie_btn = mo.ui.run_button(label='Make movie', disabled=not frames)
+  static_btn = mo.ui.run_button(label='Make the static picture',
+                                disabled=not frames)
   # the figure and the movie laid out for the page or for a slide (viewer_plots.SLIDE_SIZES: text >= 16 pt there)
   export_size = mo.ui.dropdown(
       {
@@ -1442,7 +1460,7 @@ def _(frames, mo):
       value='the page',
       label='laid out for')
   return (export_size, fig_fmt, fig_name, make_movie_btn, movie_fps, movie_name,
-          save_fig_btn, save_view_btn, state_name)
+          save_fig_btn, save_view_btn, state_name, static_btn)
 
 
 @app.cell
@@ -1594,6 +1612,7 @@ def _(
     blocks,
     drift_layer,
     export_size,
+    fig_fmt,
     layers_shown,
     log_pick,
     make_movie_btn,
@@ -1609,9 +1628,12 @@ def _(
     qty_pick,
     run,
     rz_box,
+    static_btn,
+    static_pick,
     summ,
     traceback,
     vp,
+    x_pick,
     zoom_pick,
 ):
   movie_msg = mo.md(
@@ -1619,7 +1641,45 @@ def _(
       f'{len(movie_frames) / max(movie_fps.value, 1):.1f} s; about '
       f'{0.3 * len(movie_frames):.0f} s to render._' +
       ('' if rz_box is None else f' _{vp.zoom_note(rz_box)}_'))
-  if make_movie_btn.value:
+  if static_pick.value:  # the static picture: the shown quantity's values at the outboard midplane, by time
+    _st = vp.static_frames(summ, movie_frames)
+    _label = vp.gv.quantities(run)[qty_pick.value][0]
+    movie_msg = mo.md(
+        f'_{_label} at the outboard midplane (its values, whatever the mode), {vp.static_note(_st)}; as '
+        f'{fig_fmt.value}, {vp.EXPORT_NAMES[export_size.value]}._')
+  if static_pick.value and static_btn.value:
+    _slide = None if export_size.value == 'page' else export_size.value
+    _path = out_path(
+        movie_name.value,
+        base_name.rsplit('_frame', 1)[0] +
+        f'_static_{movie_frames[0]}-{movie_frames[-1]}' +
+        (f'_slide_{_slide}' if _slide else ''), fig_fmt.value)
+    try:
+      os.makedirs(os.path.dirname(_path), exist_ok=True)
+      _fig = vp.static_profile_figure(
+          run,
+          _st,
+          qty_pick.value,
+          x_pick.value,
+          pal,
+          slide=_slide,
+          title=f'{run.title} · {run.sim} · {run.name}')
+      vp.save_figure(_fig, _path)
+      vp.plt.close(_fig)
+      _data = open(_path, 'rb').read()
+      movie_msg = mo.vstack([
+          mo.callout(mo.md(f'Saved `{_path}`'), kind='success'),
+          mo.image(_data) if fig_fmt.value == 'png' else mo.md(''),
+          mo.download(data=_data,
+                      filename=os.path.basename(_path),
+                      label='Download the picture')
+      ])
+    except Exception as _e:
+      movie_msg = mo.callout(mo.md(
+          f'**{type(_e).__name__}:** {_e}\n\n```\n{traceback.format_exc()}\n```'
+      ),
+                             kind='danger')
+  if make_movie_btn.value and not static_pick.value:
     _slide = None if export_size.value == 'page' else export_size.value
     _path = out_path(
         movie_name.value,
@@ -1725,7 +1785,9 @@ def _(
     scale_pick,
     set_tab,
     state_name,
+    static_btn,
     static_figure,
+    static_pick,
     subprocess,
     summ,
     t_now,
@@ -1816,6 +1878,13 @@ def _(
         f'{run.shot}`.')
     return _items + [mo.callout(mo.md(f'{_why} {_how}'), kind='neutral')]
 
+  # static (the sidebar's switch): the profile charts draw every movie frame (the summary's), coloured by time
+  _over_frames = vp.static_frames(summ,
+                                  movie_frames) if static_pick.value else None
+  _static_note = [
+      mo.md(f'<small>Static: {vp.static_note(_over_frames)}.</small>')
+  ] if _over_frames is not None else []
+
   def _profiles():
     _measured, _top, _notes = None, _fetch(), []
     if th is not None:  # the measured profiles: on the sidebar's experiment switch, as every curve of theirs
@@ -1838,7 +1907,9 @@ def _(
                                pal=pal,
                                measured=_measured,
                                cmp=cmp,
-                               blocks=blocks), 'midplane_profiles'),
+                               blocks=blocks,
+                               static=_over_frames), 'midplane_profiles'),
+        *_static_note,
         *_notes,
         _live(
             vp.history_figure(run,
@@ -1868,7 +1939,9 @@ def _(
                               t_now,
                               pal=pal,
                               cmp=cmp,
-                              blocks=blocks), 'targets'),
+                              blocks=blocks,
+                              static=_over_frames), 'targets'),
+        *_static_note,
         mo.
         md('<small>λq: the midplane width holding 63 % of the parallel heat flux reaching the target, each SOL '
            'flux surface placed at its midplane radius (DPP 2025 definition, as on the progress posters). '
@@ -2305,9 +2378,13 @@ def _(
           "#### The grid (the run's cells, each block in its region's colour)"),
       grid_export,
       mo.
-      md('#### A movie (the map over the sidebar\'s movie frames, one colour scale)'
+      md('#### The static picture (the shown quantity at the outboard midplane over the sidebar\'s movie '
+         'frames, coloured by time; the sidebar\'s static switch)'
+         if static_pick.value else
+         '#### A movie (the map over the sidebar\'s movie frames, one colour scale)'
          ),
-      mo.hstack([movie_name, movie_fps, make_movie_btn],
+      mo.hstack([movie_name, static_btn] if static_pick.value else
+                [movie_name, movie_fps, make_movie_btn],
                 align='end',
                 justify='start'),
       movie_msg,

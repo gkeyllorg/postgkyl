@@ -748,6 +748,22 @@ labels placed before (the middle row's cells first); where no cell of a block is
 blocks around an X-point at 16 pt), the label moves to the nearest clear point (rings 2-8 em out) with a thin
 leader line back to its block. Every label lies inside the box with its whole text.
 
+## Static: every movie frame on one plot (2026-12-08)
+A switch in the sidebar, above the frame slider: on (static), the Midplane profiles and Targets tabs draw every movie
+frame at once, one curve per frame coloured by its time (viridis from dark blue, cut at 0.82 before its yellow, so the
+latest frame is neon green), with a colour bar of the times; off (dynamic), the shown frame and the playback, as
+before. The movie keeps playing the map either way. In static mode time takes the colour, so the species are told
+apart by dash (electrons solid, ions dashed) and the targets by dash too (lower outer solid, upper outer dashed, lower
+inner dotted, upper inner dash-dot), each with a legend key; the λq line and the compared run are left out. Curves come
+from the summary cache (`vp.static_frames`): the sidebar's movie frames, at most 40 (`STATIC_MOST`), evenly thinned
+with the first and last kept; a note under each chart says which were drawn. Each curve keeps its pgkyl command.
+
+The movie export becomes a picture ("Make the static picture", png / pdf / svg as the figure's): the sidebar's quantity
+at the outboard midplane (the inboard one where a run has no outboard stack) against the x the profiles use, one curve
+per drawn frame, the colour bar at the right (`vp.static_profile_figure`). It follows "laid out for": the page 7.5 x
+4.6 in, a full slide 12 x 5.6 in, half a slide 6.2 x 5.0 in, text at 16 pt and lines 2 pt on a slide. File name:
+`..._static_<first>-<last>[_slide_full|_slide_half]`.
+
 ## The strips' region names (2026-12-08)
 The unrolled strips name their regions under the plot, across, where each run of theta columns lies: "upper private
 flux", "core", "lower private flux" (`gkview.Strip.under`, from the targets each private-flux block leads to; neighbours
