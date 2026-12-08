@@ -428,8 +428,8 @@ class Stack:
 # strip bands, y in 0..8: (y0, height). A chain's SOL blocks over the blocks under them, or one band for a chain
 # with nothing under it (a single-block run, a core ring)
 BANDS = {'sol': (4.0, 4.0), 'in': (0.0, 4.0), 'all': (0.0, 8.0)}
-TWO_BAND_LABELS = (('core edge', 0.4), ('core / PF', 2.2), ('separatrix', 4.0),
-                   ('SOL', 6.0))
+# down the left of a strip of two bands; the lower band's regions are named under the strip (Strip.under)
+TWO_BAND_LABELS = (('separatrix', 4.0), ('SOL', 6.0))
 
 
 @dataclass
@@ -441,6 +441,8 @@ class Strip:
   width: int
   ylabels: tuple = TWO_BAND_LABELS  # (label, y) down the strip's left side
   sep: object = 4.0  # y of the separatrix line, or None (one band)
+  under: tuple = (
+  )  # (x0, x1, label) under the strip: the lower band's regions ('core', 'upper private flux', ...)
 
 
 @dataclass
@@ -696,8 +698,17 @@ def derive_layout(conn, nodes, r_axis=None, lcfs=None):
             [[c] for c in sol_chains
              if 'mirror' in (c['start'], c['end']) and id(c) not in paired])
   groups.sort(key=lambda g: 0 if g[0]['side'] == 'outboard' else 1)
+
+  def under_name(
+      p
+  ):  # the region of a block under a SOL block: a private-flux block by its target's side
+    if region[p] == 'pf':
+      ud = next((t.updown for t in targets if t.pf == p), '')
+      return f'{ud} private flux'.strip()
+    return REGION_LABEL[region[p]]
+
   for g in groups:
-    items, segs, x, mx = [], [], 0, None
+    items, segs, under, x, mx = [], [], [], 0, None
     for c in g:
       if c['start'] == 'mirror':
         mx = x
@@ -706,6 +717,12 @@ def derive_layout(conn, nodes, r_axis=None, lcfs=None):
         items.append((b, x, 'sol'))
         if inner_of(b) is not None:
           items.append((inner_of(b), x, 'in'))
+          name = under_name(inner_of(b))
+          # one label over neighbours of one region, but not across the reflecting midplane
+          if under and under[-1][2] == name and under[-1][1] == x and x != mx:
+            under[-1] = (under[-1][0], x + nt, name)
+          else:
+            under.append((x, x + nt, name))
         segs.append((x, x + nt, lab))
         x += nt
       if c['end'] == 'mirror' and len(g) == 1:
@@ -715,7 +732,7 @@ def derive_layout(conn, nodes, r_axis=None, lcfs=None):
              if mx is not None and len(g) == 2 else
              f'every cell, unrolled: {side} strip')
     if any(band == 'in' for _, _, band in items):
-      strips.append(Strip(title, items, segs, mx, x))
+      strips.append(Strip(title, items, segs, mx, x, under=tuple(under)))
     else:
       strips.append(
           Strip(title, [(b, x0, 'all') for b, x0, _ in items],
@@ -748,9 +765,9 @@ def derive_layout(conn, nodes, r_axis=None, lcfs=None):
                 segs,
                 mx,
                 x,
-                ylabels=(('core edge', 0.4), ('core', ys / 2), ('LCFS', ys),
-                         ('SOL', (ys + 8) / 2)),
-                sep=ys))
+                ylabels=(('LCFS', ys), ('SOL', (ys + 8) / 2)),
+                sep=ys,
+                under=((0, x, 'core'), )))
       continue
     strips.append(
         Strip(f'every cell, unrolled: {regs}' +

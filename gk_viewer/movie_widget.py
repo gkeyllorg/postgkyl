@@ -226,6 +226,7 @@ def movie_data(run,
              width=st.width,
              mirror_x=st.mirror_x,
              segments=st.segments,
+             under=st.under,
              ylabels=[[lab, y] for lab, y in st.ylabels],
              sep=st.sep,
              rects=_b64(np.array(rects, np.float32)),
@@ -763,9 +764,10 @@ function render({ model, el }) {
     const W = Math.max(320, Math.floor(el.clientWidth - 24)), stack = W < 900;
     $('.grid').style.flexDirection = stack ? 'column' : 'row';
     const LW = stack ? W : Math.round(W * 0.28), RW = stack ? W : W - LW - 12, ns = strips.length;
-    const SH = ns === 1 ? 170 : ns === 2 ? 128 : 100, ST_TOP = 42, ST_GAP = 16, CB = 58;
+    // ST_UNDER: under a strip, its lower band's regions (s.under)
+    const SH = ns === 1 ? 170 : ns === 2 ? 128 : 100, ST_TOP = 42, ST_UNDER = 18, ST_GAP = 10, CB = 58;
     const TH = ns === 1 ? 150 : ns === 2 ? 104 : 80, T_TOP = 34;
-    const stripsH = ns * (ST_TOP + SH) + (ns - 1) * ST_GAP + CB;
+    const stripsH = ns * (ST_TOP + SH + ST_UNDER) + (ns - 1) * ST_GAP + CB;
     const stH = ns * (T_TOP + TH) + (ns - 1) * 10 + 30;
     const PH = sides.length ? 146 : 0, profH = sides.length * PH + (sides.length ? 24 : 0);
     // the right column: the strips, the space-time surface's choice (its label's box and margin), the space-time panels
@@ -773,7 +775,7 @@ function render({ model, el }) {
     const rzH = stack ? Math.max(300, Math.min(560, Math.round(0.8 * W))) : Math.max(300, stripsH + pickH + stH - profH);
     ctx.strips = setup(cv.strips, RW, stripsH); ctx.st = setup(cv.st, RW, stH);
     ctx.rz = setup(cv.rz, LW, rzH); ctx.prof = setup(cv.prof, LW, Math.max(profH, 1));
-    geo = { W, LW, RW, ns, SH, ST_TOP, ST_GAP, CB, TH, T_TOP, PH, rzH, stripsH, stH, ML: 82, MR: 10 };
+    geo = { W, LW, RW, ns, SH, ST_TOP, ST_UNDER, ST_GAP, CB, TH, T_TOP, PH, rzH, stripsH, stH, ML: 82, MR: 10 };
     buildRZ(); buildST();
   }
 
@@ -1023,7 +1025,7 @@ function render({ model, el }) {
     x.save(); x.translate(11, g.mt + g.ph / 2); x.rotate(-Math.PI / 2); text(x, 'Z (m)', 0, 0, { align: 'center' }); x.restore();
   }
 
-  function stripArea(k) { const top = k * (geo.ST_TOP + geo.SH + geo.ST_GAP) + geo.ST_TOP;
+  function stripArea(k) { const top = k * (geo.ST_TOP + geo.SH + geo.ST_UNDER + geo.ST_GAP) + geo.ST_TOP;
     return { top, pw: geo.RW - geo.ML - geo.MR }; }
 
   function drawStrips(i0, i1, a) {
@@ -1040,6 +1042,13 @@ function render({ model, el }) {
         if (!t) continue;
         const half = x.measureText(t).width / 2, cx = Math.min(Math.max(X((xa + xb) / 2), half + 2), geo.RW - half - 2);
         text(x, t, cx, top - 7, { align: 'center' });
+      }
+      for (const [xa, xb, lab] of s.under || []) {   // the lower band's regions, under it ('PF' where narrow)
+        const t = fitText(x, lab.endsWith('private flux') ? [lab, lab.replace('private flux', 'PF'), 'PF'] : [lab],
+                          Math.abs(X(xb) - X(xa)) - 4);
+        if (!t) continue;
+        const half = x.measureText(t).width / 2, cx = Math.min(Math.max(X((xa + xb) / 2), half + 2), geo.RW - half - 2);
+        text(x, t, cx, Y(0) + 14, { align: 'center' });
       }
       const R = s.rects;
       for (let r = 0; r < s.cells.length; r++) {
@@ -1060,7 +1069,7 @@ function render({ model, el }) {
       x.strokeStyle = L.accent; x.lineWidth = 1.2;
       for (const [xa, xb] of s.segments) { const q = rr[`${k}:${xa}`]; if (!q) continue;
         x.strokeRect(Math.min(X(xa), X(xb)), Y(q[0] + q[1]), Math.abs(X(xb) - X(xa)), Y(q[0]) - Y(q[0] + q[1])); }
-      for (const [lab, v] of (s.ylabels || [['core edge', 0.4], ['core / PF', 2.2], ['separatrix', 4], ['SOL', 6]]))
+      for (const [lab, v] of (s.ylabels || [['separatrix', 4], ['SOL', 6]]))
         text(x, lab, geo.ML - 8, Y(v), { align: 'right', base: 'middle' });
       for (const c of D.bad[i0]) { const r = s.where[c]; if (r < 0) continue;
         cross(x, X(R[4 * r] + 0.5), Y(R[4 * r + 1] + R[4 * r + 2] / 2)); }

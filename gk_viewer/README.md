@@ -748,6 +748,14 @@ labels placed before (the middle row's cells first); where no cell of a block is
 blocks around an X-point at 16 pt), the label moves to the nearest clear point (rings 2-8 em out) with a thin
 leader line back to its block. Every label lies inside the box with its whole text.
 
+## The strips' region names (2026-12-08)
+The unrolled strips name their regions under the plot, across, where each run of theta columns lies: "upper private
+flux", "core", "lower private flux" (`gkview.Strip.under`, from the targets each private-flux block leads to; neighbours
+with one name merge, except across a half domain's mirror). They replace the 'core / PF' and 'core edge' labels on the
+y axis, which now reads 'separatrix' at the band edge and 'SOL' above it (a limited run's strip: 'LCFS' and 'SOL',
+'core' under it). The
+movie's canvas and the static figure draw them the same; the static figure shares the row with 'midplane'.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a

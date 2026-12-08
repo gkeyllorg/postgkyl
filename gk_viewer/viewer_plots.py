@@ -1479,7 +1479,7 @@ def map_figure(run,
                             width_ratios=[1.0, 2.6],
                             height_ratios=[1] * nstrip + [0.1],
                             wspace=0.22,
-                            hspace=0.95 if nstrip >= 2 else 0.7,
+                            hspace=1.35 if nstrip >= 2 else 0.7,
                             left=0.085,
                             right=0.985,
                             top=(0.88 if nstrip >= 2 else 0.82) - title_band,
@@ -1641,15 +1641,22 @@ def map_figure(run,
           axk.axvline(xa, color=pal.muted, lw=lw(0.6))
       if st.mirror_x is not None:
         axk.axvline(st.mirror_x, color=pal.ink, lw=lw(1.4))
-        # x runs right to left (below): the strip's end is at the left
-        axk.text(st.mirror_x,
+      # under the strip, in one row clear of each other: its lower band's regions, and a half domain's midplane
+      row = [(0.5 * (xa + xb), lab, fs(9.5), pal.ink2)
+             for xa, xb, lab in st.under]
+      if st.mirror_x is not None:
+        row.append((st.mirror_x, 'midplane', fs(9), pal.ink))
+      places = segment_labels([(c, 0.5 * text_px(lab, size, text_font) * per_pt)
+                               for c, lab, size, _ in row], st.width,
+                              6 * per_pt)
+      for (_, lab, size, color), x in zip(row, places):
+        axk.text(x,
                  -0.35,
-                 'midplane',
+                 lab,
+                 ha='center',
                  va='top',
-                 fontsize=fs(9),
-                 color=pal.ink,
-                 ha='left' if st.mirror_x >= st.width -
-                 0.5 else 'right' if st.mirror_x <= 0.5 else 'center')
+                 fontsize=size,
+                 color=color)
       # reflected left-right: turned a quarter turn (outboard strip clockwise, inboard anticlockwise) a strip
       # lies as its cells do in the poloidal plane (upper leg up, core inside, SOL outside)
       axk.set_xlim(st.width, 0)
@@ -1787,7 +1794,8 @@ def segment_labels(labels, width, gap):
   h = [labels[i][1] for i in order]
   for k in range(1, len(x)):  # pushed up, past the one below
     x[k] = max(x[k], x[k - 1] + h[k - 1] + h[k] + gap)
-  x[-1] = min(x[-1], width - h[-1]) if x else 0
+  if x:
+    x[-1] = min(x[-1], width - h[-1])
   for k in range(len(x) - 2, -1,
                  -1):  # then down, below the one above (the upper end holds)
     x[k] = min(x[k], x[k + 1] - h[k + 1] - h[k] - gap)
