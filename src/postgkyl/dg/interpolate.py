@@ -103,8 +103,8 @@ def interpolate(values: np.ndarray,
     ``(refined_cells..., num_fields)`` NumPy value array.
   """
   num_dims = len(grid)
-  if poly_order == 0:
-    # Adapt for piecewise-constant fields.
+  if poly_order == 0 and nodal:
+    # p0 node values are the cell values.
     return [np.asarray(g) for g in grid], np.array(values, dtype=np.float64)
   split = {"cdim": cdim, "vdim": vdim}
   if num_dims == 1 and basis_type == "hybrid":
