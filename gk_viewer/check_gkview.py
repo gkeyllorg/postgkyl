@@ -420,7 +420,8 @@ check(
     f'launch among them ({len(v["unknown"])} unknown), {len(ro.jobs(sim2))} job(s), the start-up report'
 )
 
-# 17. the cluster badge's cluster (gkview.cluster_of): the viewer.json setting wins, then a known cluster's marks,
+# 17. the cluster badge's cluster (gkview.cluster_of): the viewer.json setting wins, then a known cluster's marks
+# (an environment variable, a host glob: Stellar-AI's, whose Slurm name is unknown, never matches a host without one),
 # then Slurm's name, then the host's; Slurm is asked only when the rest does not decide; the logo by its name's file
 import tempfile  # noqa: E402
 
@@ -437,6 +438,7 @@ got = [
                   'h1',
                   slurm('x'),
                   logo_dir=logos),
+    gv.cluster_of(None, {}, 'stellarai-vis2', slurm('x'), logo_dir=logos),
     gv.cluster_of(None, {}, 'h2', slurm('perlmutter'), logo_dir=logos),
     gv.cluster_of(None, {}, 'h3', slurm('della'), logo_dir=logos),
     gv.cluster_of(None, {}, 'h4', slurm(''), logo_dir=logos)
@@ -455,11 +457,12 @@ for setting in (3, {
   except ValueError:
     refused.append(setting)
 check(
-    [c.name
-     for c in got] == ['Perlmutter', 'Stellar-AI', 'Perlmutter', 'della', 'h4']
-    and [c.host for c in got] == ['login04', 'h1', 'h2', 'h3', 'h4']
+    [c.name for c in got]
+    == ['Perlmutter', 'Stellar-AI', 'Stellar-AI', 'Perlmutter', 'della', 'h4']
+    and [c.host
+         for c in got] == ['login04', 'h1', 'stellarai-vis2', 'h2', 'h3', 'h4']
     and asked == ['perlmutter', 'della', '']
-    and [bool(c.logo) for c in got] == [True, False, True, False, False]
+    and [bool(c.logo) for c in got] == [True, False, False, True, False, False]
     and len(refused) == 4,
     f'the cluster badge: {[(c.name, c.host, bool(c.logo)) for c in got]}, Slurm asked for {asked}, '
     f'{len(refused)} of 4 malformed viewer.json "cluster" settings refused')

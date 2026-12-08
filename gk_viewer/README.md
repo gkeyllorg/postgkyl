@@ -710,7 +710,8 @@ browser tab's title (`Gkeyll run viewer · Perlmutter`). `gkview.this_cluster` d
 - viewer.json's `cluster` wins: a name, or `{"name": ..., "logo": <image file, relative to base>}`;
 - else a cluster of `gkview.KNOWN_CLUSTERS` any of whose marks matches: an environment variable (Perlmutter:
   `NERSC_HOST=perlmutter`), Slurm's `ClusterName` (`scontrol show config`, asked only when nothing else decides), or
-  a host-name glob. Only Perlmutter is listed: add a cluster there once its marks are known;
+  a host-name glob. Listed: Perlmutter (`NERSC_HOST`, Slurm `perlmutter`) and Stellar-AI (hosts `stellarai*`,
+  e.g. `stellarai-vis2`; its Slurm name unknown); add a cluster there once its marks are known;
 - else Slurm's `ClusterName`, else the host's name, so two clusters' viewers still differ.
 
 The logo: the setting's, else `logo/clusters/<the name in lower case>.png` when there is one (none is shipped). A

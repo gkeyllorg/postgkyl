@@ -172,9 +172,13 @@ class Cluster:
 
 
 # Clusters recognised without a viewer.json setting: (name, {environment variable: value}, Slurm's ClusterName,
-# host-name globs); a cluster is recognised by any one of its marks. Add a cluster here once its marks are known.
-KNOWN_CLUSTERS = (('Perlmutter', dict(NERSC_HOST='perlmutter'), 'perlmutter',
-                   ()), )
+# host-name globs, matched against the short host name); a cluster is recognised by any one of its marks (None:
+# that mark unknown). Add a cluster here once its marks are known.
+KNOWN_CLUSTERS = (
+    ('Perlmutter', dict(NERSC_HOST='perlmutter'), 'perlmutter', ()),
+    # Princeton's StellarAI (stellarai-vis2.princeton.edu, ...)
+    ('Stellar-AI', {}, None, ('stellarai*', )),
+)
 # A cluster's logo without a viewer.json setting: logo/clusters/<its name in lower case>.png, when there is one
 CLUSTER_LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 'logo', 'clusters')
