@@ -82,7 +82,8 @@ def scan_outputs(directory: str) -> dict[str, Output]:
   if not os.path.isdir(directory):
     return {}
   families: dict[str, dict] = {}
-  for file_name in sorted(glob.glob(os.path.join(directory, "*.gkyl"))):
+  for file_name in sorted(f for ext in ("*.gkyl", "*.h5")
+                          for f in glob.glob(os.path.join(directory, ext))):
     name = io.parse_output_name(file_name)
     if name.restart:
       continue
@@ -446,7 +447,8 @@ def _file_loads(output: Output, frames) -> list[Step]:
   if len(files) > 1:
     name = io.parse_output_name(files[0])
     pattern = os.path.join(glob.escape(name.directory),
-                           f"{glob.escape(name.stem)}_[0-9]*.gkyl")
+                           f"{glob.escape(name.stem)}_[0-9]*"
+                           f"{os.path.splitext(files[0])[1]}")
     spec = frame_spec(frames, output.frames)
     if io.select_frame_files(glob.glob(pattern), spec) == files:
       return [Step.of("load", file_name=pattern, frame=spec)]
