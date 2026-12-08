@@ -118,6 +118,25 @@ def _(dark_pick, json, mo, theme_pick, vp):
 
 
 @app.cell
+def _(gv, json, mo):
+  # the cluster this viewer serves from (gkview.this_cluster), named in the page's top-right corner (the header's
+  # badge) and in the browser tab's title, so that two viewers open at once tell themselves apart
+  try:
+    cluster, _err = gv.this_cluster(), None
+  except ValueError as _e:
+    cluster, _err = None, str(_e)
+  _title = json.dumps('Gkeyll run viewer' +
+                      (f' · {cluster.name}' if cluster else ''))
+  mo.vstack([
+      mo.iframe(f'<script>parent.document.title = {_title};</script>',
+                height='0px'),
+      mo.callout(mo.md(f'**Cluster badge not drawn:** {_err}'), kind='warn')
+      if _err else mo.md('')
+  ])
+  return (cluster, )
+
+
+@app.cell
 def _(gv, mo, prefs):
   # the directory opened as a simulation of its own (--path, or typed here: Enter or leaving the field): a run, a
   # directory of runs, or a simulation's (its runs/). A directory that is one replaces the one before and opens; a
@@ -988,13 +1007,20 @@ def _(boot, frame_pick, mo, probe_text, qty_pick, run_pick, sim_pick):
 
 
 @app.cell
-def _(blocks, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick, t_now,
-      vp):
+def _(blocks, cluster, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick,
+      t_now, vp):
+  # the header's title and summary, with the cluster this viewer serves from in its top-right corner: a grid of its
+  # own (marimo's markdown draws no box; viewer_plots.page_css)
+  def _head(md):
+    return mo.Html(
+        f'<div class="gkv-head">{md.text}{vp.cluster_badge(cluster)}</div>'
+    ) if cluster else md
+
   # no frame shown (the empty run): the header's places, nothing in them
   mo.stop(
       k is None,
       mo.vstack([
-          mo.md('## No simulation\n\nrun, domain, cells, frames: none'),
+          _head(mo.md('## No simulation\n\nrun, domain, cells, frames: none')),
           mo.md('<small>**Simulation output:** none</small>'),
           mo.hstack([
               mo.stat('—', label=_lab, caption=_cap, bordered=True)
@@ -1091,7 +1117,9 @@ def _(blocks, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick, t_now,
   if cmp is not None:
     _where.append(f'**Overlay output:** `{cmp.run.path}/`')
   mo.vstack([
-      mo.md(f'## {run.title} · {run.sim}: {_desc}\n\n' + ' · '.join(_bits)),
+      _head(
+          mo.md(f'## {run.title} · {run.sim}: {_desc}\n\n' +
+                ' · '.join(_bits))),
       mo.md('<small>' + '<br>'.join(_where) + '</small>'),
       *_over,
       mo.hstack(_tiles, justify='start', wrap=True, gap=0.75),

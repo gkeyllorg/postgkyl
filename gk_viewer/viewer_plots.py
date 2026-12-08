@@ -19,8 +19,10 @@ Validated with the data-viz validator on each look's surface (white; #1B262B):
 import base64
 import colorsys
 import functools
+import html
 import itertools
 import json
+import mimetypes
 import os
 import re
 import zipfile
@@ -701,19 +703,42 @@ LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logo')
 
 
 @functools.cache
+def image_uri(path):
+  """An image file as a data URI (its type from its extension), so the page carries it without a file server."""
+  with open(path, 'rb') as f:
+    raw = f.read()
+  kind = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+  return f'data:{kind};base64,' + base64.b64encode(raw).decode('ascii')
+
+
+@functools.cache
 def logo(colour):
   """The logo in black or white (logo/gkeyll_<colour>.png): (its data URI, width, height in pixels)."""
-  with open(os.path.join(LOGO_DIR, f'gkeyll_{colour}.png'), 'rb') as f:
-    png = f.read()
+  path = os.path.join(LOGO_DIR, f'gkeyll_{colour}.png')
+  with open(path, 'rb') as f:
+    png = f.read(24)
   w, h = int.from_bytes(png[16:20],
                         'big'), int.from_bytes(png[20:24],
                                                'big')  # the IHDR chunk
-  return 'data:image/png;base64,' + base64.b64encode(png).decode('ascii'), w, h
+  return image_uri(path), w, h
+
+
+def cluster_badge(cluster):
+  """The page's top-right badge (gk_viewer.py's header) naming the cluster the viewer serves from
+  (gkview.Cluster): its logo when it has one, else its name as text; the host under it."""
+  name, host = html.escape(cluster.name), html.escape(cluster.host)
+  mark = (
+      f'<img class="gkv-cluster-logo" src="{image_uri(cluster.logo)}" alt="{name}">'
+      if cluster.logo else f'<span class="gkv-cluster-name">{name}</span>')
+  return (
+      f'<div class="gkv-cluster" title="This viewer serves from {host} ({name})">{mark}'
+      f'<span class="gkv-cluster-host">{host}</span></div>')
 
 
 def page_css(theme=DEFAULT_THEME):
   """CSS for the marimo page in a theme (_page): its fonts and headings, its light-mode accents, and in dark mode
-    its surfaces (body.dark is marimo's); the sidebar's title, its logo black or white by the mode (logo). The page puts the chosen theme's into the document at run time
+    its surfaces (body.dark is marimo's); the sidebar's title, its logo black or white by the mode (logo); the cluster badge
+    (cluster_badge). The page puts the chosen theme's into the document at run time
     (gk_viewer.py); view.sh writes DEFAULT_THEME's to runs/viewer.css, the first paint, which stays in the page.
     Every theme sets every rule, and every heading rule every heading property (HEADING_RESET), so neither that
     sheet nor a theme switched from leaves anything behind."""
@@ -746,6 +771,14 @@ def page_css(theme=DEFAULT_THEME):
 :root:has(body.dark) .gkv-logo {{ background-image: url({white[0]}); }}
 .gkv-title-text {{ font-family: {t['head']}; font-size: 1.75rem; font-weight: 700; line-height: 1;
   white-space: nowrap; margin-bottom: 0.55rem; color: var(--foreground); }}
+.gkv-head {{ display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1.5rem; align-items: start; }}
+.gkv-head > .markdown > *, .gkv-head > :not(.gkv-cluster) {{ grid-column: 1; }}
+.gkv-cluster {{ grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end;
+  gap: 0.2rem; margin-top: 0.4rem; color: var(--foreground); }}
+.gkv-cluster-logo {{ display: block; height: 2.75rem; width: auto; }}
+.gkv-cluster-name {{ font-family: {t['head']}; font-size: 1.35rem; font-weight: 700; line-height: 1; white-space: nowrap;
+  padding: 0.35rem 0.65rem; border: 2px solid currentColor; border-radius: 0.45rem; }}
+.gkv-cluster-host {{ font-size: 0.75rem; opacity: 0.7; white-space: nowrap; }}
 """
 
 
@@ -1701,6 +1734,7 @@ def value_scale(V, label, log=False):
 # drawn over the legend: so what a line style means is a legend entry of its own (legend_key()), and a longer note
 # goes on the page next to the chart.
 SUBTITLE = 13  # subplot titles (make_subplots' 16 overran narrow columns)
+COLUMN_TITLE = 'column title'  # the name of a title that heads a column (the profiles' sides), not its top panel
 LEGEND_GAP = 28  # px from the legend's lowest row to the plots' top: clear of the subplot titles (13 px, 1.3 lines)
 END_LABEL_COLUMN = 310  # px of plot per column of the time traces on a ~760 px wide chart (sizes the end labels' room)
 _FT = {}
@@ -1800,6 +1834,7 @@ def _layout(fig, height, pal, t=60, b=50, l=60, r=20, gap=LEGEND_GAP, **kw):
                                     font_color=pal.ink,
                                     font_family=text),
                     legend=dict(orientation='h',
+                                traceorder='normal',
                                 yanchor='bottom',
                                 y=1 + gap / (height - t - b),
                                 xanchor='left',
@@ -1935,8 +1970,9 @@ def shown_curves(fig, curves):
 
 
 SCREEN_WIDTH = 1000  # px: the width of a chart on the page its layout was made for (a laptop's, the sidebar open)
-SLIDE_KEYS = ('line', 'marker', 'error_x', 'error_y', 'colorbar', 'textfont'
-              )  # what a slide changes in a trace
+SLIDE_KEYS = ('line', 'marker', 'error_x', 'error_y', 'colorbar', 'textfont',
+              'legendwidth')  # what a slide changes in a trace
+LEGEND_SPACE = 1.0  # the gap after a slide legend's entry, in lines of text (plotly's own: 5 px)
 
 
 def slide_lw(w):
@@ -1968,6 +2004,12 @@ def slide_figure(fig, size, pal):
   if lay.title.text:
     lay.title.font.size = T
   for tr in f.data:
+    if listed(
+        tr
+    ):  # its text, 12 % to spare (_lines), then a gap of LEGEND_SPACE lines
+      tr.legendwidth = round(1.12 *
+                             text_px(re.sub(r'<[^>]+>', '', tr.name), F, font) +
+                             LEGEND_SPACE * F)
     if 'line' in tr and tr.type in ('scatter', 'scattergl'):
       tr.line.width = slide_lw(tr.line.width)
     if 'marker' in tr and tr.type in ('scatter', 'scattergl'):
@@ -1993,25 +2035,94 @@ def slide_figure(fig, size, pal):
 
 
 def _axis_data(f, ax, name):
-  """(lo, hi) an axis shows: its range, else its traces' data span (plotly's 5 % pad)."""
+  """(lo, hi) an axis shows (log axes: in decades): its range, else what plotly ranges it on: its traces' points
+    (error bars' ends too; a map's cells to their edges), the shapes and annotations placed in its coordinates (the
+    sheath's Bohm line), zero where its rangemode holds it, padded 5 % as plotly pads lines (a map not)."""
   if ax.range is not None:
     return tuple(ax.range)
   key = 'y' if name.startswith('y') else 'x'
   ref = key + name[5:]
-  vals = []
+  vals, maps_only = [], True
   for tr in f.data:
-    if (getattr(tr, f'{key}axis', None) or key) == ref and getattr(
-        tr, key, None) is not None:
-      v = np.asarray(tr[key], dtype=float).ravel()
-      vals.append(v[np.isfinite(v)])
+    if (getattr(tr, f'{key}axis', None) or key) != ref or getattr(
+        tr, key, None) is None:
+      continue
+    v = np.asarray(tr[key], dtype=float).ravel()
+    if tr.type == 'heatmap' and len(
+        v) > 1:  # (cell centres: plotly draws each cell half a step past)
+      v = np.concatenate(
+          [v, [v[0] - (v[1] - v[0]) / 2, v[-1] + (v[-1] - v[-2]) / 2]])
+    else:
+      maps_only = False
+    err = tr[f'error_{key}'] if f'error_{key}' in tr else None
+    if err is not None and err.visible is not False and err.array is not None:
+      up = np.asarray(err.array, dtype=float).ravel()
+      down = np.asarray(
+          err.arrayminus,
+          dtype=float).ravel() if err.arrayminus is not None else up
+      vals += [v[:len(up)] + up, v[:len(down)] - down]
+    vals.append(v)
+  for sh in f.layout.shapes:
+    if (sh[f'{key}ref'] or key) == ref:
+      vals.append(np.array([sh[f'{key}0'], sh[f'{key}1']], dtype=float))
+  for a in f.layout.annotations:
+    if (a[f'{key}ref'] or key) == ref and a[key] is not None:
+      vals.append(np.array([a[key]], dtype=float))
   v = np.concatenate(vals) if vals else np.array([0.0, 1.0])
+  v = v[np.isfinite(v) & ((v > 0) if ax.type == 'log' else True)]
   if not len(v):
-    v = np.array([0.0, 1.0])
-  lo, hi = float(v.min()), float(v.max())
+    v = np.array([1.0, 10.0]) if ax.type == 'log' else np.array([0.0, 1.0])
+  zero = ax.rangemode == 'tozero' and ax.type != 'log'
+  lo, hi = float(min(v.min(), 0.0) if zero else v.min()), float(
+      max(v.max(), 0.0) if zero else v.max())
   if ax.type == 'log':
-    lo, hi = np.log10(max(lo, 1e-300)), np.log10(max(hi, 1e-300))
-  pad = 0.05 * ((hi - lo) or 1.0)
-  return lo - pad, hi + pad
+    lo, hi = np.log10(lo), np.log10(hi)
+  pad = 0.0 if maps_only and vals else 0.05 * ((hi - lo) or 1.0)
+  return (lo if zero and lo == 0 else lo -
+          pad), (hi if zero and hi == 0 else hi + pad)
+
+
+TICK_STEPS = (
+    1, 2, 5
+)  # the round steps of tick labels (times a power of ten), as plotly's own
+
+
+def tick_sets(lo, hi, log=False):
+  """The ticks an axis over [lo, hi] can label with two labels or more, sparsest first: (the nearest two's distance
+    and the number of labels, in the axis's units: decades on a log axis; the plotly settings that draw them). Linear:
+    every step of TICK_STEPS times a power of ten from the span down to a thousandth of it. Log: every d decades (d on
+    the same ladder), then TICK_STEPS within each decade."""
+  out = []
+  if not hi > lo:
+    return out
+  e = int(np.floor(np.log10(hi - lo)))
+  steps = sorted({m * 10.0**k
+                  for k in range(e - 3, e + 1)
+                  for m in TICK_STEPS},
+                 reverse=True)
+  if log:
+    for d in (s for s in steps if s >= 1 and s == int(s)):
+      ks = [
+          k for k in range(int(np.ceil(lo)),
+                           int(np.floor(hi)) + 1) if k % int(d) == 0
+      ]
+      if len(
+          ks
+      ) >= 2:  # (dtick in decades: plotly writes them as powers of ten, as the page does)
+        out.append((d, len(ks), dict(dtick=int(d), tick0=0)))
+    vs = sorted(k + np.log10(m) for k in range(int(np.floor(lo)),
+                                               int(np.ceil(hi)) + 1)
+                for m in TICK_STEPS if lo <= k + np.log10(m) <= hi)
+    if len(vs) >= 2:
+      out.append((float(np.min(np.diff(vs))), len(vs),
+                  dict(tickvals=[10.0**v for v in vs])))
+  else:
+    for st in steps:
+      # (a hair of tolerance: a tick at an end of the range, as plotly draws it)
+      n = int(np.floor(hi / st + 1e-9) - np.ceil(lo / st - 1e-9)) + 1
+      if n >= 2:
+        out.append((st, n, dict(dtick=st, tick0=0)))
+  return sorted(out, key=lambda t: (-t[0], t[1]))
 
 
 def _tick_width(f, ax, name, F, font):
@@ -2047,6 +2158,13 @@ def _lines(s, font, size, width):
 STANDOFF = 0.3  # tick labels from their axis on a slide, in lines of text
 
 
+def listed(tr):
+  """Whether plotly lists a trace in the legend: a name, and showlegend (unset: lines and markers yes, maps no)."""
+  shown = tr.showlegend if tr.showlegend is not None else tr.type not in (
+      'heatmap', 'contour', 'surface')
+  return bool(tr.name) and shown and tr.visible is not False
+
+
 def _legend_height(f, F, font, width):
   """How tall (px) plotly draws a chart's horizontal legend across width px, as it packs the entries (each 1.3 lines
     of text + 3 px tall; 40 px of line sample and gaps, its text, 5 px wide). Grouped (its default once a trace has a
@@ -2059,10 +2177,9 @@ def _legend_height(f, F, font, width):
     return 0.0
   groups = {}  # legend group -> its entries' widths (px)
   for i, tr in enumerate(f.data):
-    listed = tr.showlegend if tr.showlegend is not None else tr.type not in (
-        'heatmap', 'contour', 'surface')
-    if tr.name and tr.visible is not False and listed:
-      w = 45 + 1.12 * text_px(re.sub(r'<[^>]+>', '', tr.name), F, font)
+    if listed(tr):
+      w = (lay.legend.itemwidth or 30) + 15 + (tr.legendwidth or 1.12 * text_px(
+          re.sub(r'<[^>]+>', '', tr.name), F, font))
       groups.setdefault(tr.legendgroup or i, []).append(w)
   if not groups:
     return 0.0
@@ -2085,6 +2202,30 @@ def _legend_height(f, F, font, width):
   return sum(rows) * (1.3 * F + 3) + (len(rows) - 1) * gap + 10
 
 
+def _nl(s):
+  return (s or '').count('<br>') + 1
+
+
+SUP_RISE = 1.603 - 1.125  # how much taller than a number plotly draws a power of ten (Chrome's boxes of its tick
+# labels at a slide's 21.3 px, Liberation Sans: '10⁻¹¹' 1.603, '5×10²⁷' 1.31, a number 1.125 of the font;
+# research/tokamak/viewer_export_audit_20261208/scripts/measure_tick_labels.py)
+
+
+def _tall(s):
+  """A text's height in sizes of its font: 1.3 a line (a number's box and its leading), a superscript reaching
+    SUP_RISE past it, a subscript 0.25."""
+  return 1.3 * _nl(s) + SUP_RISE * ('<sup>' in (s or '')) + 0.25 * ('<sub>' in
+                                                                    (s or ''))
+
+
+def _label_height(ax, lo, hi, F):
+  """The height (px) of an axis's tick labels at F px: a line, a superscript's more where plotly writes powers (a log
+    axis's, or a value outside the range _tick_width writes plainly)."""
+  sup = ax.exponentformat == 'power' and (
+      ax.type == 'log' or not 1e-3 <= max(abs(lo), abs(hi)) < 1e5)
+  return F * _tall('10<sup>1</sup>' if sup else '0')
+
+
 def _slide_grid(f, W, H, F, T, font):
   """The subplot grid laid out again for slide-sized text. Every gap is sized from what sits in it: above a row, its
     subplot titles and the labels of y axes whose titles are longer than the row is tall (moved there, horizontal);
@@ -2093,7 +2234,10 @@ def _slide_grid(f, W, H, F, T, font):
     title repeated down a column is kept on the bottom row, titles longer than their column wrap, tick counts follow
     the axis length (log axes: decades, or 1-2-5 over less than 1.5), the legend sits just above the plots, and labels
     at curves' ends are spaced by their height inside their plot. The plots are as tall as 0.6 of their width as far as
-    the slide allows, and at least 2.5 lines of text."""
+    the slide allows; a row is at least as tall as its y axes' two labels need (tick_sets' sparsest round ticks a
+    label's height apart, and two labels' height) and as its end labels stacked: the figure grows past the slide's
+    height rather than squeeze a row. Each y axis takes, over its whole range (_axis_data; set as its range), the
+    densest round ticks a label's height apart, else the densest that do not overlap: two labels or more."""
   lay = f.layout
   xs = sorted(k for k in lay.to_plotly_json()
               if re.fullmatch(r'xaxis\d*', k)) or ['xaxis']
@@ -2123,12 +2267,12 @@ def _slide_grid(f, W, H, F, T, font):
     if len(xa) > 1 and len(texts) == 1 and None not in texts:
       for _, x in xa[:-1]:
         lay[x].title.text = None
-  nl = lambda s: (s or '').count('<br>') + 1  # noqa: E731
-  # a text's height in sizes of its font: 1.3 a line, a superscript or a subscript reaching 0.25 past them
-  tall = lambda s: 1.3 * nl(s) + 0.25 * ('<sup>' in
-                                         (s or '')) + 0.25 * (  # noqa: E731
-                                             '<sub>' in (s or ''))
+  nl, tall = _nl, _tall
   xtick = {x: _tick_width(f, lay[x], x, F, font) for x, _ in pairs}
+  # each y axis's whole range, its round ticks of two labels or more and its labels' height (px)
+  yr = {y: tuple(sorted(_axis_data(f, lay[y], y))) for _, y in pairs}
+  ticks = {y: tick_sets(*yr[y], lay[y].type == 'log') for _, y in pairs}
+  lab_h = {y: _label_height(lay[y], *yr[y], F) for _, y in pairs}
   ylab = {}  # y titles moved above their plot: (row, col) -> annotation
 
   def bands():
@@ -2162,6 +2306,27 @@ def _slide_grid(f, W, H, F, T, font):
     ]
     return top, bottom, left, gaps
 
+  def ends(
+  ):  # labels at curves' ends (data x, left-anchored) in each plot (read again where used: adding an
+    # annotation to the layout makes new objects of the others)
+    out = {}
+    for a in lay.annotations:
+      if re.fullmatch(r'x\d*', a.xref or '') and a.xanchor == 'left':
+        out.setdefault((a.xref, a.yref), []).append(a)
+    return out
+
+  # each row's least height: its y axes' two labels (two labels' height, and the sparsest round ticks a label's
+  # height apart) and its end labels stacked
+  need = [0.0] * len(rows)
+  for x, y in pairs:
+    lo, hi = yr[y]
+    sparse = ticks[y][0][0] if ticks[y] else hi - lo
+    need[rc[x][0]] = max(need[rc[x][0]], 2 * lab_h[y],
+                         lab_h[y] * (hi - lo) / (sparse or 1.0))
+  for (xr, _), ann in ends().items():
+    i = rc['xaxis' + xr[1:]][0]
+    need[i] = max(need[i], F * sum(tall(a.text) for a in ann))
+
   def place():
     nonlocal H, legend_h
     top, bottom, left, gaps = bands()
@@ -2171,19 +2336,33 @@ def _slide_grid(f, W, H, F, T, font):
     legend_h = _legend_height(
         f, F, font, Wp)  # (a legend within x 0-1 wraps at the plots' width)
     t = head()
-    # every plot as tall as 0.6 of its width, as far as the slide allows, and at least 2.5 lines of text (a chart with
-    # more rows than the slide holds grows taller)
+    # every plot as tall as 0.6 of its width, as far as the slide allows, and at least its least height (need: a
+    # chart whose rows need more than the slide holds grows taller)
     fixed = t + b + sum(top) + sum(bottom[:-1])
     ws = [d[1] - d[0] for d in cols]
     tall = 0.6 * (Wp - sum(gaps)) * max(ws) / sum(ws)
     H = max(H, min(SLIDE_SIZES['full'][1] * 96, fixed + tall * len(rows)),
-            fixed + 2.5 * F * len(rows))
+            fixed + sum(need))
     Hp = H - t - b
     hs = [d[1] - d[0] for d in rows]
     avail = Hp - sum(top) - sum(bottom[:-1])
+    # the rows' page proportions; a row its share would leave short of its least height gets that, the others share
+    # what is left, until none is short (avail holds every least height: H above)
+    got = [None] * len(rows)
+    while True:
+      free = [i for i, g in enumerate(got) if g is None]
+      left_h = avail - sum(g for g in got if g is not None)
+      share = sum(hs[i] for i in free) or 1.0
+      short = [i for i in free if left_h * hs[i] / share < need[i]]
+      if not short:
+        break
+      for i in short:
+        got[i] = need[i]
+    for i in free:
+      got[i] = left_h * hs[i] / share
     ydom, y = [], 1 - top[0] / Hp
-    for i, hh in enumerate(hs):
-      h = max(avail * hh / sum(hs), 2.5 * F) / Hp
+    for i in range(len(hs)):
+      h = got[i] / Hp
       ydom.append((max(y - h, 0.0), y))
       y = y - h - (bottom[i] + (top[i + 1] if i + 1 < len(rows) else 0)) / Hp
     availw = Wp - sum(gaps)
@@ -2211,14 +2390,18 @@ def _slide_grid(f, W, H, F, T, font):
     return 0.3 * F + title_h + legend_h + (0.3 * F if legend_h else 0)
 
   t, r, b, l, Hp, Wp, ydom, xdom = place()
-  for x, y in pairs:  # titles and labels wrapped to their column; y titles longer than their row: moved above it
+  # y titles longer than their row is tall go above their plots, horizontal, and then every y title does (one style
+  # across the panels)
+  above = any(lay[y].title.text and text_px(lay[y].title.text, F, font) > 0.95 *
+              (ydom[rc[x][0]][1] - ydom[rc[x][0]][0]) * Hp for x, y in pairs)
+  for x, y in pairs:  # titles and labels wrapped to their column
     ri, ci = rc[x]
     hpx, wpx = (ydom[ri][1] - ydom[ri][0]) * Hp, (xdom[ci][1] -
                                                   xdom[ci][0]) * Wp
     if lay[x].title.text:
       lay[x].title.text = _lines(lay[x].title.text, font, F, wpx)
     s = lay[y].title.text
-    if s and text_px(s, F, font) > 0.95 * hpx:
+    if s and above:
       lay[y].title.text = None
       ylab[(ri, ci)] = dict(text=_lines(s, font, F, wpx),
                             xref='paper',
@@ -2230,6 +2413,12 @@ def _slide_grid(f, W, H, F, T, font):
   for key, ann in titles.items():
     for a in ann:
       a.text = _lines(a.text, font, T, (xdom[key[1]][1] - xdom[key[1]][0]) * Wp)
+  for a in lay.annotations:  # a note placed in a plot's own frame (the dt limits' 'not reproduced'): wrapped to it
+    m = re.fullmatch(r'x(\d*) domain', a.xref or '')
+    if m and a.text:
+      a.text = _lines(a.text, font, F,
+                      (xdom[rc['xaxis' + m.group(1)][1]][1] -
+                       xdom[rc['xaxis' + m.group(1)][1]][0]) * Wp)
   t, r, b, l, Hp, Wp, ydom, xdom = place()
   f.update_layout(margin=dict(t=t, r=r, b=b, l=l), height=H)
   for x, y in pairs:
@@ -2238,8 +2427,23 @@ def _slide_grid(f, W, H, F, T, font):
     lay[x].automargin = lay[y].automargin = True
     hpx, wpx = (ydom[ri][1] - ydom[ri][0]) * Hp, (xdom[ci][1] -
                                                   xdom[ci][0]) * Wp
-    for ax, n, room in ((lay[y], y, hpx / (F * 2.2)),
-                        (lay[x], x, wpx / (xtick[x] + 1.5 * F))):
+    ya, (lo, hi) = lay[y], yr[y]
+    if ticks[
+        y]:  # the densest round ticks a label's height apart, else the densest that do not overlap
+      px = hpx / (hi - lo)
+      clear = [t for t in ticks[y] if t[0] * px >= lab_h[y]]
+      roomy = [t for t in clear if t[0] * px >= 2 * lab_h[y]]
+      _, count, how = (roomy or clear or ticks[y][:1])[-1]
+      ya.update(
+          how, nticks=count
+      )  # (nticks: plotly's own choice where the page's zoom sets another range)
+      if ya.range is None and ya.matches is None:
+        ya.range = [
+            lo, hi
+        ]  # (plotly's autorange might differ a little from the range the ticks were chosen for)
+    else:  # (no span: plotly's own, as many as fit a label's height apart)
+      ya.nticks = max(2, int(hpx / (2 * lab_h[y])))
+    for ax, n, room in ((lay[x], x, wpx / (xtick[x] + 1.5 * F)), ):
       if ax.type == 'log':  # every decade, or every few, as many as the length holds; over a short span 1-2-5
         lo, hi = sorted(_axis_data(f, ax, n))
         span = hi - lo
@@ -2282,35 +2486,30 @@ def _slide_grid(f, W, H, F, T, font):
                       xanchor='left')
   # labels at curves' ends (data x, left-anchored): spaced by their height, inside the plot's span; the x axis runs
   # on until the longest ends inside the plot
-  ends = {}
-  for a in lay.annotations:
-    if re.fullmatch(r'x\d*', a.xref or '') and a.xanchor == 'left':
-      ends.setdefault((a.xref, a.yref), []).append(a)
-  for (xr, yr), ann in ends.items():
-    xn, yn = 'xaxis' + xr[1:], 'yaxis' + yr[1:]
+  for (xr, yref), ann in ends().items():
+    xn, yn = 'xaxis' + xr[1:], 'yaxis' + yref[1:]
     ri, ci = rc[xn]
     lo, hi = _axis_data(f, lay[yn], yn)
     if lay[yn].range is None and lay[yn].type != 'log':
       lay[yn].range = [
           lo, hi
       ]  # plotly's autorange counts annotations: moving them would move the axis
-    gap = F * 1.25 / ((ydom[ri][1] - ydom[ri][0]) * Hp) * (hi - lo)
-    ann.sort(key=lambda a: a.y)
-    for a0, a1 in zip(ann, ann[1:]):
-      a1.y = max(a1.y, a0.y + gap)
-    over = ann[-1].y + gap / 2 - hi
-    if over > 0:
-      for a in ann:
-        a.y -= over
+    per = (hi - lo) / ((ydom[ri][1] - ydom[ri][0]) * Hp)  # axis units per px
+    # (each inside the axis: plotly hides an annotation whose point is off it; the row is tall enough: need)
+    for a, yy in zip(
+        ann,
+        segment_labels([(a.y - lo, 0.5 * F * tall(a.text) * per) for a in ann],
+                       hi - lo, 0.0)):
+      a.y = lo + yy
     ax = lay[xn]
     if ax.range is not None:
       x0, x1 = ax.range
       plot = 0.95 * (xdom[ci][1] - xdom[ci][0]) * Wp
-      need = max(text_px(str(a.text), F, font) + (a.xshift or 0)
+      wide = max(text_px(str(a.text), F, font) + (a.xshift or 0)
                  for a in ann) + 6
       xa = max(a.x for a in ann)
-      if need < plot and (xa - x0) / (x1 - x0) * plot + need > plot:
-        ax.range = [x0, x0 + (xa - x0) * plot / (plot - need)]
+      if wide < plot and (xa - x0) / (x1 - x0) * plot + wide > plot:
+        ax.range = [x0, x0 + (xa - x0) * plot / (plot - wide)]
 
 
 def subplot_refs(fig):
@@ -2368,10 +2567,15 @@ def axis_titles(fig):
 
 def panels_figure(fig, refs, ncols=None):
   """Some subplots of a chart (refs: their x axis refs, in subplot_refs order) as a chart of their own: their traces,
-    the legend keys, their lines, end labels, axes and titles, filling in that order a grid of the chart's column
-    count (fewer panels than columns: one row; ncols: that many columns instead). The columns are the chart's where
-    all are filled, else even, with its gaps; the rows are as tall as the chart's, with its gaps, and the height
-    follows them (the legend keeping its gap above). One panel's title is the chart's. Each axis is titled as the chart
+    the legend keys, their lines, end labels, axes and titles. A chart whose columns are titled (COLUMN_TITLE: the
+    profiles' sides) keeps each panel in its column, under its title, the column's ticked panels packed from its top in
+    its order, each with its own y title (ncols=1: one column, a column's panels together under its title; a column
+    none is ticked in is left out); any other chart fills
+    in refs' order a grid of its column count (fewer panels than columns: one row; ncols: that many columns). The
+    columns are the chart's where all are filled, else even, with its gaps; the rows are as tall as the chart's, with
+    its gaps, and the height follows them (the legend keeping its gap above). One panel keeps its title (its
+    column's title, in a chart of titled columns), above it as on the page. A legend group's entry sits on a trace drawn as the page's entry is
+    (the shown frame's line, not the first frame's), named as the page names it. Each axis is titled as the chart
     shows it (axis_titles), once where the chart titles it once: a column of the figure whose x axes the chart shares
     is titled, and has tick labels, at its lowest panel (the others share its range); a row's y title the chart gives
     its first panel stays there. Returns
@@ -2405,8 +2609,31 @@ def panels_figure(fig, refs, ncols=None):
   rows = sorted({rnd(dom('yaxis' + y[1:]))
                  for y in ys.values()},
                 key=lambda d: -d[1])
-  c = min(len(refs), ncols or len(cols))
-  r = -(-len(refs) // c)
+  at = {
+      x: (rows.index(rnd(dom('yaxis' + ys[x][1:]))),
+          cols.index(rnd(dom('xaxis' + x[1:]))))
+      for x in refs
+  }  # each panel's row and column in the chart
+  heads = [
+      a for a in lay.get('annotations', ()) if a.get('name') == COLUMN_TITLE
+  ]
+  packed = bool(heads) and ncols != 1
+  if packed:  # titled columns: each column's ticked panels from its top, in its order (a row may mix quantities)
+    used_c = sorted({at[x][1] for x in refs})
+    cell = {
+        x: (sorted(at[z][0] for z in refs
+                   if at[z][1] == at[x][1]).index(at[x][0]),
+            used_c.index(at[x][1]))
+        for x in refs
+    }
+  elif heads:  # one column: each column's panels together, in its order
+    order = sorted(refs, key=lambda x: (at[x][1], at[x][0]))
+    cell = {x: (order.index(x), 0) for x in refs}
+  else:  # in refs' order, row by row
+    k = min(len(refs), ncols or len(cols))
+    cell = {x: (n // k, n % k) for n, x in enumerate(refs)}
+  c = 1 + max(j for _, j in cell.values())
+  r = 1 + max(i for i, _ in cell.values())
   gap = mean([b[0] - a[1] for a, b in zip(cols, cols[1:])])
   w = (1 - (c - 1) * gap) / c
   xdom = cols if 1 < c == len(cols) else [(j * (w + gap), j * (w + gap) + w)
@@ -2419,24 +2646,41 @@ def panels_figure(fig, refs, ncols=None):
   P2 = r * rh + (r - 1) * vgap
   ydom = [(max(0.0, 1 - (i * (rh + vgap) + rh) / P2), 1 - i * (rh + vgap) / P2)
           for i in range(r)]
-  place = {x: (xdom[k % c], ydom[k // c]) for k, x in enumerate(refs)}
+  place = {x: (xdom[cell[x][1]], ydom[cell[x][0]]) for x in refs}
   idx = [
       i for i, tr in enumerate(data)
       if (tr.xaxis or 'x') in new or tr.legendgroup == 'key'
   ]
   group = lambda t: t.legendgroup or t.name  # noqa: E731
-  listed = {group(t)
-            for t in data
-            if t.showlegend is not False}  # the groups the page's legend names
-  traces, seen = [], set()
+  entry = {
+  }  # the groups the page's legend names: the trace it shows each one's entry on
+  for t in data:
+    if listed(t):
+      entry.setdefault(group(t), t)
+  look = lambda t: tuple(t[k] if k in t else None
+                         for k in ('type', 'mode', 'opacity')) + (  # noqa: E731
+                             t.line.dash
+                             if 'line' in t else None, t.marker.symbol
+                             if 'marker' in t else None)
+  traces = []
   for i in idx:
     nx, ny = new.get(data[i].xaxis or 'x', new[refs[0]])
-    tr = dict(data[i].to_plotly_json(), xaxis=nx, yaxis=ny)
-    g = group(data[i])
-    if g != 'key':  # each listed group once (on the page its entry sits on the first column's trace)
-      tr['showlegend'] = bool(tr.get('name')) and g in listed and g not in seen
-      seen.add(g)
-    traces.append(tr)
+    traces.append(dict(data[i].to_plotly_json(), xaxis=nx, yaxis=ny))
+  for g, e in entry.items(
+  ):  # each listed group once: on its first trace drawn as the page's entry, else its first
+    if g == 'key':
+      continue
+    mine = [k for k, i in enumerate(idx) if group(data[i]) == g]
+    if not mine:
+      continue
+    pick = next((k for k in mine if look(data[idx[k]]) == look(e)), mine[0])
+    for k in mine:
+      traces[k]['showlegend'] = k == pick
+    traces[pick]['name'] = e.name
+  for k, i in enumerate(
+      idx):  # (a trace of no listed group: none on the page either)
+    if data[i].legendgroup != 'key' and group(data[i]) not in entry:
+      traces[k]['showlegend'] = False
   out = {
       k: v
       for k, v in lay.items()
@@ -2460,12 +2704,11 @@ def panels_figure(fig, refs, ncols=None):
                              )  # noqa: E731
   share = lambda x: (lay.get('xaxis' + x[1:]) or {}).get('matches'
                                                          ) or x  # noqa: E731
-  for k, x in enumerate(
-      refs):  # x: shared down a column of the figure, titled at its foot
+  for x in refs:  # x: shared down a column of the figure, titled at its foot
     xk = 'xaxis' + new[x][0][1:]
-    low = [
-        z for j, z in enumerate(refs) if j % c == k % c and share(z) == share(x)
-    ][-1]
+    low = max(
+        (z for z in refs if cell[z][1] == cell[x][1] and share(z) == share(x)),
+        key=lambda z: cell[z][0])
     if x == low:
       out[xk] = titled(out[xk], shown['xaxis' + x[1:]])
       if out[xk].get('showticklabels') is False and x != share(
@@ -2475,15 +2718,16 @@ def panels_figure(fig, refs, ncols=None):
       out[xk] = dict(titled(out[xk], None),
                      matches=new[low][0],
                      showticklabels=False)
-  for r in range(
-      -(-len(refs) // c)
-  ):  # y: a row's title where the chart gives one, else once, at the first panel
+  for i in range(
+      r
+  ):  # y: a row's title where the chart gives one, else once, at the first panel; packed: every panel its own
     seen = set()
-    for x in refs[r * c:(r + 1) * c]:
+    for x in sorted((z for z in refs if cell[z][0] == i),
+                    key=lambda z: cell[z][1]):
       yk, t = 'yaxis' + new[x][1][1:], shown['yaxis' + ys[x][1:]]
       own = ((lay.get('yaxis' + ys[x][1:]) or {}).get('title')
              or {}).get('text')
-      if not own and t and t not in seen:
+      if not own and t and (packed or t not in seen):
         out[yk] = titled(out[yk], t)
       seen.add(t)
   first = lambda r: r.split(' ')[0] if r else None  # noqa: E731
@@ -2503,20 +2747,26 @@ def panels_figure(fig, refs, ncols=None):
       continue
     if a.get('xref') != 'paper' or a.get('yref') != 'paper':
       continue
+    if a.get(
+        'name'
+    ) == COLUMN_TITLE:  # over its column's panels: at the top, or over the first of them in one column
+      j = min(range(len(cols)),
+              key=lambda j: abs(0.5 * sum(cols[j]) - a.get('x', 0)))
+      mine = sorted((cell[x][0], x) for x in refs if at[x][1] == j)
+      if not mine:
+        continue
+      (n0, n1), (_, m1) = place[mine[0][1]]
+      anns.append(dict(a, x=0.5 * (n0 + n1), y=1.0 if c > 1 else m1))
+      continue
     for x in refs:  # a panel's subplot title: at the top of its new place (one panel: the chart's title)
       (x0, x1), y1 = dom('xaxis' + x[1:]), dom('yaxis' + ys[x][1:])[1]
       if x0 - 1e-6 <= a.get('x', 0) <= x1 + 1e-6 and abs(a.get('y', 0) -
                                                          y1) < 0.02:
         (n0, n1), (_, m1) = place[x]
-        if len(refs) == 1:
-          out['title'] = dict(
-              out.get('title') or {}, text=a.get('text'), x=0,
-              xanchor='left')  # into the chart's title, as update_layout merges
-        else:
-          anns.append(
-              dict(a,
-                   x=n0 + (a.get('x', 0) - x0) / ((x1 - x0) or 1) * (n1 - n0),
-                   y=m1 + (a.get('y', 0) - y1) * P / P2))
+        anns.append(
+            dict(a,
+                 x=n0 + (a.get('x', 0) - x0) / ((x1 - x0) or 1) * (n1 - n0),
+                 y=m1 + (a.get('y', 0) - y1) * P / P2))
         break
   out.update(shapes=shapes, annotations=anns, height=P2 + top + bottom)
   legend = out.get('legend') or {}
@@ -2630,7 +2880,7 @@ def _spec(sf, idx, sidx, axes, file, dpi):
       dict(
           {
               k: _no_arrays(t[k])
-              for k in SLIDE_KEYS + ('showlegend', ) if k in t
+              for k in SLIDE_KEYS + ('showlegend', 'name') if k in t
           },
           xaxis=t.get('xaxis', 'x'),
           yaxis=t.get('yaxis', 'y')) for t in j['data']
@@ -3006,6 +3256,8 @@ def profiles_figure(run,
                  vertical_spacing=0.045,
                  horizontal_spacing=0.07,
                  column_titles=[f'{s} midplane' for s in sides])
+  for a in fig.layout.annotations:  # each side's title heads its column (panels_figure keeps it over the column)
+    a.name = COLUMN_TITLE
   qb = gv.quantities(cmp.run) if cmp is not None else {}
   k0 = next(iter(run.frames()), None)
   for c, side in enumerate(sides, 1):

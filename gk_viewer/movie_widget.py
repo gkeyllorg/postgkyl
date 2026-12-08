@@ -465,13 +465,15 @@ class Movie(anywidget.AnyWidget):
   _css = CMD_CSS + """
 .gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 10px 12px 12px;
   border-radius: 8px; outline: none; box-sizing: border-box; width: 100%; }
-.gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; z-index: 40; }
+/* (the z-index: the bar's wherever it is fixed, floating or moved by the scrolling; the script raises the movie's
+   marimo cell to it) */
 .gkv-movie .bar-slot { margin-bottom: 10px; }
 /* the bar while its place is not wholly in view: a tile at the bottom of the window, over the movie's column. Where
    the browser has scroll-driven animations, the bar is always fixed and the scrolling itself moves it (no script:
    the compositor draws it in its place or as the tile in the same frame as the page it scrolls); elsewhere a script
    moves it (the class floating), a frame or more after the page has scrolled */
-.gkv-movie .bar.floating { position: fixed; bottom: 14px; z-index: 40; box-sizing: border-box; padding: 8px 12px;
+.gkv-movie .bar.floating { position: fixed; bottom: 14px; box-sizing: border-box; padding: 8px 12px;
   border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
 @supports (animation-timeline: view()) {
@@ -479,7 +481,7 @@ class Movie(anywidget.AnyWidget):
      of it is in view (contain), where the bar lies on it; anywhere else, the tile (--gkv-tile, -in0, -in1: the
      script's, from the window and the scroller) */
   .gkv-movie .bar-slot { view-timeline: --gkv-slot block; }
-  .gkv-movie .bar { position: fixed; top: 0; z-index: 40; box-sizing: border-box; animation: gkv-bar-at linear both;
+  .gkv-movie .bar { position: fixed; top: 0; box-sizing: border-box; animation: gkv-bar-at linear both;
     animation-timeline: --gkv-slot; }
   .gkv-movie .bar::before { content: ''; position: absolute; inset: -8px -12px; z-index: -1; pointer-events: none;
     border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
@@ -662,11 +664,21 @@ function render({ model, el }) {
   // them an IntersectionObserver floats it once told, a frame or more after the scroll (more while the page is busy,
   // the movie playing: the bar was seen scrolled off the top meanwhile)
   const bar = $('.bar'), slot = $('.bar-slot'), SDA = CSS.supports('animation-timeline', 'view()');
-  function scroller() {   // the nearest scrolling ancestor, across the shadow root (marimo's #App); null: the window
-    for (let n = el.parentNode || el.host; n && n !== document; n = n.parentNode || n.host)
-      if (n.nodeType === 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowY)) return n;
-    return null;
+  function ancestors() {   // the movie's elements in the page, innermost first, across the shadow root
+    const out = [];
+    for (let n = el.parentNode || el.host; n && n !== document; n = n.parentNode || n.host) if (n.nodeType === 1) out.push(n);
+    return out;
   }
+  function scroller() {   // the nearest scrolling ancestor (marimo's #App); null: the window
+    return ancestors().find(n => /(auto|scroll)/.test(getComputedStyle(n).overflowY)) || null;
+  }
+  // the bar's z-index holds only inside its nearest stacking context. marimo raises a cell to z-index 30 under the
+  // pointer and to 20 with the focus in it (a click on the bar or the movie puts it there), each then a stacking
+  // context: the movie's cell at 20 held the bar under any other cell the pointer was over (30), which painted over
+  // it, so the bar vanished while the pointer was over the tabs. The movie's cell takes the bar's z-index (CSS: .bar),
+  // over every cell marimo raises (inline: over marimo's rules); the render that set it clears it
+  const me = el.dataset.render, cell = ancestors().find(n => n.classList.contains('marimo-cell'));
+  if (cell) { cell.style.setProperty('z-index', getComputedStyle(bar).zIndex); cell.dataset.gkvBar = me; }
   const px = v => (parseFloat(v) || 0);   // a scroll-padding ('auto': 0)
   function placeBar() {
     const s = slot.getBoundingClientRect();
@@ -1321,7 +1333,8 @@ function render({ model, el }) {
     cancelAnimationFrame(panRaf); clearTimeout(clickTimer);
     model.off('msg:custom', onMsg);
                  window.removeEventListener('gkv:background', onBackground);
-                 window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar); };
+                 window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar);
+                 if (cell && cell.dataset.gkvBar === me) { cell.style.removeProperty('z-index'); delete cell.dataset.gkvBar; } };
 }
 export default { render };
 """
@@ -1582,7 +1595,10 @@ function slideFigure(gd, spec) {
   (layout.shapes || []).forEach((s, k) => { const c = (gd.layout.shapes || [])[spec.shapes[k]]; if (c) for (const q of ['x0', 'x1', 'y0', 'y1']) s[q] = c[q]; });
   const z = gd.__gkvZoomed ? gd.__gkvZoomed() : {};
   for (const [k, pk] of Object.entries(spec.axes || {}))
-    if (z[pk]) layout[k] = Object.assign(layout[k] || {}, { range: z[pk].slice(), autorange: false });
+    if (z[pk]) {   // the page's zoom: plotly's own ticks over it (nticks: as many as the layout chose for its range)
+      layout[k] = Object.assign(layout[k] || {}, { range: z[pk].slice(), autorange: false });
+      for (const q of ['dtick', 'tick0', 'tickvals']) delete layout[k][q];
+    }
   return { data, layout };
 }
 function pick(spec, gd) {   // a half-width spec of several subplots: the one last pointed at

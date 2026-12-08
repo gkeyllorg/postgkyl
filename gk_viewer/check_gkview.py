@@ -420,5 +420,49 @@ check(
     f'launch among them ({len(v["unknown"])} unknown), {len(ro.jobs(sim2))} job(s), the start-up report'
 )
 
+# 17. the cluster badge's cluster (gkview.cluster_of): the viewer.json setting wins, then a known cluster's marks,
+# then Slurm's name, then the host's; Slurm is asked only when the rest does not decide; the logo by its name's file
+import tempfile  # noqa: E402
+
+asked = []
+slurm = lambda name: lambda: asked.append(name) or name  # noqa: E731
+logos = tempfile.mkdtemp()
+open(os.path.join(logos, 'perlmutter.png'), 'wb').close()
+got = [
+    gv.cluster_of(None, {'NERSC_HOST': 'perlmutter'},
+                  'login04',
+                  slurm('x'),
+                  logo_dir=logos),
+    gv.cluster_of('Stellar-AI', {'NERSC_HOST': 'perlmutter'},
+                  'h1',
+                  slurm('x'),
+                  logo_dir=logos),
+    gv.cluster_of(None, {}, 'h2', slurm('perlmutter'), logo_dir=logos),
+    gv.cluster_of(None, {}, 'h3', slurm('della'), logo_dir=logos),
+    gv.cluster_of(None, {}, 'h4', slurm(''), logo_dir=logos)
+]
+refused = []
+for setting in (3, {
+    'nm': 'x'
+}, {
+    'name': ''
+}, {
+    'name': 'x',
+    'logo': 'no_such_logo.png'
+}):
+  try:
+    gv.cluster_of(setting, {}, 'h5', slurm('y'), base=logos, logo_dir=logos)
+  except ValueError:
+    refused.append(setting)
+check(
+    [c.name
+     for c in got] == ['Perlmutter', 'Stellar-AI', 'Perlmutter', 'della', 'h4']
+    and [c.host for c in got] == ['login04', 'h1', 'h2', 'h3', 'h4']
+    and asked == ['perlmutter', 'della', '']
+    and [bool(c.logo) for c in got] == [True, False, True, False, False]
+    and len(refused) == 4,
+    f'the cluster badge: {[(c.name, c.host, bool(c.logo)) for c in got]}, Slurm asked for {asked}, '
+    f'{len(refused)} of 4 malformed viewer.json "cluster" settings refused')
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

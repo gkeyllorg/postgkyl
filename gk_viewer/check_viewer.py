@@ -4017,6 +4017,19 @@ BAR_STATE = (
     ".getBoundingClientRect(); return {floating: Math.abs(r.top - s.top) > 1 || Math.abs(r.left - s.left) > 1, "
     "top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: innerHeight, slot: s.top, draws: "
     "+(e.dataset.draws || 0)}; })(__deep('.gkv-movie')[0])")
+# what the page draws at the centre of the bar's play button (an element of the bar: the bar on top), the marimo
+# cell under it there (another than the movie's: the bar floats over it), and the cells under the pointer ([x, y])
+# and holding the movie
+BAR_ON_TOP = (
+    "(([px, py]) => { const m = __deep('.gkv-movie')[0], bar = m.querySelector('.bar'), b = m.querySelector('.bar "
+    "button.play').getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; const deep = (x, y) "
+    "=> { let e = document.elementFromPoint(x, y); while (e && e.shadowRoot) { const f = e.shadowRoot"
+    ".elementFromPoint(x, y); if (!f || f === e) break; e = f; } return e; }; const cell = e => { for (; e && e !== "
+    "document; e = e.parentNode || e.host) if (e.nodeType === 1 && e.classList.contains('marimo-cell')) return e.id; "
+    "return null; }; const e = deep(x, y), movie = cell(m); return {onTop: !!e && bar.contains(e), at: e ? e.tagName "
+    "+ '.' + String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className) : null, "
+    "beneath: (document.elementsFromPoint(x, y).find(c => c.classList.contains('marimo-cell') && c.id !== movie) || "
+    "{}).id || null, pointer: cell(deep(px, py)), movie}; })")
 # the play button painted one colour no other pixel of the page has (BUTTON_RGB), to count it in a screencast's frames
 BUTTON_RGB = (0, 255, 1)
 PAINT_PLAY = (
@@ -4073,6 +4086,12 @@ async def _drive_sidebar(url, dbg, shots):
         "...(e.shadowRoot ? e.shadowRoot.querySelectorAll('*') : []), ...e.querySelectorAll('*')]) { "
         "const r = x.getBoundingClientRect(); if (r.height > 0) return r.top; } return null; })"
     )
+    # the cluster badge: where it sits against the header's title and the page; the browser tab's title
+    out['cluster'] = await c.js(
+        "(b => b && (r => ({text: b.textContent, top: r.top, left: r.left, h: r.height, title: document.title, "
+        "head: __deep('.markdown h2')[0].getBoundingClientRect().top, mid: (a => (a.left + a.right) / 2)("
+        "(document.getElementById('App') || document.documentElement).getBoundingClientRect())}))"
+        "(b.getBoundingClientRect()))(__deep('.gkv-cluster')[0])")
     out['placed'] = await c.js(BAR_STATE)
     # the page tall enough to scroll 1500 px: the tabs below the movie load once they are scrolled to (marimo's lazy
     # tabs), so the page is scrolled to its bottom until they have
@@ -4105,6 +4124,26 @@ async def _drive_sidebar(url, dbg, shots):
       out['edge'].append((y, b['floating'], b['bottom'] - b['top'] -
                           max(0,
                               min(b['bottom'], b['h']) - max(b['top'], 0))))
+    await c.strict(f'{SCROLL_PAGE}(0)')
+    # the bar as a person leaves it (12-08): its play button clicked with the mouse, twice (the focus in the movie's
+    # marimo cell), the page scrolled down 1500 px (the bar floating over the tabs) and the pointer over the page just
+    # above the bar (the cell there under the pointer)
+    play = "__deep('.gkv-movie')[0].querySelector('.bar button.play')"
+    await c.press(play)
+    await asyncio.sleep(1)
+    await c.press(play)
+    await c.strict(f'{SCROLL_PAGE}(1500)')
+    await asyncio.sleep(0.5)
+    b = await c.js(BAR_STATE)
+    pointer = [(b['left'] + b['right']) / 2, b['top'] - 60]
+    await c.call('Input.dispatchMouseEvent',
+                 type='mouseMoved',
+                 x=pointer[0],
+                 y=pointer[1])
+    await asyncio.sleep(0.5)
+    out['on_top'] = await c.js(f'{BAR_ON_TOP}({json.dumps(pointer)})')
+    if shots:
+      await c.shot(os.path.join(shots, 'sidebar_bar_pointer_over_page.png'))
     await c.strict(f'{SCROLL_PAGE}(0)')
     # the frames the compositor paints as the mouse wheel scrolls the page down past the bar's place and back, the
     # movie paused, then playing: the play button's pixels in each (a bar cut off or gone between two places has
@@ -4144,8 +4183,10 @@ def part_sidebar(chrome=None, shots=None):
   stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
   scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up; it is
   never cut off at the window's edge (it floats unless all of its place is in view), nor in any frame the compositor
-  paints as the mouse wheel scrolls the page past it, paused or playing (12-04: a screencast); the player's options
-  (speed, loop, interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar."""
+  paints as the mouse wheel scrolls the page past it, paused or playing (12-04: a screencast); nor under another cell
+  the pointer is over after a mouse click on its play button (12-08: marimo raises cells); the player's options
+  (speed, loop, interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar. The page
+  names the cluster it serves from (12-08): a badge in the header's top-right corner and the browser tab's title."""
   import marimo as mo
   import gkview as gv
   import viewer_plots as vp
@@ -4172,6 +4213,12 @@ def part_sidebar(chrome=None, shots=None):
               re.escape(white), c) for c in css.values()),
       f'every theme\'s page CSS ({len(css)}) puts the black logo in the title of a light page, the white one in a dark'
   )
+  here = gv.this_cluster()
+  badge = vp.cluster_badge(here)
+  check(
+      d['cluster'] == here and here.name in badge and here.host in badge,
+      f'the page names the cluster it serves from: {here.name} on {here.host} (gkview.this_cluster)'
+  )
   if chrome is None:
     return
   with served(chrome, []) as (url, dbg):
@@ -4194,6 +4241,13 @@ def part_sidebar(chrome=None, shots=None):
       None not in at and at == sorted(at),
       f'the sidebar\'s order: title, shot, run, the run drawn over it, frame (heights {at})'
   )
+  b = r.get('cluster') or {}
+  check(
+      here.name in b.get('text', '') and here.host in b.get('text', '')
+      and b.get('title', '').endswith(f'· {here.name}') and b['left'] > b['mid']
+      and b['top'] < b['head'] + b['h'],
+      f'the cluster badge in the header\'s top-right corner, beside its title, and the tab\'s title naming '
+      f'the cluster: {b}')
   placed, scrolled, played, back = (r.get(k) or {}
                                     for k in ('placed', 'scrolled', 'played',
                                               'back'))
@@ -4214,6 +4268,14 @@ def part_sidebar(chrome=None, shots=None):
       len(edge) >= 20 and not cut,
       f'the bar\'s place crossing the window\'s edge, {len(edge)} scroll positions 8 px apart: the bar wholly in the '
       f'window at every one, in its place or floating (cut off, px: {cut})')
+  on_top = r.get('on_top') or {}
+  check(
+      on_top.get('onTop') is True and on_top.get('beneath') is not None
+      and on_top.get('pointer') not in (None, on_top.get('movie')),
+      f'the bar after a mouse click on its play button (the focus in the movie\'s cell), floating over another cell '
+      f'({on_top.get("beneath")}) with the pointer over another cell ({on_top.get("pointer")}; the movie\'s: '
+      f'{on_top.get("movie")}): on top of the page at its play button (there: {on_top.get("at")})'
+  )
   # the compositor's frames as the wheel scrolls past the bar's place and back (12-04): the play button whole in each
   rest, cast = r.get('button') or 0, r.get('cast') or {}
   short = {

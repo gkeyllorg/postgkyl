@@ -41,6 +41,8 @@ below).
     wall where a run's own geqdsk gives none (no geqdsk, or a limiter of fewer than 3 points: STEP's `step.geqdsk`
     has 1); the wall only, never the shot and time (`gkview.wall`). Paths relative to `base` like every other
     (`../pictures/...` reaches beside it);
+  - `cluster` (optional): the cluster this viewer serves from, as the header's top-right badge and the browser tab
+    name it: a name, or `{"name": ..., "logo": <image file>}` (else it is recognised: The cluster badge, below);
   - `pgkyl` (optional): the pgkyl executable the commands name (else `pgkyl` from PATH);
   - `thomson_fallback` (optional): a directory of slim HDF5 shot files (the sim-init workflow's `data/h5_slim`);
   - `theme_files` (optional): the themes' source files, which `check_viewer.py` compares the kept colours and fonts
@@ -700,6 +702,19 @@ Checked with `check_viewer.py --browser <chrome-headless-shell>`:
   check, which needs Sim 2's Perlmutter data and failed the same way before this work.
 
 yapf 0.43.0 and ruff 0.12.11 are clean.
+
+## The cluster badge (2026-12-08)
+With two viewers open at once (on Perlmutter and on Stellar-AI, say), each names the cluster it serves from: a
+badge in the header's top-right corner (the cluster's logo, else its name as text, and the host under it) and the
+browser tab's title (`Gkeyll run viewer · Perlmutter`). `gkview.this_cluster` decides, once per launch:
+- viewer.json's `cluster` wins: a name, or `{"name": ..., "logo": <image file, relative to base>}`;
+- else a cluster of `gkview.KNOWN_CLUSTERS` any of whose marks matches: an environment variable (Perlmutter:
+  `NERSC_HOST=perlmutter`), Slurm's `ClusterName` (`scontrol show config`, asked only when nothing else decides), or
+  a host-name glob. Only Perlmutter is listed: add a cluster there once its marks are known;
+- else Slurm's `ClusterName`, else the host's name, so two clusters' viewers still differ.
+
+The logo: the setting's, else `logo/clusters/<the name in lower case>.png` when there is one (none is shipped). A
+setting of another shape, or a logo file that is not there, draws no badge and says why at the top of the page.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that

@@ -20,10 +20,12 @@ Definitions follow sims_20261022/poster_progress.py and movie_density.py:
   midplane: the cell next to it), at the row's Z = 0 radius.
 """
 import datetime
+import fnmatch
 import glob
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -158,6 +160,81 @@ def device_image(device):
   if not 0 < opacity <= 1:
     raise ValueError(f'{where}: "opacity" must be in (0, 1]; it is {opacity}')
   return path, tuple(float(v) for v in e), opacity
+
+
+@dataclass(frozen=True)
+class Cluster:
+  """The machine the viewer serves from, named in the page's top-right corner and in the browser tab's title, so
+  that two viewers open at once (one per cluster) tell themselves apart."""
+  name: str  # the cluster's name (KNOWN_CLUSTERS, or viewer.json's "cluster"), else Slurm's, else the host's
+  host: str  # the host the viewer serves from (its short name)
+  logo: object = None  # the cluster's logo (an image file, absolute), or None: the badge draws the name as text
+
+
+# Clusters recognised without a viewer.json setting: (name, {environment variable: value}, Slurm's ClusterName,
+# host-name globs); a cluster is recognised by any one of its marks. Add a cluster here once its marks are known.
+KNOWN_CLUSTERS = (('Perlmutter', dict(NERSC_HOST='perlmutter'), 'perlmutter',
+                   ()), )
+# A cluster's logo without a viewer.json setting: logo/clusters/<its name in lower case>.png, when there is one
+CLUSTER_LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                'logo', 'clusters')
+
+
+def cluster_of(setting,
+               environ,
+               host,
+               slurm_name,
+               base=None,
+               logo_dir=CLUSTER_LOGO_DIR):
+  """The Cluster for viewer.json's "cluster" setting (a name, or {"name": ..., "logo": <image file, relative to
+  base>}; None: not set), the environment (a mapping), the short host name and slurm_name (a function giving Slurm's
+  ClusterName, '' without one: called only when the rest does not decide). The setting wins; else the first of
+  KNOWN_CLUSTERS any of whose marks matches; else Slurm's name, else the host's. The logo: the setting's, else
+  logo_dir/<name in lower case>.png when that file exists. Raises ValueError for a setting of another shape."""
+  given = {'name': setting} if isinstance(setting, str) else setting or {}
+  if not (isinstance(given, dict) and set(given) <= {'name', 'logo'}
+          and all(isinstance(v, str) and v for v in given.values())):
+    raise ValueError(
+        f'viewer.json "cluster" must be a name or {{"name": ..., "logo": <file>}}; it is {setting!r}'
+    )
+  name = given.get('name') or next(
+      (n for n, env, slurm, globs in KNOWN_CLUSTERS
+       if any(environ.get(k) == v for k, v in env.items()) or any(
+           fnmatch.fnmatch(host, g) for g in globs)), None)
+  if name is None:
+    slurm = slurm_name()
+    name = next(
+        (n
+         for n, _, s, _ in KNOWN_CLUSTERS if s == slurm), None) or slurm or host
+  if given.get('logo'):
+    logo = os.path.normpath(os.path.join(base or '.', given['logo']))
+    if not os.path.isfile(logo):
+      raise ValueError(f'viewer.json "cluster": no logo file {logo}')
+  else:
+    logo = os.path.join(logo_dir, f'{name.lower()}.png')
+    logo = logo if os.path.isfile(logo) else None
+  return Cluster(name, host, logo)
+
+
+def slurm_cluster_name():
+  """Slurm's ClusterName on this host ('' without Slurm, or when scontrol does not answer within 5 s)."""
+  try:
+    out = subprocess.run(['scontrol', 'show', 'config'],
+                         capture_output=True,
+                         text=True,
+                         timeout=5).stdout
+  except (OSError, subprocess.SubprocessError):
+    return ''
+  m = re.search(r'^ClusterName\s*=\s*(\S+)', out, re.M)
+  return m.group(1) if m else ''
+
+
+def this_cluster():
+  """The Cluster this viewer serves from: cluster_of with viewer.json's "cluster", this process's environment, this
+  host and its Slurm."""
+  return cluster_of(CONFIG.get('cluster'), os.environ,
+                    socket.gethostname().split('.')[0], slurm_cluster_name,
+                    BASE)
 
 
 PHYSICAL = 5  # gkyl_oriented_edge (core/zero/gkyl_block_topo.h)
