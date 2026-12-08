@@ -1729,6 +1729,48 @@ class PostgkylSession:
             ``frame``.
         """
 
+  def gk_tokamak_grid(self,
+                      name: str,
+                      *,
+                      path: str = './',
+                      geqdsk: str | None = None,
+                      stride: tuple[int, int] = (1, 1),
+                      xlim: tuple[float, float] | None = None,
+                      ylim: tuple[float, float] | None = None,
+                      title: str | None = None,
+                      no_show: bool = False,
+                      saveas: str | None = None) -> PostgkylSession:
+    r"""Draw a tokamak run's grid in the poloidal plane, each block in its
+        region's colour and labelled.
+
+        Each block is filled lightly and its cell edges drawn in its region's
+        colour (core, SOL, private flux), its own edges heavier. The separatrix is
+        dashed, the target plates heavy, a half domain's reflecting midplane
+        dotted, all in ink. Each block is labelled ``b<k>`` at its middle node; a
+        legend names the regions and lines, a second one each block, what it is
+        and its psi x theta cells.
+
+        Args:
+          name: The run's file prefix (without ``_b<k>``).
+          path: Directory holding the run's output (its ``geo_corn_nodes`` files
+            and block topology).
+          geqdsk: The run's equilibrium file: its limiter is drawn as the wall,
+            and its magnetic axis tells inboard from outboard.
+          stride: ``(psi, theta)``: draw every n-th flux surface of each block,
+            counted from its separatrix row, and every m-th theta line, counted
+            from its theta-lower face; a block's edges are always drawn. ``(1, 1)``
+            draws every cell edge.
+          xlim: R limits (m); default: the grid's extent.
+          ylim: Z limits (m); default: the grid's extent.
+          title: Figure title; default: ``name``.
+          no_show: Return without opening a plot window.
+          saveas: If given, save the figure to this path (raster formats at 300
+            dpi), trimmed to what it holds.
+
+        Returns:
+          The Figure.
+        """
+
   def grid(self,
            *,
            inplace: bool = False,

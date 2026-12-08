@@ -58,6 +58,7 @@ from .regions import (RegionSeries, nonpositive_cells, region_average,
                       region_median_change)
 from .diffusivity import (AnomalousDiffusivity, MidplaneDiffusivity,
                           anomalous_diffusivity, midplane_diffusivity)
+from .tokamak_grid import tokamak_grid
 
 from typing import Annotated
 
@@ -96,7 +97,7 @@ for _function in (balance, nodes, multib_layout, dt_limits, cell_edges,
                   target_profiles, target_fluxes, balance_intervals,
                   frame_times, region_average, region_median_change,
                   nonpositive_cells, anomalous_diffusivity,
-                  midplane_diffusivity):
+                  midplane_diffusivity, tokamak_grid):
   command(_REPORT_SPEC)(_function)
 
 __all__ = [
@@ -165,4 +166,5 @@ __all__ = [
     "midplane_diffusivity",
     "AnomalousDiffusivity",
     "MidplaneDiffusivity",
+    "tokamak_grid",
 ]
