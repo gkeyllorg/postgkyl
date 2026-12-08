@@ -476,11 +476,12 @@ def drift_cells(run, terms, species, frame='{frame}'):
       ]) for d, c in ((0, 'R'), (2, 'Z')))
 
 
-def grid_args(run, stride, box=None, title=None):
+def grid_args(run, stride, box=None, title=None, figsize=None, fontsize=None):
   """pgkyl's arguments (run in the run's directory) for postgkyl's picture of the run's grid, gk_tokamak_grid: each
     block in its region's colour and labelled, every stride[0]-th flux surface counted from the separatrix and every
     stride[1]-th theta line (block edges always), the wall of the run's geqdsk, in the box [R0, R1, Z0, Z1] (None:
-    the whole grid). The one place the command is written: grid() shows it, grid_image() runs it."""
+    the whole grid); laid out in figsize (width, height in inches; None: postgkyl's page layout) with text at
+    fontsize pt (None: postgkyl's). The one place the command is written: grid() shows it, grid_image() runs it."""
   args = [
       'gk_tokamak_grid', '-n', run.stem, '--stride',
       str(int(stride[0])),
@@ -494,16 +495,33 @@ def grid_args(run, stride, box=None, title=None):
     args += ['-x', r0, r1, '-y', z0, z1]
   if title:
     args += ['--title', title]
+  if figsize is not None:
+    args += ['--figsize'] + [f'{v:g}' for v in figsize]
+  if fontsize is not None:
+    args += ['--fontsize', f'{fontsize:g}']
   return args
 
 
-def grid(run, stride, box=None, title=None, saveas='grid.png'):
+def grid(run,
+         stride,
+         box=None,
+         title=None,
+         saveas='grid.png',
+         figsize=None,
+         fontsize=None):
   """The pgkyl command saving the picture of the run's grid to saveas (what grid_image() runs)."""
-  args = grid_args(run, stride, box, title) + ['--no_show', '--saveas', saveas]
+  args = grid_args(run, stride, box, title, figsize,
+                   fontsize) + ['--no_show', '--saveas', saveas]
   return _cmd(run, [' '.join(q(a) for a in args)])
 
 
-def grid_image(run, stride, box=None, title=None, fmt='png'):
+def grid_image(run,
+               stride,
+               box=None,
+               title=None,
+               fmt='png',
+               figsize=None,
+               fontsize=None):
   """The picture grid() saves, as the bytes of a fmt file ('png', 'pdf', 'svg'): pgkyl run in the run's directory
     (a few seconds).
 
@@ -512,7 +530,8 @@ def grid_image(run, stride, box=None, title=None, fmt='png'):
   """
   with tempfile.TemporaryDirectory() as tmp:
     out = os.path.join(tmp, f'grid.{fmt}')
-    p = subprocess.run([PGKYL] + grid_args(run, stride, box, title) +
+    p = subprocess.run([PGKYL] +
+                       grid_args(run, stride, box, title, figsize, fontsize) +
                        ['--no_show', '--saveas', out],
                        cwd=run.path,
                        env=dict(os.environ, MPLBACKEND='Agg'),

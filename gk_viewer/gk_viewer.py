@@ -1546,19 +1546,26 @@ def _(mo, run):
 
 
 @app.cell
-def _(grid_fmt, grid_psi, grid_theta, grid_zoom, mo, pc, run, rz_box, vp):
-  # postgkyl draws it (pgkyl_cmd.grid_image runs the command shown) when the button is clicked: a few seconds
+def _(export_size, grid_fmt, grid_psi, grid_theta, grid_zoom, mo, pc, run,
+      rz_box, vp):
+  # postgkyl draws it (pgkyl_cmd.grid_image runs the command shown) when the button is clicked: a few seconds. Laid
+  # out as export_size says: for a slide, postgkyl fits it in the slide's room (vp.SLIDE_SIZES) with text at SLIDE_PT
   _stride = (int(grid_psi.value), int(grid_theta.value))
   _box = rz_box if grid_zoom.value else None
   _title = f'{run.title} · {run.sim} · {run.name}'
+  _slide = None if export_size.value == 'page' else export_size.value
+  _size = {} if _slide is None else dict(figsize=vp.SLIDE_SIZES[_slide],
+                                         fontsize=vp.SLIDE_PT)
   _file = (
       f"{run.sim.replace(' ', '').lower()}_{run.name}_grid_{_stride[0]}x{_stride[1]}"
-      + ('_zoom' if _box is not None else '') + f'.{grid_fmt.value}')
-  grid_download = mo.download(
-      data=lambda: pc.grid_image(run, _stride, _box, _title, grid_fmt.value),
-      filename=_file,
-      disabled=not run.nb,
-      label=f'Download the grid ({grid_fmt.value})')
+      + ('_zoom' if _box is not None else '') +
+      (f'_slide_{_slide}' if _slide else '') + f'.{grid_fmt.value}')
+  grid_download = mo.download(data=lambda: pc.grid_image(
+      run, _stride, _box, _title, grid_fmt.value, **_size),
+                              filename=_file,
+                              disabled=not run.nb,
+                              label=f'Download the grid ({grid_fmt.value}, '
+                              f'{vp.EXPORT_NAMES[export_size.value]})')
   grid_export = mo.vstack([
       mo.hstack([grid_psi, grid_theta, grid_fmt] +
                 ([grid_zoom] if rz_box is not None else []),
@@ -1568,11 +1575,13 @@ def _(grid_fmt, grid_psi, grid_theta, grid_zoom, mo, pc, run, rz_box, vp):
       md("_Each block in its region's colour (core, SOL, private flux) and labelled b<k>, a list of the blocks "
          "and their ψ × θ cells beside it; the separatrix dashed, the target plates heavy, a half domain's "
          "reflecting midplane dotted, the wall of the run's geqdsk. Flux surfaces are counted from the "
-         "separatrix; block edges are always drawn. 1 and 1: every cell edge._"
+         "separatrix; block edges are always drawn. 1 and 1: every cell edge. For a slide, the legends go "
+         "beside or under the plane, wherever the plane comes out largest; the list of blocks is left out "
+         "when it would cost the plane over 30 % of its size (each block keeps its label)._"
          + (f' _{vp.zoom_note(_box)}_' if _box is not None else '')),
       grid_download,
       mo.md('The same picture from the command line:\n\n```bash\n' +
-            pc.grid(run, _stride, _box, _title, _file) + '\n```'),
+            pc.grid(run, _stride, _box, _title, _file, **_size) + '\n```'),
   ],
                           gap=0.4)
   return (grid_export, )
@@ -2277,13 +2286,15 @@ def _(
       view_cmd,
       mo.hstack([state_name, save_view_btn], align='end', justify='start'),
       view_msg,
-      mo.md('#### The figure and a movie, laid out for the page or a slide'),
+      mo.
+      md('#### The figure, the grid and a movie, laid out for the page or a slide'
+         ),
       export_size,
       mo.
       md('_A slide: 16:9, text 16 pt or more and lines 2 pt or more at the size given (full width 12 in, half '
-         'width 6.2 in: the poloidal plane alone); PNG at 300 dpi; an SVG names the theme\'s fonts. The charts '
-         'of the other tabs: the two slide buttons in each chart\'s toolbar (top right)._'
-         ),
+         'width 6.2 in: the figure\'s poloidal plane alone, the grid\'s plane and its key); PNG at 300 dpi; an '
+         'SVG names the theme\'s fonts. The charts of the other tabs: the two slide buttons in each chart\'s '
+         'toolbar (top right)._'),
       mo.md(
           '#### The figure (the Static figure tab\'s map of the shown frame)'),
       mo.hstack([fig_name, fig_fmt, save_fig_btn], align='end',

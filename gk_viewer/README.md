@@ -732,7 +732,21 @@ A dense grid is thinned as on the 2025 poster: every n-th flux surface, counted 
 theta-lower face; a block's own edges are always drawn. The page starts a run whose densest block holds over 40 flux
 surfaces at the round stride (2, 5, 10, 20, 50) leaving it 30 or fewer (Sim 2's 224-surface core: every 10th), every
 theta line; 1 and 1 draw every cell edge. When the poloidal plane is zoomed, the picture takes its box (a checkbox).
-Labels are placed clear of each other (0.32 in) at cells of the block's middle row, or at its cells in the box.
+
+Laid out as the tab's "laid out for" says (the figure's and the movie's control; the file name ends `_slide_full` or
+`_slide_half`). The page: the plane's longer side 7.5 in, the legends beside it, text at 10 pt. A slide: postgkyl's
+`--figsize` (`SLIDE_SIZES`: 12 x 6.8 in, or 6.2 x 6.8 in for half a slide) and `--fontsize 16` (`SLIDE_PT`), so the
+command shown makes the same file. postgkyl measures the legends (one or two columns each) and the axes' labels, and
+puts the legends beside the plane or under it, stacked or side by side, wherever the plane comes out largest in that
+room; the list of blocks stays if the plane keeps 70 % of the size it has with the key alone (a full slide keeps it,
+half a slide of Sim 2 does not; each block keeps its `b<k>` label). Lines thicken with the text (x 16/10). The title
+spans the picture, wrapped to its width. The saved file is trimmed to what it holds, at most the room given, text
+measured at the file's 300 dpi.
+
+Labels: smallest blocks first (they have the fewest places), each at a cell of its block whose label box clears the
+labels placed before (the middle row's cells first); where no cell of a block is clear (the legs and private-flux
+blocks around an X-point at 16 pt), the label moves to the nearest clear point (rings 2-8 em out) with a thin
+leader line back to its block. Every label lies inside the box with its whole text.
 
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
