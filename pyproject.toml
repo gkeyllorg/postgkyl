@@ -49,6 +49,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+gui = [
+    "marimo>=0.23.11",
+]
 docs = [
     "sphinx>=8,<9",
     "furo>=2024.8.6",
@@ -82,6 +85,7 @@ Repository = "https://github.com/ammarhakim/postgkyl"
 
 [project.scripts]
 pgkyl = "postgkyl.cli.app:cli"
+pgkyl-gui = "postgkyl.cli.gui_launch:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "postgkyl.__version__"}
@@ -93,6 +97,7 @@ where = ["src/"]
 "postgkyl" = ["py.typed"]
 "postgkyl.cli" = ["*.pyi"]
 "postgkyl.render" = ["*.mplstyle", "*.js"]
+"postgkyl.gui" = ["*.png"]
 "postgkyl.gpython" = ["csrc/*.c"]
 
 [tool.setuptools.exclude-package-data]
@@ -119,6 +124,8 @@ filterwarnings = [
     # runs sqrt on raw modal coefficients, some of which are negative.
     "ignore:invalid value encountered in sqrt:RuntimeWarning",
     "ignore::scipy.optimize.OptimizeWarning",
+    # Expected fallback without geometry tangents; tested with pytest.warns.
+    "ignore:Geometry tangents unavailable:UserWarning",
     # vtkmodules' own numpy_support helper, not our code; fires on every
     # pyvista array upload under NumPy >= 2.5.
     "ignore:Setting the shape on a NumPy array has been deprecated:DeprecationWarning",

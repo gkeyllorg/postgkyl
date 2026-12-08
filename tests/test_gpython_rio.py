@@ -25,7 +25,9 @@ needs_gkeyll = pytest.mark.skipif(
 
 DATA = os.path.join(ROOT, "tests", "test_data")
 FIELD_FILES = sorted(
-    glob.glob(os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-*.gkyl")))
+    glob.glob(
+        os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                     "rt_gk_tcv_iwl_1x2v_p1-*.gkyl")))
 # These cross-checks cover field files. Read the independent Python reader's
 # header instead of inferring file types from names: dynvectors need not have
 # a "_dynvec" suffix (for example, exponential_energy.gkyl).

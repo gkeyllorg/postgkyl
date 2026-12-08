@@ -44,8 +44,10 @@ pytestmark = needs_gkeyll
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
 GEN = os.path.join(DATA, "generated")
-F_ELC = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
-F_MAPC2P_VEL = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_mapc2p_vel.gkyl")
+F_ELC = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                     "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
+F_MAPC2P_VEL = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                            "rt_gk_tcv_iwl_1x2v_p1-elc_mapc2p_vel.gkyl")
 
 
 # --------------------------------------------------------------- test helpers
@@ -335,6 +337,15 @@ class TestSelectCurvilinearGuard:
     assert out.values.shape[0] == 1
     # grid holds edges (2 bound one cell) even along a curvilinear axis
     assert out.grid[0].shape[0] == 2
+
+  def test_integer_string_selector_is_the_same_index(self):
+    """The CLI passes ``--z0 1`` as the string '1': an index, which needs no
+    coordinate, so the rotation's coupling does not refuse it."""
+    mapped = self._mapped()
+    by_string, by_int = mapped.select(z0="1"), mapped.select(z0=1)
+    np.testing.assert_array_equal(by_string.values, by_int.values)
+    for got, want in zip(by_string.grid, by_int.grid):
+      np.testing.assert_array_equal(got, want)
 
   def test_coordinate_selector_works_on_a_separable_joint_map(self):
     """A conf-space map stored jointly (m*num_basis components) but whose
