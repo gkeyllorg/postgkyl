@@ -846,26 +846,42 @@ def _(cell_of, get_probe, mo, prefs, run, set_probe, vp):
 def _(mo, prefs):
   frames_text = mo.ui.text(value=str(prefs.get('frames', '') or ''),
                            label='movie frames',
-                           placeholder=': | ::2 | -50: | 0:60 (blank: all)',
+                           placeholder='blank = all frames; or 0:20, ::5, -10:',
                            full_width=True,
                            on_change=lambda v: prefs.update(frames=v))
   return (frames_text, )
 
 
 @app.cell
-def _(frames, frames_text, gv, mo):
-  # the frames the movie plays and exports ('pgkyl load --frame' syntax)
+def _(frames, frames_text, gv, mo, vp):
+  # the frames the movie plays and exports ('pgkyl load --frame' syntax); under the field, what the entry selects in
+  # words (or why it selects none), then how to write one
+  # two examples a line, each whole on its line in the sidebar's width
+  _how = '<small>How to write it (frame numbers):<br>' + '<br>'.join(' · '.join(
+      f'{e} → {m}' for e, m in pair) for pair in (
+          (('blank', 'every frame'), ('`12`', 'frame 12')),
+          (('`0:20`', 'frames 0–19'), ('`20:`', 'frame 20 on')),
+          (('`::5`', 'every 5th'), ('`-10:`', 'the last 10')),
+          (('`3,7,12`', 'those'), ('`0:60:5`', 'every 5th of 0–59')),
+      )) + '</small>'
   try:
-    movie_frames = gv.select_frames(frames_text.value, frames)
-    movie_frames = [f for f in movie_frames if f in set(frames)]
-    frames_msg = None if movie_frames or not frames else mo.callout(mo.md(
-        f'**{frames_text.value}** selects no frame: '
-        'playing all'),
-                                                                    kind='warn')
+    movie_frames = [
+        f for f in gv.select_frames(frames_text.value, frames)
+        if f in set(frames)
+    ]
+    _bad = None if movie_frames or not frames else f'**{frames_text.value}** selects no frame: playing all'
   except ValueError as _e:
-    movie_frames, frames_msg = [], mo.callout(mo.md(f'{_e}: playing all'),
-                                              kind='warn')
+    movie_frames, _bad = [], f'{_e}: playing all'
   movie_frames = movie_frames or list(frames)
+  _says = (
+      f'<small>The movie plays **{len(movie_frames)} of {len(frames)}** frames: '
+      f'{vp.frame_list(movie_frames)}</small>'
+  ) if frames else '<small>No frames to play</small>'
+  frames_msg = mo.vstack([
+      mo.callout(mo.md(_bad), kind='warn') if _bad else mo.md(_says),
+      mo.md(_how)
+  ],
+                         gap=0.25)
   return frames_msg, movie_frames
 
 

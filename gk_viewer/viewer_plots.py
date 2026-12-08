@@ -1704,6 +1704,18 @@ def block_list(blocks):
   return ', '.join(out)
 
 
+def frame_list(frames):
+  """Frame numbers in words for the sidebar's movie-frames note: '0–40' (consecutive), '0, 5, … 55 (every 5th)'
+  (evenly stepped, more than four), else as block_list writes them."""
+  f = sorted(set(int(x) for x in frames))
+  steps = {b - a for a, b in zip(f, f[1:])}
+  if len(f) > 4 and len(steps) == 1 and min(steps) > 1:
+    s = min(steps)
+    nth = f'{s}{"nd" if s % 10 == 2 and s % 100 != 12 else "rd" if s % 10 == 3 and s % 100 != 13 else "th"}'
+    return f'{f[0]}, {f[1]}, … {f[-1]} (every {nth})'
+  return block_list(f)
+
+
 def value_scale(V, label, log=False):
   """A fixed_scale()-like dict for a field of positive values that is not a run quantity (the diffusivity): 0 to the
     largest value (log: over its span when that is wide)."""

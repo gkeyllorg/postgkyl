@@ -4213,6 +4213,21 @@ def part_sidebar(chrome=None, shots=None):
               re.escape(white), c) for c in css.values()),
       f'every theme\'s page CSS ({len(css)}) puts the black logo in the title of a light page, the white one in a dark'
   )
+  fr = list(range(201))
+  said = {
+      spec: vp.frame_list(gv.select_frames(spec, fr))
+      for spec in ('', '0:20', '::5', '-10:', '3,7,12')
+  }
+  check(
+      said == {
+          '': '0–200',
+          '0:20': '0–19',
+          '::5': '0, 5, … 200 (every 5th)',
+          '-10:': '191–200',
+          '3,7,12': '3, 7, 12'
+      },
+      f'the movie-frames note says what an entry selects, in words (201 frames): {said}'
+  )
   here = gv.this_cluster()
   badge = vp.cluster_badge(here)
   check(

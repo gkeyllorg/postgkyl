@@ -749,7 +749,9 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   `203899`), the directory field, run (every run directory of that simulation with a topology file and at least one
   frame; viewer.json's default run, or at launch the newest run), **draw another run over it** (the overlay, see
   below), frame (slider + number box; it moves the movie too),
-  movie frames (a frame range for the movie and the exported movie: `:`, `::2`, `-50:`, `0:60`), probe cell
+  movie frames (the frames the movie and the exported movie play: blank = all frames, `12`, `3,7,12`, `0:20` =
+  frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; a note under the field says what the entry
+  selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)", and how to write one), probe cell
   (block,i,j, or a click on the movie), quantity, value / change since the first frame / change since the previous
   frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,
   outboard/inboard midplane), **drawn on the poloidal plane** (one dropdown since 2026-11-19, below: the plotted
