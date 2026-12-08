@@ -24,6 +24,8 @@ import json
 import os
 import re
 import shlex
+import subprocess
+import tempfile
 
 import numpy as np
 
@@ -472,3 +474,52 @@ def drift_cells(run, terms, species, frame='{frame}'):
           f'{f" ({gv.species_tag(species)[0]})" if spec["species"] else ""}, each cell\'s average: '
           'the arrows on the poloidal plane'
       ]) for d, c in ((0, 'R'), (2, 'Z')))
+
+
+def grid_args(run, stride, box=None, title=None):
+  """pgkyl's arguments (run in the run's directory) for postgkyl's picture of the run's grid, gk_tokamak_grid: each
+    block in its region's colour and labelled, every stride[0]-th flux surface counted from the separatrix and every
+    stride[1]-th theta line (block edges always), the wall of the run's geqdsk, in the box [R0, R1, Z0, Z1] (None:
+    the whole grid). The one place the command is written: grid() shows it, grid_image() runs it."""
+  args = [
+      'gk_tokamak_grid', '-n', run.stem, '--stride',
+      str(int(stride[0])),
+      str(int(stride[1]))
+  ]
+  geqdsk = gv.geqdsk_path(run)
+  if geqdsk:
+    args += ['-g', os.path.normpath(geqdsk)]
+  if box is not None:
+    r0, r1, z0, z1 = (f'{v:.6g}' for v in box)
+    args += ['-x', r0, r1, '-y', z0, z1]
+  if title:
+    args += ['--title', title]
+  return args
+
+
+def grid(run, stride, box=None, title=None, saveas='grid.png'):
+  """The pgkyl command saving the picture of the run's grid to saveas (what grid_image() runs)."""
+  args = grid_args(run, stride, box, title) + ['--no_show', '--saveas', saveas]
+  return _cmd(run, [' '.join(q(a) for a in args)])
+
+
+def grid_image(run, stride, box=None, title=None, fmt='png'):
+  """The picture grid() saves, as the bytes of a fmt file ('png', 'pdf', 'svg'): pgkyl run in the run's directory
+    (a few seconds).
+
+    Raises:
+      RuntimeError: pgkyl failed (its message's end).
+  """
+  with tempfile.TemporaryDirectory() as tmp:
+    out = os.path.join(tmp, f'grid.{fmt}')
+    p = subprocess.run([PGKYL] + grid_args(run, stride, box, title) +
+                       ['--no_show', '--saveas', out],
+                       cwd=run.path,
+                       env=dict(os.environ, MPLBACKEND='Agg'),
+                       capture_output=True,
+                       text=True)
+    if p.returncode or not os.path.exists(out):
+      tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
+      raise RuntimeError('pgkyl gk_tokamak_grid failed: ' + ' / '.join(tail))
+    with open(out, 'rb') as f:
+      return f.read()

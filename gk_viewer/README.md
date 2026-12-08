@@ -717,6 +717,23 @@ browser tab's title (`Gkeyll run viewer · Perlmutter`). `gkview.this_cluster` d
 The logo: the setting's, else `logo/clusters/<the name in lower case>.png` when there is one (none is shipped). A
 setting of another shape, or a logo file that is not there, draws no badge and says why at the top of the page.
 
+## The grid picture (2026-12-08)
+Save & export, "The grid": a picture of the shown run's grid to download (png, pdf or svg), drawn by postgkyl's
+`gk_tokamak_grid` (`pgkyl gk_tokamak_grid -n <stem> --stride <psi> <theta> -g <geqdsk> ...`, run in the run's
+directory; the section shows the command, `pgkyl_cmd.grid`, and the button runs that same command,
+`pgkyl_cmd.grid_image`, a few seconds). Everything in it comes from the run's own files, through postgkyl's
+`multib_layout`: each block filled and drawn in its region's colour (core, SOL, private flux: the dataviz reference
+palette's first three slots) and labelled `b<k>`; a legend of the regions and lines, another of the blocks (what each
+is and its psi x theta cells); the separatrix dashed, the target plates heavy, a half domain's reflecting midplane
+dotted, the wall of the run's geqdsk grey.
+
+A dense grid is thinned as on the 2025 poster: every n-th flux surface, counted from the block's separatrix row
+(so the cells next to the separatrix keep their width), and every m-th theta line, counted from the block's
+theta-lower face; a block's own edges are always drawn. The page starts a run whose densest block holds over 40 flux
+surfaces at the round stride (2, 5, 10, 20, 50) leaving it 30 or fewer (Sim 2's 224-surface core: every 10th), every
+theta line; 1 and 1 draw every cell edge. When the poloidal plane is zoomed, the picture takes its box (a checkbox).
+Labels are placed clear of each other (0.32 in) at cells of the block's middle row, or at its cells in the box.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a

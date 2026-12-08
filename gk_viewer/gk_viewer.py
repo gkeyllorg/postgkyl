@@ -1523,6 +1523,62 @@ def _(base_name, export_size, fig_fmt, fig_name, k, mo, os, out_path,
 
 
 @app.cell
+def _(mo, run):
+  # the picture of the run's grid (postgkyl's gk_tokamak_grid): every n-th flux surface and theta line. A dense grid
+  # (a block over 40 flux surfaces) starts thinned to 30 or fewer in its densest block, at a round stride (the 2025
+  # poster drew every ~10th), every theta line.
+  _rows = max((nd.shape[0] - 1 for nd in run.nodes.values()), default=1)
+  _psi = 1 if _rows <= 40 else next(
+      (n for n in (2, 5, 10, 20, 50) if _rows <= 30 * n), 100)
+  grid_psi = mo.ui.number(start=1,
+                          stop=max(_rows, 1),
+                          step=1,
+                          value=_psi,
+                          label='every n-th flux surface')
+  grid_theta = mo.ui.number(start=1,
+                            stop=64,
+                            step=1,
+                            value=1,
+                            label='every n-th θ line')
+  grid_fmt = mo.ui.dropdown(['png', 'pdf', 'svg'], value='png', label='format')
+  grid_zoom = mo.ui.checkbox(value=True, label='zoomed as the poloidal plane')
+  return grid_fmt, grid_psi, grid_theta, grid_zoom
+
+
+@app.cell
+def _(grid_fmt, grid_psi, grid_theta, grid_zoom, mo, pc, run, rz_box, vp):
+  # postgkyl draws it (pgkyl_cmd.grid_image runs the command shown) when the button is clicked: a few seconds
+  _stride = (int(grid_psi.value), int(grid_theta.value))
+  _box = rz_box if grid_zoom.value else None
+  _title = f'{run.title} · {run.sim} · {run.name}'
+  _file = (
+      f"{run.sim.replace(' ', '').lower()}_{run.name}_grid_{_stride[0]}x{_stride[1]}"
+      + ('_zoom' if _box is not None else '') + f'.{grid_fmt.value}')
+  grid_download = mo.download(
+      data=lambda: pc.grid_image(run, _stride, _box, _title, grid_fmt.value),
+      filename=_file,
+      disabled=not run.nb,
+      label=f'Download the grid ({grid_fmt.value})')
+  grid_export = mo.vstack([
+      mo.hstack([grid_psi, grid_theta, grid_fmt] +
+                ([grid_zoom] if rz_box is not None else []),
+                align='end',
+                justify='start'),
+      mo.
+      md("_Each block in its region's colour (core, SOL, private flux) and labelled b<k>, a list of the blocks "
+         "and their ψ × θ cells beside it; the separatrix dashed, the target plates heavy, a half domain's "
+         "reflecting midplane dotted, the wall of the run's geqdsk. Flux surfaces are counted from the "
+         "separatrix; block edges are always drawn. 1 and 1: every cell edge._"
+         + (f' _{vp.zoom_note(_box)}_' if _box is not None else '')),
+      grid_download,
+      mo.md('The same picture from the command line:\n\n```bash\n' +
+            pc.grid(run, _stride, _box, _title, _file) + '\n```'),
+  ],
+                          gap=0.4)
+  return (grid_export, )
+
+
+@app.cell
 def _(
     base_name,
     bg_shown,
@@ -1630,6 +1686,7 @@ def _(
     frames,
     get_probe,
     glob,
+    grid_export,
     gv,
     HERE,
     html,
@@ -2233,6 +2290,9 @@ def _(
                 justify='start'),
       fig_msg,
       fig_download,
+      mo.md(
+          "#### The grid (the run's cells, each block in its region's colour)"),
+      grid_export,
       mo.
       md('#### A movie (the map over the sidebar\'s movie frames, one colour scale)'
          ),
