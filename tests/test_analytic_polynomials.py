@@ -286,7 +286,7 @@ def test_full_average_rejects_dataset_options(options):
 def test_full_average_as_dataset_holds_the_mean_as_point_values(
     integrable_case, weighted):
   data, _, _ = integrable_case
-  weight = data.select(comp=1) if weighted else None
+  weight = data.select(field=1) if weighted else None
   dims = range(data.num_dims)
   result = data.average(dims, weight=weight, as_dataset=True, tag="mean")
   np.testing.assert_allclose(result.values[0],
