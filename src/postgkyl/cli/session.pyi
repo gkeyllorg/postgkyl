@@ -1738,6 +1738,8 @@ class PostgkylSession:
                       xlim: tuple[float, float] | None = None,
                       ylim: tuple[float, float] | None = None,
                       title: str | None = None,
+                      figsize: tuple[float, float] | None = None,
+                      fontsize: float = 10.0,
                       no_show: bool = False,
                       saveas: str | None = None) -> PostgkylSession:
     r"""Draw a tokamak run's grid in the poloidal plane, each block in its
@@ -1746,9 +1748,13 @@ class PostgkylSession:
         Each block is filled lightly and its cell edges drawn in its region's
         colour (core, SOL, private flux), its own edges heavier. The separatrix is
         dashed, the target plates heavy, a half domain's reflecting midplane
-        dotted, all in ink. Each block is labelled ``b<k>`` at its middle node; a
-        legend names the regions and lines, a second one each block, what it is
-        and its psi x theta cells.
+        dotted, all in ink. Each block is labelled ``b<k>`` on the plane; a key
+        names the regions and lines, and a list names each block, what it is and
+        its psi x theta cells.
+
+        The legends go beside the plane or under it, in one or two columns,
+        wherever the plane comes out largest in ``figsize``; the block list is
+        left out when the plane would keep less than 70 % of its size with it.
 
         Args:
           name: The run's file prefix (without ``_b<k>``).
@@ -1763,12 +1769,23 @@ class PostgkylSession:
           xlim: R limits (m); default: the grid's extent.
           ylim: Z limits (m); default: the grid's extent.
           title: Figure title; default: ``name``.
+          figsize: ``(width, height)``: the room the picture has, in inches at the
+            size it will be shown (a slide's figure area, say); it is laid out to
+            fill as much of it as it can. Default: the plane's longer side 7.5 in,
+            the figure as large as the plane and the legends need.
+          fontsize: The text's size in points (the title's 2 pt larger). Lines
+            thicken in proportion: their widths are set for 10 pt text.
           no_show: Return without opening a plot window.
           saveas: If given, save the figure to this path (raster formats at 300
             dpi), trimmed to what it holds.
 
         Returns:
           The Figure.
+
+        Raises:
+          ValueError: ``stride`` is not two numbers of at least 1, ``figsize`` or
+            ``fontsize`` is not positive, or ``figsize`` leaves no room for the
+            plane and its key.
         """
 
   def grid(self,
