@@ -33,10 +33,11 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.ticker  # noqa: E402
-from matplotlib import font_manager, ft2font, patheffects  # noqa: E402
+from matplotlib import cbook, font_manager, ft2font, patheffects  # noqa: E402
 from matplotlib.cm import ScalarMappable  # noqa: E402
 from matplotlib.collections import LineCollection, PolyCollection  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize  # noqa: E402
+from matplotlib.textpath import text_to_path  # noqa: E402
 import numpy as np  # noqa: E402
 import plotly.graph_objects as go  # noqa: E402
 from plotly.subplots import make_subplots  # noqa: E402
@@ -1388,14 +1389,14 @@ def _halo(pal, lw):
   return [patheffects.withStroke(linewidth=lw(2.4), foreground=pal.surf)]
 
 
-def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
-                 y_note):
+def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs, y_note,
+                 room):
   """The drift arrows on the poloidal plane ax (its limits and aspect set) in the view zoom, at frame k: from
     arrow_anchors arrow_spacing apart (by the drawn cells' area in the view), its key length per the view's key speed
     (zbox: a box zoomed into on the page, its own key, key_speed, as the page's), capped at DRIFT_CAP key arrows; the
-    key in the upper right, the label in the lower left at y_note (axes fraction), as wide as the plane (as the movie
-    fits it: the label without the cap's note, else wrapped), both haloed (on cells and the wall). None where the
-    layer has no frame k."""
+    key in the upper right, its label inside the plane's top edge; the label in the lower left at y_note (axes
+    fraction), room pt wide at most (as the movie fits it: the label without the cap's note, else wrapped), both
+    haloed (on cells and the wall). None where the layer has no frame k."""
   v = layer.cells.at(k)
   if v is None:
     return
@@ -1430,9 +1431,10 @@ def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
                 headaxislength=3.5,
                 zorder=4)
   q = ax.quiver(pts[:, 0], pts[:, 1], vec[:, 0], vec[:, 1], **arrows)
+  # the key's label, centred on its arrow, half a line below the plane's top edge (at 0.97 a short plane's ran past it)
   key = ax.quiverkey(q,
                      0.97,
-                     0.97,
+                     1 - max(0.03, (0.6 * fs(8) + 2) / (H * 72 / fig.dpi)),
                      speed,
                      speed_text(speed),
                      labelpos='W',
@@ -1441,15 +1443,11 @@ def _draw_drifts(ax, fig, run, layer, k, shown, zoom, zbox, pal, lw, fs,
                      labelcolor=pal.ink2,
                      fontproperties=dict(size=fs(8)))
   key.text.set_path_effects(_halo(pal, lw))
-  font = theme_fonts(pal.theme)[0]
-  # the plane's drawn width (pt; R and Z on one scale)
-  room = 0.95 * min(W / (x1 - x0), H / (y1 - y0)) * (x1 - x0) * 72 / fig.dpi
   # the label as it fits: with the cap's note, without it, else wrapped
   says = [layer.label]
   if (sp > DRIFT_CAP * speed).any():
     says.insert(0, layer.label + f' (capped at {DRIFT_CAP:g} keys)')
-  label = next((t for t in says if text_px(t, fs(7.5), font) <= room),
-               wrap_text(says[-1], fs(7.5), font, room))
+  label = fit_text(says, room, fs(7.5))
   ax.text(0.01,
           y_note,
           label,
@@ -1634,6 +1632,19 @@ def map_figure(run,
                       theme_fonts(pal.theme)[1], (width - 0.4) * 72)
   title_band = (6 + fs(13) * 1.25 *
                 (title.count('\n') + 1) + 6) / 72 / height if title else 0.0
+  boxes = zoom_boxes(run, sel, mirror)
+  shown_box = boxes.get(zoom, boxes['whole domain'])
+  zoomed = box is not None and shown_box is not None
+  if zoomed:
+    shown_box = tuple(box)
+  # the poloidal plane's title, then without 'poloidal plane: ' (as the movie's canvas shortens it)
+  view = '' if zoom == 'whole domain' else zoom
+  tail = (', zoomed' if zoomed else '') + ('' if sel is None else
+                                           f' (blocks {block_list(shown)})')
+  plane_titles = [
+      f'poloidal plane: {view}{tail}' if view else f'poloidal plane{tail}',
+      f'{view or "poloidal plane"}{tail}'
+  ]
   with plt.rc_context(mpl_style(pal, slide)):
     fig = plt.figure(figsize=(width, height), dpi=110)
     fig.gkv_slide = slide
@@ -1657,7 +1668,7 @@ def map_figure(run,
                             height_ratios=[1] * nstrip + [0.1],
                             wspace=0.22,
                             hspace=1.35 if nstrip >= 2 else 0.7,
-                            left=0.085,
+                            left=0.095,
                             right=0.985,
                             top=(0.88 if nstrip >= 2 else 0.82) - title_band,
                             bottom=0.11 if nstrip >= 2 else 0.15)
@@ -1672,8 +1683,65 @@ def map_figure(run,
                             right=0.985,
                             top=(0.92 if nstrip >= 2 else 0.86) - title_band,
                             bottom=0.08 if nstrip >= 2 else 0.12)
+    # the poloidal plane, the figure's first axes
     ax = fig.add_subplot(gs[:, 0])
-    if background is not None:  # under everything (pcolormesh 1, lines 2); the zoom box below sets the limits
+    # the colour bar: the strips' and the plane's; none where neither shows the quantity (the plane alone, without it).
+    # Made before the plane is laid out, its texts kept inside the figure (12-09): a half slide's upright bar moves in
+    # with the plane's column by what its labels run past the right edge, a flat bar's right end by what its last tick
+    # label does
+    if layers.quantity or slide != 'half':
+      cax = fig.add_subplot(gs[0, 1] if slide == 'half' else gs[nstrip, 1])
+      cb = fig.colorbar(
+          ScalarMappable(norm=norm, cmap=cmap),
+          cax=cax,
+          orientation='vertical' if slide == 'half' else 'horizontal',
+          extend=extend)
+      cb.outline.set_visible(False)
+      if fmt:
+        cb.formatter = matplotlib.ticker.FuncFormatter(fmt)
+        cb.update_ticks()
+      marked = any(bad[b].any()
+                   for b in shown)  # x marks on the plane or the strips
+      # no longer than the bar (along a half slide's upright bar a long label ran off the figure)
+      bar = cax.get_position()
+      cb.set_label(fit_text(
+          [cblabel + ('   (x: n ≤ 0)' if marked else '')],
+          (bar.height * height if slide == 'half' else bar.width * width) * 72,
+          plt.rcParams['font.size']),
+                   color=pal.ink2)
+      # how far past the right edge, 4 pt to spare (text widths vary with the dpi)
+      over = (cax.get_tightbbox(fig.canvas.get_renderer()).x1 -
+              fig.bbox.width) / fig.bbox.width + 4 / 72 / width
+      if over > 0 and slide == 'half':
+        gs.update(right=gs.right - over)
+      elif over > 0:
+        cax.set_position([bar.x0, bar.y0, bar.width - over, bar.height])
+    if shown_box is not None:  # None: nothing drawn (the empty run), the axes left as they are
+      ax.set_xlim(shown_box[0], shown_box[1])
+      ax.set_ylim(shown_box[2], shown_box[3])
+    ax.set_aspect('equal')
+    # the plane's title fitted to its column, from its left edge to 6 pt short of its right (a long view, zoomed, with
+    # blocks ran over the strips' titles, the colour bar and the figure's edge, 12-09); each line past the first
+    # lowers the plane's top. A plane narrower than its column (R and Z on one scale) is centred in it: the title,
+    # starting left of the plane, then clears the top Z tick label, and the plane's top comes down by that too
+    col = gs[:, 0].get_position(fig)
+    title_pt, pad = plt.rcParams['axes.titlesize'], plt.rcParams[
+        'axes.titlepad']
+    plane_title = fit_text(plane_titles, col.width * width * 72 - 6, title_pt,
+                           title_font)
+    drop = plane_title.count('\n') * 1.2 * title_pt  # pt off the plane's top
+    ax.set_position(
+        [col.x0, col.y0, col.width, col.height - drop / 72 / height])
+    if ax.get_position().x0 > col.x0 + 1e-6:  # narrower, with the aspect
+      # half a tick label's height, the title's descent and 2 pt
+      clear = 0.6 * plt.rcParams['font.size'] + 0.25 * title_pt + 2
+      ax.set_position([
+          col.x0, col.y0, col.width,
+          col.height - (drop + clear - pad) / 72 / height
+      ])
+      pad = clear
+    pos = ax.get_position()  # where the plane is drawn in its column
+    if background is not None:  # under everything (pcolormesh 1, lines 2); the limits are set above
       img, (b_r0, b_r1, b_z0, b_z1), opacity = background
       ax.imshow(img,
                 extent=(b_r0, b_r1, b_z0, b_z1),
@@ -1718,14 +1786,6 @@ def map_figure(run,
     w = gv.wall(run) if layers.wall else None
     if w is not None:
       ax.plot(w[:, 0], w[:, 1], color=pal.ink2, lw=lw(1.0))
-    if layers.grid and not edges['curved']:  # say so where the grid shows chords
-      ax.text(0.01,
-              0.01,
-              edges['note'],
-              transform=ax.transAxes,
-              fontsize=fs(7.5),
-              color=pal.ink2,
-              va='bottom')
     pts = np.array([
         gv.cell_centres(run.nodes[b])[i, j] * [1, sz] for b in shown
         for i, j in np.argwhere(bad[b]) for sz in z_signs(run, mirror)
@@ -1739,19 +1799,25 @@ def map_figure(run,
                  color=pal.ink,
                  zorder=5,
                  path_effects=halo)
-    boxes = zoom_boxes(run, sel, mirror)
-    shown_box = boxes.get(zoom, boxes['whole domain'])
-    zoomed = box is not None and shown_box is not None
-    if zoomed:
-      shown_box = tuple(box)
-    if shown_box is not None:  # None: nothing drawn (the empty run), the axes left as they are
-      ax.set_xlim(shown_box[0], shown_box[1])
-      ax.set_ylim(shown_box[2], shown_box[3])
-    ax.set_aspect('equal')
+    # the notes in the lower left, up from the plane's bottom edge, fitted from there to 6 pt short of its column's
+    # right edge (as its title: clear of the strips' row labels)
+    room = (col.x1 - pos.x0 - 0.01 * pos.width) * width * 72 - 6
+    y_note = 0.01
+    if layers.grid and not edges['curved']:  # say so where the grid shows chords
+      note = fit_text([edges['note'], edges['note'].split(':')[0]], room,
+                      fs(7.5))
+      ax.text(0.01,
+              y_note,
+              note,
+              transform=ax.transAxes,
+              fontsize=fs(7.5),
+              color=pal.ink2,
+              va='bottom')
+      y_note += ((note.count('\n') + 1) * 1.2 * fs(7.5) + 2) / (pos.height *
+                                                                height * 72)
     if drifts is not None:  # after the limits: the arrows are thinned and sized in the view's pixels
       _draw_drifts(ax, fig, run, *drifts, shown, zoom,
-                   shown_box if zoomed else None, pal, lw, fs,
-                   0.05 if layers.grid and not edges['curved'] else 0.01)
+                   shown_box if zoomed else None, pal, lw, fs, y_note, room)
     # few, short tick labels: a zoomed view's 0.0025 m steps ('−0.0075') ran into each other and pushed the Z
     # label off the figure
     for axis, n in ((ax.xaxis, 4), (ax.yaxis, 5)):
@@ -1762,11 +1828,10 @@ def map_figure(run,
               lambda v, _: f'{v:.6g}'.replace('-', '−')))
     ax.set_xlabel('R (m)')
     ax.set_ylabel('Z (m)', labelpad=1)
-    ax.set_title('poloidal plane' +
-                 ('' if zoom == 'whole domain' else f': {zoom}') +
-                 (', zoomed' if zoomed else '') +
-                 ('' if sel is None else f' (blocks {block_list(shown)})'),
+    ax.set_title(plane_title,
                  loc='left',
+                 x=(col.x0 - pos.x0) / pos.width,
+                 pad=pad,
                  fontfamily=title_font)
     for s in ax.spines.values():
       s.set_visible(False)
@@ -1848,21 +1913,6 @@ def map_figure(run,
                     fontfamily=title_font)
       for s in axk.spines.values():
         s.set_visible(False)
-    # the colour bar: the strips' and the plane's; none where neither shows the quantity (the plane alone, without it)
-    if layers.quantity or axs:
-      cax = fig.add_subplot(gs[0, 1] if slide == 'half' else gs[nstrip, 1])
-      cb = fig.colorbar(
-          ScalarMappable(norm=norm, cmap=cmap),
-          cax=cax,
-          orientation='vertical' if slide == 'half' else 'horizontal',
-          extend=extend)
-      cb.outline.set_visible(False)
-      if fmt:
-        cb.formatter = matplotlib.ticker.FuncFormatter(fmt)
-        cb.update_ticks()
-      marked = len(pts) or (axs and any(bad[b].any() for b in shown))
-      cb.set_label(cblabel + ('   (x: n ≤ 0)' if marked else ''),
-                   color=pal.ink2)
     if title:
       fig.text(0.05 if slide is None else 0.02,
                1 - 6 / 72 / height,
@@ -1982,15 +2032,42 @@ def segment_labels(labels, width, gap):
   return out
 
 
-def wrap_text(s, size, font, width_pt):
-  """s broken into lines (at spaces) no wider than width_pt points at size pt in font (text_px's measure)."""
+def wrap_words(words, room, width):
+  """words joined by spaces into lines no wider than room by width (a line -> its width); a word wider than room
+    alone on its line."""
   lines = []
-  for word in s.split(' '):
-    if lines and text_px(lines[-1] + ' ' + word, size, font) <= width_pt:
+  for word in words:
+    if lines and width(lines[-1] + ' ' + word) <= room:
       lines[-1] += ' ' + word
     else:
       lines.append(word)
   return '\n'.join(lines)
+
+
+def wrap_text(s, size, font, width_pt):
+  """s broken into lines (at spaces) no wider than width_pt points at size pt in font (text_px's measure)."""
+  return wrap_words(s.split(' '), width_pt, lambda t: text_px(t, size, font))
+
+
+# a space outside $...$ math
+MATH_SPACE = re.compile(r' (?=(?:[^$]*\$[^$]*\$)*[^$]*$)')
+
+
+def fit_text(forms, room, size, family=None):
+  """The first of forms no wider than room (pt) at size pt in family (None: rc's font.family) as matplotlib lays it
+    out (mathtext too; unhinted, with 2 % to spare for the hinting at a figure's dpi), else the last broken at its
+    spaces outside math into lines that wide (as the movie's canvas fits its texts, fitText, but wrapped where the
+    canvas cuts: a figure keeps all it says)."""
+  prop = font_manager.FontProperties(size=size, family=family)
+
+  def width(s):
+    return 1.02 * text_to_path.get_text_width_height_descent(
+        s, prop, ismath=cbook.is_math_text(s))[0]
+
+  for s in forms:
+    if width(s) <= room:
+      return s
+  return wrap_words(MATH_SPACE.split(forms[-1]), room, width)
 
 
 def subplots(**kw):
