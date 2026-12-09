@@ -144,7 +144,12 @@ def _(gv, mo, prefs):
   # directory before, which goes (as when the field is emptied): the default simulation then
   def _set_path(v):
     v = v.strip()
-    _fresh = dict(sim=None, run=None, frame=None, probe=None, blocks=None)
+    _fresh = dict(sim=None,
+                  run=None,
+                  frame=None,
+                  probe=None,
+                  box=None,
+                  blocks=None)
     if v and gv.path_simulation(v)[0] is not None:
       prefs.update(path=v, **_fresh)
     elif str(prefs.get('sim') or '').endswith(' (--path)'):
@@ -217,7 +222,7 @@ def _(HERE, boot, gv, mo, os, path_text, prefs, vs):
       full_width=True,
       disabled=not _keys,
       on_change=lambda v: prefs.update(
-          sim=v[0], run=None, frame=None, probe=None, blocks=None))
+          sim=v[0], run=None, frame=None, probe=None, box=None, blocks=None))
   _ex = os.path.join(HERE, 'viewer.example.json')
   _cfg = ('offers no simulation that can be read (the notes below say why)'
           if os.path.exists(gv.CONFIG_FILE) else 'does not exist')
@@ -242,14 +247,15 @@ def _(boot, gv, mo, prefs, sim_pick):
   _value = _want if _want in _runs else (
       _dflt if _dflt in _runs else _runs[-1]) if _runs else None
   prefs['run'] = _value
-  run_pick = mo.ui.dropdown(_runs,
-                            value=_value,
-                            searchable=True,
-                            label='run',
-                            full_width=True,
-                            disabled=not _runs,
-                            on_change=lambda v: prefs.update(
-                                run=v, frame=None, probe=None, blocks=None))
+  run_pick = mo.ui.dropdown(
+      _runs,
+      value=_value,
+      searchable=True,
+      label='run',
+      full_width=True,
+      disabled=not _runs,
+      on_change=lambda v: prefs.update(
+          run=v, frame=None, probe=None, box=None, blocks=None))
   reload_btn = mo.ui.button(
       value=0,
       on_click=lambda v: v + 1,
@@ -785,6 +791,23 @@ def _(boot, frames, gv, mo, prefs, run):
 
 
 @app.cell
+def _(boot, gv, mo, prefs, run):
+  # the box of cells (the Probe tab's profiles across it), shared by the sidebar and the movie: the launch value, else
+  # none. box_now: the page's last box gesture the notebook took (a plain value: reading it re-runs nothing)
+  _b = None
+  if prefs.get('box'):
+    try:
+      _b = gv.box_pick_of(run, prefs['box'])
+    except ValueError as _e:
+      if 'box' not in boot['done']:
+        boot['notes'].append(f"no box {prefs['box']!r} in {run.name}: {_e}")
+  boot['done'].add('box')
+  get_box, set_box = mo.state(_b)
+  box_now = {'page': {}}
+  return box_now, get_box, set_box
+
+
+@app.cell
 def _(mo):
   # the poloidal plane's zoom on the page, as the movie reports it (Movie.rz_zoom: {'view', 'box'}; {} none). No inputs:
   # it outlives another run or simulation, as the page's zoom does (kept by view in the tab's sessionStorage)
@@ -817,10 +840,11 @@ def _(mo, prefs):
 @app.cell
 def _(frames, get_k, mo, set_k):
   # no frames (the empty run): the slider in its place, idle (a slider needs a step: 0, never read)
+  # its number box shows the frame (marimo's value label beside the bar as well ran under the box at 4 digits)
   frame_pick = mo.ui.slider(steps=frames or [0],
                             value=get_k() if get_k() in frames else
                             (frames or [0])[-1],
-                            show_value=True,
+                            show_value=False,
                             include_input=True,
                             label='frame' if frames else 'frame (no run)',
                             full_width=True,
@@ -854,6 +878,46 @@ def _(cell_of, get_probe, mo, prefs, run, set_probe, vp):
 
 
 @app.cell
+def _(get_box, gv, mo, prefs, run, set_box):
+  # the box of cells (the Probe tab's profiles along psi and theta): an Alt-drag or Alt-click on the movie, or typed
+  # here (text that is no box leaves the box as it was)
+  def _typed(text):
+    try:
+      _p = gv.box_pick_of(run, text)
+    except ValueError:
+      return
+    prefs['box'] = gv.box_pick_text(_p) or None
+    set_box(_p)
+
+  box_text = mo.ui.text(
+      value=gv.box_pick_text(get_box()),
+      label=
+      'cell box (b,i,j to b,i,j; b,:,j: its ψ line; b,i,:: its θ line; or Alt-drag / Alt-click the movie; '
+      'clear: none)',
+      placeholder='10,:,0',
+      full_width=True,
+      on_change=_typed)
+  return (box_text, )
+
+
+@app.cell
+def _(get_box, gv, mo, movie_frames, prefs, qty_pick, run):
+  # postgkyl's profiles of the shown quantity across the box (gk_box_profiles at the movie's frames): a
+  # gkview.BoxTraces; what went wrong (str); None: no box
+  _p = get_box()
+  prefs['box'] = gv.box_pick_text(_p) or None
+  box_tr = None
+  if _p is not None:
+    try:
+      with mo.status.spinner(
+          title='postgkyl: the box\'s profiles at the movie\'s frames'):
+        box_tr = gv.box_traces(run, qty_pick.value, _p, movie_frames)
+    except (ValueError, RuntimeError) as _e:
+      box_tr = str(_e)
+  return (box_tr, )
+
+
+@app.cell
 def _(mo, prefs):
   frames_text = mo.ui.text(value=str(prefs.get('frames', '') or ''),
                            label='movie frames',
@@ -864,36 +928,34 @@ def _(mo, prefs):
 
 
 @app.cell
-def _(frames, frames_text, gv, mo, vp):
-  # the frames the movie plays and exports ('pgkyl load --frame' syntax); under the field, what the entry selects in
-  # words (or why it selects none), then how to write one
-  # two examples a line, each whole on its line in the sidebar's width
-  _how = '<small>How to write it (frame numbers):<br>' + '<br>'.join(' · '.join(
-      f'{e} → {m}' for e, m in pair) for pair in (
-          (('blank', 'every frame'), ('`12`', 'frame 12')),
-          (('`0:20`', 'frames 0–19'), ('`20:`', 'frame 20 on')),
-          (('`::5`', 'every 5th'), ('`-10:`', 'the last 10')),
-          (('`3,7,12`', 'those'), ('`0:60:5`', 'every 5th of 0–59')),
-      )) + '</small>'
+def _(frames, frames_text, gv, html, mo, vp):
+  # the frames the movie plays and exports ('pgkyl load --frame' syntax). frames_help: a help icon beside the field
+  # whose hover says what the entry selects, then how to write one;
+  # frames_msg: why an entry selects nothing, else None
   try:
     movie_frames = [
         f for f in gv.select_frames(frames_text.value, frames)
         if f in set(frames)
     ]
-    _bad = None if movie_frames or not frames else f'**{frames_text.value}** selects no frame: playing all'
+    frames_msg = None if movie_frames or not frames else f'**{frames_text.value}** selects no frame: playing all'
   except ValueError as _e:
-    movie_frames, _bad = [], f'{_e}: playing all'
+    movie_frames, frames_msg = [], f'{_e}: playing all'
   movie_frames = movie_frames or list(frames)
-  _says = (
-      f'<small>The movie plays **{len(movie_frames)} of {len(frames)}** frames: '
-      f'{vp.frame_list(movie_frames)}</small>'
-  ) if frames else '<small>No frames to play</small>'
-  frames_msg = mo.vstack([
-      mo.callout(mo.md(_bad), kind='warn') if _bad else mo.md(_says),
-      mo.md(_how)
-  ],
-                         gap=0.25)
-  return frames_msg, movie_frames
+  frames_msg = frames_msg and mo.callout(mo.md(frames_msg), kind='warn')
+  _tip = [
+      f'The movie plays {len(movie_frames)} of {len(frames)} frames: {vp.frame_list(movie_frames)}'
+      if frames else 'No frames to play', '', 'How to write it (frame numbers):'
+  ] + [
+      ' · '.join(f'{e} → {m}' for e, m in pair) for pair in (
+          (('blank', 'every frame'), ('12', 'frame 12')),
+          (('0:20', 'frames 0–19'), ('20:', 'frame 20 on')),
+          (('::5', 'every 5th'), ('-10:', 'the last 10')),
+          (('3,7,12', 'those'), ('0:60:5', 'every 5th of 0–59')),
+      )
+  ]
+  frames_help = mo.md(
+      vp.help_icon('&#10;'.join(html.escape(x, quote=True) for x in _tip)))
+  return frames_help, frames_msg, movie_frames
 
 
 @app.cell
@@ -901,6 +963,7 @@ def _(
     bg_note,
     bg_opacity,
     blocks_pick,
+    box_text,
     cmp_err,
     cmp_pick,
     curves_pick,
@@ -910,6 +973,7 @@ def _(
     drift_species_pick,
     drifts_pick,
     frame_pick,
+    frames_help,
     frames_msg,
     frames_text,
     layers_pick,
@@ -956,9 +1020,10 @@ def _(
           mo.
           md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
              'pauses)</small>'),
-          frames_text,
+          mo.hstack([frames_text, frames_help], align='end', widths=[1, 0.05]),
           frames_msg or mo.md(''),
           probe_text,
+          box_text,
           mo.md('---'),
           qty_pick,
           mode_pick,
@@ -981,9 +1046,6 @@ def _(
           theme_pick,
           dark_pick
       ],
-      footer=mo.
-      md('<small>gkview.py reads the frames; layout, λq and profiles follow the progress posters.</small>'
-         ),
       width='24rem',
   )
   return
@@ -1162,6 +1224,7 @@ def _(blocks, cluster, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick,
 @app.cell
 def _(
     blocks,
+    box_now,
     log_pick,
     mirror_on,
     mm,
@@ -1191,9 +1254,18 @@ def _(
                look=mm.movie_look(pal),
                zoom=zoom_pick.value,
                frame=now['k'],
-               probe=now['probe']))
+               probe=now['probe'],
+               box_pick=box_now['page']))
   movie
   return (movie, )
+
+
+@app.cell
+def _(box_tr, gv, movie):
+  # the box's cells drawn over the movie (a rebuilt movie too); none: no box, or one postgkyl refused
+  movie.widget.box_cells = list(box_tr.cells) if isinstance(
+      box_tr, gv.BoxTraces) else []
+  return
 
 
 @app.cell
@@ -1218,15 +1290,18 @@ def _(drift_layer, movie, movie_frames):
 
 
 @app.cell
-def _(movie, now, rz_seen, set_k, set_probe, set_rz):
-  # the page wrote its frame (playback paused, a scrub or a step), picked a cell or zoomed the poloidal plane: the
-  # notebook follows
+def _(box_now, movie, now, run, rz_seen, set_box, set_k, set_probe, set_rz, vp):
+  # the page wrote its frame (playback paused, a scrub or a step), picked a cell or a box of cells or zoomed the
+  # poloidal plane: the notebook follows
   if movie.widget.frame != now['k'] and movie.widget.frame in movie.widget.data[
       'frames']:
     set_k(movie.widget.frame)
   if movie.widget.probe != now['probe']:
     now['probe'] = movie.widget.probe
     set_probe(movie.widget.probe)
+  if dict(movie.widget.box_pick or {}) != box_now['page']:
+    box_now['page'] = dict(movie.widget.box_pick or {})
+    set_box(vp.page_box(run, box_now['page']))
   if (movie.widget.rz_zoom or {}) != rz_seen['zoom']:
     rz_seen['zoom'] = dict(movie.widget.rz_zoom or {})
     set_rz(rz_seen['zoom'])
@@ -1310,8 +1385,10 @@ def _(
     drift_terms,
     drifts_pick,
     frames_text,
+    get_box,
     get_probe,
     get_tab,
+    gv,
     k,
     layers_offer,
     layers_shown,
@@ -1364,6 +1441,7 @@ def _(
       frames=frames_text.value.strip(),
       probe=','.join(map(str,
                          vp.probe_cell(run, _p)[:3])) if _p >= 0 else '',
+      box=gv.box_pick_text(get_box()),
       blocks=vs.blocks_text(blocks),
       cmp=f'{cmp_pick.value[0]}/{os.path.basename(cmp_pick.value[1])}'
       if cmp_pick.value else '',
@@ -1737,6 +1815,7 @@ def _(
 def _(
     bg_shown,
     blocks,
+    box_tr,
     cmp,
     curves_shown,
     dt_hist,
@@ -1829,11 +1908,12 @@ def _(
         f'solid var(--border, #8888); user-select: all">{html.escape(cmd)}</pre></details>'
     )
 
-  def _live(fig, chart):
+  def _live(fig, chart, extra=None):
     # a chart that follows the movie in the page (its profiles, target curves and time cursors), the kernel idle;
     # its y axes span the movie's frames; its toolbar downloads it for a slide (<run>_<chart>_frame<k>_slide_*.png);
     # a zoom on it is kept by the next chart of its kind (chart). Its curves: those the sidebar's switches show
-    # (viewer_plots.shown_curves), the slides too; none, a note
+    # (viewer_plots.shown_curves), the slides too; none, a note. extra: per-frame entries the summary does not hold
+    # (the box's profiles), on its frames
     _shown = vp.shown_curves(fig, curves_shown)
     if _shown is None:
       return mo.callout(mo.md(
@@ -1841,8 +1921,9 @@ def _(
       ),
                         kind='neutral')
     _name = f"{run.sim.replace(' ', '').lower()}_{run.name}_{chart}_frame{k}"
+    _summ = gv.WithEntries(live_summ, extra) if extra else live_summ
     return mo.ui.anywidget(
-        mm.live_plot(_shown, live_summ, k, movie_frames, pal, _name, chart))
+        mm.live_plot(_shown, _summ, k, movie_frames, pal, _name, chart))
 
   def _fetch():
     # the Fetch button where the shot has no Flux copy yet (no data, the workflow's copy without beam power, or a
@@ -1978,14 +2059,40 @@ def _(
           [mo.callout(mo.md(f'Not rebuilt: {dtlim["why"]}.'), kind='neutral')]),
     ])
 
+  def _box():
+    # the box of cells' profiles along psi and theta (postgkyl's), over the probed cell's time traces
+    if box_tr is None:
+      return []
+    if isinstance(box_tr, str):
+      return [mo.callout(mo.md(f'No box profiles: {box_tr}'), kind='warn')]
+    _note = mo.md(vp.box_note(run, box_tr))
+    if box_tr.shape == (1, 1):
+      return [
+          _note,
+          mo.callout(mo.md(
+              'A box of one cell has no profile: click the cell for its time traces.'
+          ),
+                     kind='neutral')
+      ]
+    return [
+        _note,
+        _live(vp.box_figure(run, box_tr, k, pal=pal, static=_over_frames),
+              'box',
+              extra=box_tr.on(summ['frames'])), *_static_note
+    ]
+
   def _probe():
     _c = get_probe()
     if _c < 0:
-      return mo.callout(mo.md(
-          'Click a cell in the movie (poloidal plane, strips or the space-time strip), or '
-          'type block,i,j in the sidebar.'),
-                        kind='neutral')
-    return mo.vstack([
+      return mo.vstack(_box() + [
+          mo.callout(mo.md(
+              'Click a cell in the movie (poloidal plane, strips or the space-time strip), or '
+              'type block,i,j in the sidebar. A box of cells: Alt-drag from a cell to another, Alt-click a '
+              'cell for its whole ψ line (Alt-Shift-click: its θ line), or type it in the sidebar.'
+          ),
+                     kind='neutral')
+      ])
+    return mo.vstack(_box() + [
         mo.md(vp.probe_note(run, _c, cmp)),
         _live(vp.probe_figure(run, summ, _c, t_now, pal=pal, cmp=cmp), 'probe')
     ])

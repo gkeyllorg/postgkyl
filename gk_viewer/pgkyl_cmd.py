@@ -476,6 +476,34 @@ def drift_cells(run, terms, species, frame='{frame}'):
       ]) for d, c in ((0, 'R'), (2, 'Z')))
 
 
+def box_profiles(run, qty, pick, frame='{frame}'):
+  """postgkyl's profiles of a quantity across the Probe tab's box of cells, along psi and along theta (gkview.box_spec:
+    what the viewer ran, here at frame)."""
+  spec = gv.box_spec(run, qty, pick, [0])
+  label, _, unit, _, _ = gv.quantities(run)[qty]
+  opts = [
+      f'gk_box_profiles -q {q(json.dumps(spec["quantity"]))} -n {run.stem} -c '
+      + ' '.join(map(str, spec['corner'])) + f' -f {frame}'
+  ]
+  if 'opposite' in spec:
+    opts.append('-o ' + ' '.join(map(str, spec['opposite'])))
+  if 'line' in spec:
+    opts.append(f'--line {spec["line"]}')
+  if spec['species']:
+    opts.append(f'-s {q(json.dumps(spec["species"]))}')
+  opts.append('-p ./' +
+              (f' --geqdsk {q(spec["geqdsk"])}' if spec['geqdsk'] else ''))
+  opts += [f'--{k} {spec[k]!r}' for k in ('gamma_e', 'gamma_i') if k in spec]
+  kind = (f'the whole {pick.line} line through block {pick.corner[0]}'
+          if pick.line else f'the box {gv.box_pick_text(pick)}')
+  return _cmd(run, [' '.join(opts)], [
+      f'{run.name}: {label} across {kind} (block,i,j: the files\' indices), frame {frame}: along psi each row\'s '
+      'volume mean over the box\'s theta cells, along theta each theta cell\'s over its rows',
+      'in the registry\'s units (SI, temperatures in J); the viewer shows ' +
+      tl.plain(tl.unit(label, unit))
+  ])
+
+
 def grid_args(run, stride, box=None, title=None, figsize=None, fontsize=None):
   """pgkyl's arguments (run in the run's directory) for postgkyl's picture of the run's grid, gk_tokamak_grid: each
     block in its region's colour and labelled, every stride[0]-th flux surface counted from the separatrix and every

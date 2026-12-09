@@ -70,6 +70,10 @@ KEYS = {
     ("the frames the movie plays ('pgkyl load --frame' syntax: ':', '::2', '-50:', '0:60')",
      "'0:60'"),
     'probe': ('the probed cell: block,i,j', '10,0,15'),
+    'box':
+    ("the box of cells whose profiles along psi and theta the Probe tab shows: 'b,i,j to b,i,j' (its corner "
+     "cells), 'b,:,j' (the psi line through a cell), 'b,i,:' (its theta line)",
+     "'10,200,0 to 2,10,3'"),
     'blocks': ('the blocks drawn: a list or ranges (blank: every block)',
                "'1-3,10'"),
     'cmp':
@@ -162,6 +166,7 @@ DEFAULTS = {
     'tab': 'Midplane profiles',
     'frames': '',
     'probe': '',
+    'box': '',
     'blocks': '',
     'cmp': '',
     'path': ''

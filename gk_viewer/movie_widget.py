@@ -400,7 +400,8 @@ def drift_key(layer, box):
 class Movie(anywidget.AnyWidget):
   """The page-side player: data (movie_data), look (movie_look), zoom (a key of data['boxes']), frame (the frame
     number shown; the page sets it on pause / scrub / step, the notebook sets it from its slider), probe (the cell a
-    click picked; a click on the space-time strip also moves to that time), background (background_ref: the device
+    click picked; a click on the space-time strip also moves to that time), box_pick and box_cells (a box of cells:
+    the page's gesture, the notebook's box), background (background_ref: the device
     picture BackgroundLoader put into the page and where it goes; {} for none), layers (layer_kinds: what the poloidal
     plane draws: 'quantity', the cells, and the kinds of data['lines']), drifts (drift_view: the drift arrows on
     the poloidal plane, their sum; {} for none: set with show_drifts), rz_zoom (the page's: the box the poloidal
@@ -419,6 +420,11 @@ class Movie(anywidget.AnyWidget):
   probe = traitlets.Int(-1).tag(
       sync=True
   )  # the probed cell (cell_offsets order), set by a click on the page
+  # the page's last box gesture (an Alt-drag: {'a': a cell, 'b': the opposite cell}; an Alt-click: {'a', 'line': 'psi'
+  # | 'theta'}; Esc: no 'a'), each with its own 'n' (a repeat is a new gesture); the notebook makes it a box
+  # (viewer_plots.page_box). box_cells: the box's cells (cell_offsets order), drawn over the movie's
+  box_pick = traitlets.Dict({}).tag(sync=True)
+  box_cells = traitlets.List([]).tag(sync=True)
 
   def __init__(self, *, run=None, **traits):
     super().__init__(**traits)
@@ -571,6 +577,9 @@ function render({ model, el }) {
     catch (e) { return {}; }   // none kept, or no storage here: the views' boxes
   };
   let zbox = null, band = null;   // band: the box being dragged, [x0, y0, x1, y1] in CSS px; null: none
+  // boxDrag: a box of cells being dragged (Alt), [its first cell, the cell under the pointer] (-1: none there); null: none
+  let boxDrag = null;
+  const boxCells = () => model.get('box_cells') || [];
   function keptZoom() {   // the chosen view's kept zoom, if its box still overlaps the view's
     const b = kept()[model.get('zoom')], base = viewBox();
     return b && b.length === 4 && base && overlaps(b, base) ? b : null;
@@ -996,6 +1005,14 @@ function render({ model, el }) {
       text(x, fitText(x, [D.grid_note, D.grid_note.split(':')[0]], g.pw - 8, 10), g.ml + 4,
            g.mt + g.ph - (DR ? 20 : 6), { size: 10 });
     el.dataset.arrows = drawDrifts(x, g, i0);
+    const bx = boxCells();   // the box of cells, shaded; while one is dragged, its two corner cells outlined
+    if (bx.length) { x.globalAlpha = 0.32; x.fillStyle = L.accent;
+      for (const c of bx) if (c < nc && drawn[c]) { x.fill(g.paths[c]); if (D.mirror) x.fill(g.mpaths[c]); }
+      x.globalAlpha = 1; }
+    if (boxDrag) { x.setLineDash([3, 2]); x.lineWidth = 1.6; x.strokeStyle = L.accent;
+      for (const c of boxDrag) if (c >= 0 && c < nc && drawn[c]) { x.stroke(g.paths[c]); if (D.mirror) x.stroke(g.mpaths[c]); }
+      x.setLineDash([]); }
+    el.dataset.boxCells = bx.length;
     const pr = model.get('probe');
     if (pr >= 0 && pr < nc && drawn[pr]) for (const p of D.mirror ? [g.paths[pr], g.mpaths[pr]] : [g.paths[pr]]) {
       x.lineWidth = 2.5; x.strokeStyle = L.surf; x.stroke(p); x.lineWidth = 1.5; x.strokeStyle = L.accent; x.stroke(p); }
@@ -1073,6 +1090,15 @@ function render({ model, el }) {
         text(x, lab, geo.ML - 8, Y(v), { align: 'right', base: 'middle' });
       for (const c of D.bad[i0]) { const r = s.where[c]; if (r < 0) continue;
         cross(x, X(R[4 * r] + 0.5), Y(R[4 * r + 1] + R[4 * r + 2] / 2)); }
+      const cellRect = r => { const xa_ = X(R[4 * r]), xb_ = X(R[4 * r] + 1), y0 = Y(R[4 * r + 1] + R[4 * r + 2]);
+        return [Math.min(xa_, xb_), y0, Math.abs(xb_ - xa_), Y(R[4 * r + 1]) - y0]; };
+      const bxs = boxCells();   // the box of cells, shaded; the dragged corners outlined
+      if (bxs.length) { x.globalAlpha = 0.32; x.fillStyle = L.accent;
+        for (const c of bxs) { const r = s.where[c]; if (r >= 0) x.fillRect(...cellRect(r)); }
+        x.globalAlpha = 1; }
+      if (boxDrag) { x.setLineDash([3, 2]); x.lineWidth = 1.6; x.strokeStyle = L.accent;
+        for (const c of boxDrag) { const r = c >= 0 ? s.where[c] : -1; if (r >= 0) x.strokeRect(...cellRect(r)); }
+        x.setLineDash([]); }
       const pr = model.get('probe'), q = pr >= 0 ? s.where[pr] : -1;
       if (q >= 0) { x.lineWidth = 2; x.strokeStyle = L.ink;
         x.strokeRect(Math.min(X(R[4 * q]), X(R[4 * q] + 1)) - 1, Y(R[4 * q + 1] + R[4 * q + 2]) - 1,
@@ -1197,12 +1223,26 @@ function render({ model, el }) {
     draw(); }
   const dpr = () => window.devicePixelRatio || 1;
   const inArea = (g, X, Y) => X >= g.ml && X <= g.ml + g.pw && Y >= g.mt && Y <= g.mt + g.ph;
-  function probeAt(X, Y) {   // the cell at a point of the canvas (CSS px) probed
-    const g = geo.rz, x = X * dpr(), y = Y * dpr();
-    if (!inArea(g, X, Y)) { setProbe(-1, false); cmd.hide(); return; }   // a margin: what is drawn there is cut off
-    for (const c of rzc) if (ctx.rz.isPointInPath(g.paths[c], x, y) || (D.mirror && ctx.rz.isPointInPath(g.mpaths[c], x, y))) {
-      setProbe(c); showCell(c); return; }
-    setProbe(-1, false); cmd.hide();   // the background: no probe
+  function rzCellAt(X, Y) {   // the cell at a point of the poloidal plane's canvas (CSS px); -1: the background or a
+    const g = geo.rz, x = X * dpr(), y = Y * dpr();   // margin (what is drawn there is cut off)
+    if (!inArea(g, X, Y)) return -1;
+    for (const c of rzc) if (ctx.rz.isPointInPath(g.paths[c], x, y) || (D.mirror && ctx.rz.isPointInPath(g.mpaths[c], x, y)))
+      return c;
+    return -1;
+  }
+  function probeAt(X, Y) {   // the cell at a point of the canvas (CSS px) probed; none there: no probe
+    const c = rzCellAt(X, Y);
+    if (c >= 0) { setProbe(c); showCell(c); } else { setProbe(-1, false); cmd.hide(); }
+  }
+  // a box of cells (the Probe tab's profiles across it), Alt held: a drag from one cell to another, the box between
+  // them; a click, the cell's whole psi line (Alt-Shift: its theta line); a click on the background, no box. The
+  // notebook makes it a box (viewer_plots.page_box) and sends its cells back (box_cells)
+  function setBox(p) { model.set('box_pick', Object.assign({ n: Date.now() }, p)); model.save_changes(); }
+  function boxGesture(start, end, moved) {   // start: {a: the first cell, line}; end: the cell the drag ended on
+    boxDrag = null;
+    if (moved && start.a >= 0 && end >= 0) setBox({ a: start.a, b: end });
+    else if (!moved) setBox(start.a >= 0 ? { a: start.a, line: start.line } : {});
+    if (!playing) draw();
   }
   // zoom as on the tabs' charts (plotly's gestures): drag a box on the plot area to zoom into it (the box fitted to the
   // area, R and Z on one scale), Shift-drag to pan, double-click (or the reset button) for the sidebar's view again. A
@@ -1225,7 +1265,8 @@ function render({ model, el }) {
     const g = geo.rz;
     dragged = false;
     if (e.button !== 0 || !g.b || !inArea(g, e.offsetX, e.offsetY)) return;
-    drag = { x: e.offsetX, y: e.offsetY, pan: e.shiftKey, b: g.b.slice(), moved: false };
+    drag = { x: e.offsetX, y: e.offsetY, pan: e.shiftKey && !e.altKey, b: g.b.slice(), moved: false,
+             box: e.altKey ? { a: rzCellAt(e.offsetX, e.offsetY), line: e.shiftKey ? 'theta' : 'psi' } : null };
     cv.rz.setPointerCapture(e.pointerId);
   });
   cv.rz.addEventListener('pointermove', e => {
@@ -1233,7 +1274,8 @@ function render({ model, el }) {
     const g = geo.rz;
     if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) < DRAG_PX) return;
     drag.moved = true;
-    if (drag.pan) {   // the box the drag began with, moved with the pointer (metres per px: that box's scale)
+    if (drag.box) { boxDrag = [drag.box.a, rzCellAt(e.offsetX, e.offsetY)]; if (!playing) draw(); }
+    else if (drag.pan) {   // the box the drag began with, moved with the pointer (metres per px: that box's scale)
       const d = drag, dR = (e.offsetX - d.x) / g.s, dZ = (e.offsetY - d.y) / g.s;
       d.to = [d.b[0] - dR, d.b[1] - dR, d.b[2] + dZ, d.b[3] + dZ];
       if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; if (d.to) setZoom(d.to, false); });
@@ -1242,9 +1284,14 @@ function render({ model, el }) {
       if (!playing) draw();
     }
   });
-  function endDrag() {
+  function endDrag(e) {   // e: the pointerup (none: the gesture was cancelled)
     const d = drag, g = geo.rz, bd = band;
     drag = null; band = null;
+    if (d && d.box) {   // a box gesture: never a probe or a zoom (the click that follows picks nothing)
+      if (e) boxGesture(d.box, d.moved ? rzCellAt(e.offsetX, e.offsetY) : -1, d.moved);
+      else { boxDrag = null; if (!playing) draw(); }
+      return true;
+    }
     if (!d || !d.moved) return false;
     if (d.pan) { cancelAnimationFrame(panRaf); panRaf = 0; if (d.to) setZoom(d.to); }
     else if (bd && Math.max(Math.abs(bd[2] - bd[0]), Math.abs(bd[3] - bd[1])) >= DRAG_PX)
@@ -1252,7 +1299,7 @@ function render({ model, el }) {
     else if (!playing) draw();
     return true;
   }
-  cv.rz.addEventListener('pointerup', () => { dragged = endDrag(); });   // the click that follows a drag picks nothing
+  cv.rz.addEventListener('pointerup', e => { dragged = endDrag(e); });   // the click that follows a drag picks nothing
   cv.rz.addEventListener('pointercancel', () => { endDrag(); dragged = false; if (!playing) draw(); });
   cv.rz.onclick = e => {
     if (dragged) { dragged = false; return; }   // the end of a zoom or a pan
@@ -1266,16 +1313,35 @@ function render({ model, el }) {
     if (geo.rz.zoomed && inArea(geo.rz, e.offsetX, e.offsetY)) setZoom(null);
   };
   unzoom.onclick = () => setZoom(null);
-  cv.strips.onclick = e => {
+  function stripCellAt(X, Y) {   // the cell at a point of the strips' canvas (CSS px); -1: outside every cell
     for (const [k, s] of strips.entries()) {
-      const { top, pw } = stripArea(k), v = (1 - (e.offsetX - geo.ML) / pw) * s.width, y8 = 8 - (e.offsetY - top) / geo.SH * 8;
+      const { top, pw } = stripArea(k), v = (1 - (X - geo.ML) / pw) * s.width, y8 = 8 - (Y - top) / geo.SH * 8;
       if (y8 < 0 || y8 > 8 || v < 0 || v > s.width) continue;
       const R = s.rects;
       for (let r = 0; r < s.cells.length; r++)
-        if (R[4 * r] <= v && v < R[4 * r] + 1 && R[4 * r + 1] <= y8 && y8 < R[4 * r + 1] + R[4 * r + 2]) {
-          setProbe(s.cells[r]); showCell(s.cells[r]); return; }
+        if (R[4 * r] <= v && v < R[4 * r] + 1 && R[4 * r + 1] <= y8 && y8 < R[4 * r + 1] + R[4 * r + 2]) return s.cells[r];
     }
-    setProbe(-1, false); cmd.hide(); };   // outside every cell: no probe
+    return -1;
+  }
+  let sdrag = null;   // a box gesture on the strips (Alt held), as on the poloidal plane
+  cv.strips.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.altKey) return;
+    sdrag = { x: e.offsetX, y: e.offsetY, a: stripCellAt(e.offsetX, e.offsetY), line: e.shiftKey ? 'theta' : 'psi', moved: false };
+    cv.strips.setPointerCapture(e.pointerId);
+  });
+  cv.strips.addEventListener('pointermove', e => {
+    if (!sdrag || (!sdrag.moved && Math.hypot(e.offsetX - sdrag.x, e.offsetY - sdrag.y) < DRAG_PX)) return;
+    sdrag.moved = true; boxDrag = [sdrag.a, stripCellAt(e.offsetX, e.offsetY)]; if (!playing) draw();
+  });
+  cv.strips.addEventListener('pointerup', e => {
+    const d = sdrag; sdrag = null;
+    if (d) boxGesture(d, d.moved ? stripCellAt(e.offsetX, e.offsetY) : -1, d.moved);
+  });
+  cv.strips.addEventListener('pointercancel', () => { sdrag = null; boxDrag = null; if (!playing) draw(); });
+  cv.strips.onclick = e => {
+    if (e.altKey) return;   // a box gesture (pointerup has it)
+    const c = stripCellAt(e.offsetX, e.offsetY);
+    if (c >= 0) { setProbe(c); showCell(c); } else { setProbe(-1, false); cmd.hide(); } };   // outside every cell: no probe
   cv.st.onclick = e => { const pw = geo.RW - geo.ML - geo.MR; strips.forEach((s, k) => {
     const top = k * (geo.T_TOP + geo.TH + 10) + geo.T_TOP,
           col = Math.min(s.width - 1, Math.floor((1 - (e.offsetX - geo.ML) / pw) * s.width));   // reflected
@@ -1303,7 +1369,7 @@ function render({ model, el }) {
     if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
-    else if (e.key === 'Escape') setProbe(-1, false);
+    else if (e.key === 'Escape') { setProbe(-1, false); if (boxCells().length) setBox({}); }
   });
   model.on('change:frame', () => { if (playing) return; const j = D.frames.indexOf(model.get('frame'));
     if (j >= 0 && j !== Math.floor(pos + 1e-9)) { pos = j; draw(); } });
@@ -1315,10 +1381,14 @@ function render({ model, el }) {
   const onBackground = () => { if (!playing) draw(); };   // the picture arrived (BackgroundLoader)
   window.addEventListener('gkv:background', onBackground);
   model.on('change:probe', () => { if (!playing) draw(); if (model.get('probe') < 0) cmd.hide(); });
+  model.on('change:box_cells', () => { if (!playing) draw(); });
   model.on('change:look', () => { applyLook(); buildST(); draw(); });
   hint.textContent = 'Space: play / pause · arrows: step · drag a box on the poloidal plane: zoom in; Shift-drag: pan; ' +
                      'double-click or reset zoom: the view chosen in the sidebar · click a cell: its time traces (the ' +
-                     'Probe tab) and its pgkyl commands; click it again, the background or Esc: no probe; click the space-time strip: that cell ' +
+                     'Probe tab) and its pgkyl commands; click it again, the background or Esc: no probe; Alt-drag from a cell to another ' +
+                     '(the plane or the strips): the box of cells between them, its profiles along psi and theta in the Probe tab; ' +
+                     'Alt-click a cell: its whole psi line, Alt-Shift-click: its theta line; Alt-click the background or Esc: no box; ' +
+                     'click the space-time strip: that cell ' +
                      'at that time; click a midplane profile: its pgkyl command · ' +
                      'one colour scale over the frames played · the notebook follows when playback pauses';
 

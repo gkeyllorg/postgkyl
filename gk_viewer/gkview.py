@@ -1733,10 +1733,33 @@ def pgkyl_python():
   py = exe and os.path.join(os.path.dirname(exe), 'python')
   if not py or not os.path.exists(py):
     raise RuntimeError(
-        'the drifts need postgkyl: set viewer.json\'s "pgkyl" to a pgkyl executable '
+        'this needs postgkyl: set viewer.json\'s "pgkyl" to a pgkyl executable '
         f'(its python runs postgkyl){f"; no python beside {exe}" if exe else ""}'
     )
   return py
+
+
+def pgkyl_bridge(script, spec, command):
+  """The arrays of the .npz a bridge script (pgkyl_cells.py, pgkyl_box.py) writes running postgkyl's command on its
+    JSON spec in the pgkyl environment (pgkyl_python).
+
+    Raises:
+      RuntimeError: postgkyl failed (its message's end).
+  """
+  with tempfile.TemporaryDirectory() as tmp:
+    out = os.path.join(tmp, 'out.npz')
+    p = subprocess.run([
+        pgkyl_python(), '-I',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), script),
+        json.dumps(spec), out
+    ],
+                       capture_output=True,
+                       text=True)
+    if p.returncode:
+      tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
+      raise RuntimeError(f'postgkyl ({command}) failed: ' + ' / '.join(tail))
+    with np.load(out) as z:
+      return {k: z[k] for k in z.files}
 
 
 def drift_spec(run, terms, species, frames):
@@ -1762,38 +1785,23 @@ def _drift_call(run, specs, frames):
     Raises:
       RuntimeError: postgkyl failed (its message's end).
   """
-  with tempfile.TemporaryDirectory() as tmp:
-    out = os.path.join(tmp, 'cells.npz')
-    p = subprocess.run([
-        pgkyl_python(), '-I',
-        os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     'pgkyl_cells.py'),
-        json.dumps([
-            dict(drift_spec(run, terms, sp, frames), tag=tag)
-            for tag, (terms, sp) in specs.items()
-        ]), out
-    ],
-                       capture_output=True,
-                       text=True)
-    if p.returncode:
-      tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
-      raise RuntimeError('postgkyl (gk_cell_values) failed: ' +
-                         ' / '.join(tail))
-    res = {}
-    with np.load(out) as z:
-      for tag in specs:
-        got = [int(k) for k in z[f'{tag}__frames']]
-        comps = [
-            np.concatenate([
-                z[f'{tag}__c{d}_b{b}'].reshape(len(got), -1)
-                for b in range(run.nb)
-            ],
-                           axis=1) for d in (0, 2)
-        ]
-        res[tag] = {
-            k: np.stack([c[i] for c in comps], axis=-1).astype(np.float32)
-            for i, k in enumerate(got)
-        }
+  z = pgkyl_bridge('pgkyl_cells.py', [
+      dict(drift_spec(run, terms, sp, frames), tag=tag)
+      for tag, (terms, sp) in specs.items()
+  ], 'gk_cell_values')
+  res = {}
+  for tag in specs:
+    got = [int(k) for k in z[f'{tag}__frames']]
+    comps = [
+        np.concatenate([
+            z[f'{tag}__c{d}_b{b}'].reshape(len(got), -1) for b in range(run.nb)
+        ],
+                       axis=1) for d in (0, 2)
+    ]
+    res[tag] = {
+        k: np.stack([c[i] for c in comps], axis=-1).astype(np.float32)
+        for i, k in enumerate(got)
+    }
   return res
 
 
@@ -1913,6 +1921,247 @@ def drift_cells(run, terms, species=None, frames=None, progress=None):
     ]).reshape(v.shape)
   return DriftCells(terms, species, np.array(want, int), v,
                     drifts_in_equations(run))
+
+
+# ---------------------------------------------------------------------------------------------------- a box of cells
+# A box of cells (the Probe tab's profiles across it): the rectangle between two corner cells, or the whole psi or
+# theta line through one cell. postgkyl owns which cells a box holds and its profiles (gk_box_profiles: each of the
+# box's rows the volume mean of its theta cells, each theta cell the volume mean of its rows), run by pgkyl_box.py in
+# the pgkyl environment: the viewer does not import postgkyl.
+BOX_LINES = ('psi', 'theta')
+
+
+@dataclass(frozen=True)
+class BoxPick:
+  """A box of cells, in the files' cell indices (block, i, j): the rectangle from corner to opposite (None: corner
+    alone), or the whole line along 'psi' or 'theta' through corner (line), never both. A line's corner is its first
+    cell in the line's direction (i = 0 for a psi line, j = 0 for a theta line): one pick per line."""
+  corner: tuple
+  opposite: tuple = None
+  line: str = None
+
+  def __post_init__(self):
+    if self.line not in (None, ) + BOX_LINES:
+      raise ValueError(f'a box line runs along psi or theta, not {self.line!r}')
+    if self.line is not None and self.opposite is not None:
+      raise ValueError('a box is two corners or a line through one, not both')
+    b, i, j = (int(v) for v in self.corner)
+    if self.line is not None:
+      i, j = (0, j) if self.line == 'psi' else (i, 0)
+    object.__setattr__(self, 'corner', (b, i, j))
+    if self.opposite is not None:
+      object.__setattr__(self, 'opposite', tuple(int(v) for v in self.opposite))
+
+
+def box_pick_text(pick):
+  """A BoxPick as typed: 'b,i,j to b,i,j' (two corners), 'b,:,j' (the psi line through block b's theta cell j),
+    'b,i,:' (the theta line through its row i), 'b,i,j' (one cell); '' for none."""
+  if pick is None:
+    return ''
+  b, i, j = pick.corner
+  if pick.line == 'psi':
+    return f'{b},:,{j}'
+  if pick.line == 'theta':
+    return f'{b},{i},:'
+  one = f'{b},{i},{j}'
+  return one if pick.opposite is None else f'{one} to ' + ','.join(
+      map(str, pick.opposite))
+
+
+def box_pick_of(run, text):
+  """The BoxPick of text as box_pick_text writes it (spaces ignored); None for a blank.
+
+    Raises:
+      ValueError: not one of box_pick_text's forms, or a cell run does not have.
+  """
+  text = str(text).replace(' ', '')
+  if not text:
+    return None
+  ends = text.split('to')
+  if len(ends) > 2:
+    raise ValueError(f'a box is one cell, a line or two corners, not {text!r}')
+  cells = []
+  for end in ends:
+    parts = end.split(',')
+    if len(parts) != 3 or not all(re.fullmatch(r'\d+|:', p) for p in parts):
+      raise ValueError(
+          f'a cell is block,i,j (i or j ":" for a line), not {end!r}')
+    cells.append(parts)
+  line = [('psi' if c[1] == ':' else 'theta' if c[2] == ':' else None)
+          for c in cells]
+  if any(c[0] == ':' or (c[1] == ':' and c[2] == ':')
+         for c in cells) or (len(cells) == 2 and any(line)):
+    raise ValueError(
+        f'a line takes one ":" (i: along psi, j: along theta) and no second corner: {text!r}'
+    )
+  picked = [tuple(0 if p == ':' else int(p) for p in c) for c in cells]
+  for b, i, j in picked:
+    if not (0 <= b < run.nb and 0 <= i < run.nodes[b].shape[0] - 1
+            and 0 <= j < run.nodes[b].shape[1] - 1):
+      raise ValueError(f'{run.name} has no cell {b},{i},{j}')
+  return BoxPick(picked[0], picked[1] if len(picked) == 2 else None, line[0])
+
+
+def box_quantity(run, qty):
+  """(registry quantities, species, factor from their unit to the viewer's, more keyword arguments) of a quantity
+    (quantities' key) as postgkyl's gk_box_profiles takes it. Its cell averages are postgkyl's: of the DG quantity
+    (n and phi: the files' own, as the viewer's; T, u_par and the Mach number: postgkyl's weak division, where the
+    viewer divides the moments' cell averages; the Mach number's sound speed weighs each species' temperature by its
+    density, the viewer's adds the two temperatures)."""
+  if qty == 'phi':
+    return ['field'], None, 1.0, {}
+  if qty == 'mach':  # the ion's parallel flow over (T_e + T_i) / m_i: both adiabatic indices 1
+    return ['mach_hot_i'], ['ion', 'elc'], 1.0, dict(gamma_e=1.0, gamma_i=1.0)
+  if qty in ('q_par', 'q_perp'):  # summed over the species
+    return (['qpar', 'qperp'] if qty == 'q_par' else ['qperp']), list(
+        run.species), 1.0, {}
+  for s in run.species:
+    for base, (name, unit) in {
+        'n': ('M0', 1.0),
+        'T': ('temp', 1 / run.e),
+        'Tpar': ('Tpar', 1 / run.e),
+        'Tperp': ('Tperp', 1 / run.e),
+        'upar': ('upar', 1.0)
+    }.items():
+      if qty == f'{base}_{s}':
+        return [name], [s], unit, {}
+  raise KeyError(qty)
+
+
+def box_spec(run, qty, pick, frames):
+  """postgkyl's gk_box_profiles keyword arguments for quantity qty across the box pick at frames: pgkyl_box.py's spec
+    and pgkyl_cmd.box_profiles' command."""
+  quantity, species, _, more = box_quantity(run, qty)
+  spec = dict(quantity=quantity,
+              name=run.stem,
+              corner=list(pick.corner),
+              frame=','.join(str(int(k)) for k in frames),
+              species=species,
+              path=run.path,
+              geqdsk=geqdsk_path(run),
+              **more)
+  if pick.opposite is not None:
+    spec['opposite'] = list(pick.opposite)
+  if pick.line is not None:
+    spec['line'] = pick.line
+  return spec
+
+
+def edge_segments(edges):
+  """Edge values (..., n, 2), each cell's lower and upper, as (..., 3 n): the cells' segments one after another,
+    NaN between them, so that a line drawn through them breaks where one cell's edge meets the next one's."""
+  e = np.asarray(edges, dtype=float)
+  return np.concatenate([e, np.full(e.shape[:-1] + (1, ), np.nan)],
+                        axis=-1).reshape(e.shape[:-2] + (-1, ))
+
+
+@dataclass(frozen=True)
+class BoxTraces:
+  """postgkyl's profiles of quantity qty across the box pick, at frames, in the viewer's unit (before quantities'
+    scale): along_psi (n_frames, rows), each row's volume mean over the box's theta cells, at distance (m from the
+    separatrix along the box's columns of cells, positive outward); along_theta (n_frames, theta cells), each theta
+    cell's over the box's rows, at length (m from the box's lower theta edge along its rows). Their edge values:
+    psi_edges (n_frames, rows, 2), each row's inner and outer, at distance_edges (rows, 2); theta_edges (n_frames,
+    theta cells, 2), each theta cell's lower and upper, at length_edges (theta cells, 2): postgkyl's means of the
+    cells' face means, where a jump between two cells shows. cells: the box's cells (cell_offsets order); rows: each
+    row's (block, the file's row) in the box's first column; cols: each theta cell's (block, j) in its innermost
+    band; spec: what ran (box_spec)."""
+  qty: str
+  pick: BoxPick
+  frames: np.ndarray
+  distance: np.ndarray
+  length: np.ndarray
+  along_psi: np.ndarray
+  along_theta: np.ndarray
+  distance_edges: np.ndarray
+  length_edges: np.ndarray
+  psi_edges: np.ndarray
+  theta_edges: np.ndarray
+  cells: tuple
+  rows: tuple
+  cols: tuple
+  spec: dict
+
+  @property
+  def shape(self):
+    """(rows, theta cells)."""
+    return len(self.rows), len(self.cols)
+
+  def on(self, frames):
+    """{'box|psi', 'box|theta'}: the profiles on frames (a summary's, in its order), and {'box|psi|edges',
+    'box|theta|edges'}: their edge_segments; NaN at a frame not computed."""
+    at = {int(k): n for n, k in enumerate(self.frames)}
+    out = {}
+    for key, v in (('box|psi', self.along_psi), ('box|theta', self.along_theta),
+                   ('box|psi|edges', edge_segments(self.psi_edges)),
+                   ('box|theta|edges', edge_segments(self.theta_edges))):
+      a = np.full((len(frames), v.shape[1]), np.nan)
+      for n, k in enumerate(frames):
+        if int(k) in at:
+          a[n] = v[at[int(k)]]
+      out[key] = a
+    return out
+
+
+_BOXES = {
+}  # (run path, qty, pick, frames, stamps) -> BoxTraces: the last BOX_KEPT computed
+BOX_KEPT = 16
+
+
+def box_traces(run, qty, pick, frames):
+  """The BoxTraces of quantity qty (quantities' key) across the box pick at frames (those written), from postgkyl
+    (box_spec; one call, the frames' files rewritten since: another).
+
+    Raises:
+      ValueError: a single-block run (postgkyl's box reads the block layout), or no frame.
+      RuntimeError: postgkyl refused the box or failed (its message), or no pgkyl.
+  """
+  if run.single:
+    raise ValueError(
+        'a box of cells needs a multiblock run (postgkyl reads its block layout)'
+    )
+  have = set(run.frames())
+  frames = tuple(sorted(int(k) for k in frames if int(k) in have))
+  if not frames:
+    raise ValueError('no frame to compute the box at')
+  key = (run.path, qty, pick, frames, tuple(run.stamp(k) for k in frames))
+  if key not in _BOXES:
+    spec = box_spec(run, qty, pick, frames)
+    z = pgkyl_bridge('pgkyl_box.py', spec, 'gk_box_profiles')
+    unit = box_quantity(run, qty)[2]
+    off = cell_offsets(run)
+    nt = {b: run.nodes[b].shape[1] - 1 for b in range(run.nb)}
+    rows = tuple((int(band[0]), run.file_row(int(band[0]), r))
+                 for band, (r0, r1) in zip(z['blocks'], z['rows'])
+                 for r in range(r0, r1))
+    cols = tuple((int(b), j) for b, (c0, c1) in zip(z['blocks'][0], z['cols'])
+                 for j in range(c0, c1))
+    _BOXES[key] = BoxTraces(
+        qty, pick, z['frames'].astype(int), z['distance'], z['length'],
+        z['along_psi'] * unit, z['along_theta'] * unit, z['distance_edges'],
+        z['length_edges'], z['psi_edges'] * unit, z['theta_edges'] * unit,
+        tuple(int(off[b] + i * nt[b] + j)
+              for b, i, j in z['cells']), rows, cols, spec)
+    while len(_BOXES) > BOX_KEPT:
+      _BOXES.pop(next(iter(_BOXES)))
+  return _BOXES[key]
+
+
+class WithEntries:
+  """A summary with more per-frame entries (key -> (n_frames, ...) on its frames), for a LivePlot of profiles the
+    summary does not hold (a box's: BoxTraces.on)."""
+
+  def __init__(self, summ, extra):
+    self.summ, self.extra = summ, extra
+
+  def __contains__(self, key):
+    return key in self.extra or key in self.summ
+
+  def __getitem__(self, key):
+    return self.extra[key] if key in self.extra else self.summ[key]
+
+  def get(self, key, default=None):
+    return self[key] if key in self else default
 
 
 # ------------------------------------------------------------------------------------------------------ time traces

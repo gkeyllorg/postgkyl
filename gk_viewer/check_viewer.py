@@ -4570,9 +4570,9 @@ async def _mouse(c, kind, x, y, **kw):
   await c.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, **kw)
 
 
-async def _drag(c, p0, p1, shift=False, steps=8):
-  """A real drag with the left button from p0 to p1 (page px), Shift held for shift."""
-  mod = 8 if shift else 0
+async def _drag(c, p0, p1, shift=False, steps=8, alt=False):
+  """A real drag with the left button from p0 to p1 (page px), Shift held for shift, Alt for alt."""
+  mod = (8 if shift else 0) | (1 if alt else 0)
   await _mouse(c, 'mouseMoved', *p0, modifiers=mod)
   await _mouse(c,
                'mousePressed',
@@ -4599,11 +4599,22 @@ async def _drag(c, p0, p1, shift=False, steps=8):
   await asyncio.sleep(0.6)
 
 
-async def _clicks(c, p, n):
-  """n clicks at p (page px) as one: a double-click for 2."""
+async def _clicks(c, p, n, mod=0):
+  """n clicks at p (page px) as one: a double-click for 2; mod: the keys held (CDP's: Alt 1, Shift 8)."""
   for k in range(1, n + 1):
-    await _mouse(c, 'mousePressed', *p, button='left', buttons=1, clickCount=k)
-    await _mouse(c, 'mouseReleased', *p, button='left', clickCount=k)
+    await _mouse(c,
+                 'mousePressed',
+                 *p,
+                 button='left',
+                 buttons=1,
+                 clickCount=k,
+                 modifiers=mod)
+    await _mouse(c,
+                 'mouseReleased',
+                 *p,
+                 button='left',
+                 clickCount=k,
+                 modifiers=mod)
   await asyncio.sleep(0.8)
 
 
@@ -4909,6 +4920,268 @@ def part_zoom(chrome=None, shots=None):
       and back.get('box') == z3.get('box') and r.get('back_note') == said,
       f'the first view chosen again: its zoom again ({back.get("box")}), the static figure\'s too '
       f'({r.get("back_note")!r})')
+
+
+# ------------------------------------------------------------------------------- the box of cells (2026-12-09)
+BOX_FIELD = 'cell box'  # the sidebar's text field of the box (gk_viewer.py)
+# all the page's text, shadow roots too (the charts' panel titles)
+PAGE_TEXT = (
+    "(document.body.innerText + ' ' + __deep('*').filter(e => e.shadowRoot).map(e => "
+    "e.shadowRoot.textContent).join(' '))")
+
+
+def _box_cells(run):
+  """(block, i, j) of the block with the most cells, a middle cell of it (i the movie's row), and the cell 3 rows out and
+  2 theta cells on: its cell indices (cell_offsets order) and centres (R, Z)."""
+  import gkview as gv
+  b = max(range(run.nb),
+          key=lambda k: np.prod(np.array(run.nodes[k].shape[:2]) - 1))
+  nr, nt = (n - 1 for n in run.nodes[b].shape[:2])
+  i, j = nr // 2 - 1, nt // 2 - 1
+  off, centres = gv.cell_offsets(run)[b], gv.cell_centres(run.nodes[b])
+  return b, [(off + ii * nt + jj, [float(v) for v in centres[ii, jj]])
+             for ii, jj in ((i, j), (i + 3, j + 2))]
+
+
+async def _drive_box(url, dbg, cells, want, shots):
+  """The page's box gestures with real mouse events on the poloidal plane, zoomed about two cells (cells: [(index,
+  (R, Z))] of each): an Alt-drag from one to the other, an Alt-click on the first (its psi line), Alt-Shift (its theta
+  line), a box typed in the sidebar, Esc. want: each one's [the box as typed, its cells, its panels' first words].
+  After each: the box the page's address names, the cells shaded, the probe, the zoom, the Probe tab's panel titles."""
+  movie = "__deep('.gkv-movie')[0]"
+  rz = f'{movie}.__rz'
+  out = {}
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(
+        f'{movie} && {movie}.__rz && +({movie}.dataset.draws || 0) > 0', 600)
+
+    async def page(
+        R, Z
+    ):  # the page px of (R, Z), the plane scrolled into view and hit by events there
+      await c.js(
+          f"{movie}.querySelector('canvas.rz').scrollIntoView({{block: 'center'}})"
+      )
+      await asyncio.sleep(0.4)
+      await c.until(
+          f"(p => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
+          f"x = r.left + p[0] / d, y = r.top + p[1] / d, h = document.elementFromPoint(x, y); "
+          f"return !!h && h.shadowRoot && h.shadowRoot.elementFromPoint(x, y) === "
+          f"{movie}.querySelector('canvas.rz'); }})({rz}.px({R}, {Z}))", 60)
+      return await c.strict(
+          f"(() => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
+          f"p = {rz}.px({R}, {Z}); return [r.left + p[0] / d, r.top + p[1] / d]; }})()"
+      )
+
+    async def state(
+        name, box, n,
+        panels):  # once the page's address names box and n cells are shaded
+      at = "(new URLSearchParams(location.search).get('box') || '')"
+      ok = await c.until(
+          f"{at} === {json.dumps(box)} && +({movie}.dataset.boxCells || 0) === {n}",
+          180)
+      st = await c.strict(
+          f"({{ box: {at}, cells: +({movie}.dataset.boxCells || 0), zoom: {rz}.box(), "
+          f"probe: {movie}.querySelector('.gkv-cmd').classList.contains('on') }})"
+      )
+      st['ok'] = bool(ok)
+      if shots:
+        png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+        with open(os.path.join(shots, f'box_{name}.png'), 'wb') as f:
+          f.write(base64.b64decode(png.split(',', 1)[1]))
+      # the Probe tab's panel titles once they are this box's (the tab scrolled into view: a lazy tab draws there)
+      await c.js(
+          f"(t => t && t.scrollIntoView({{block: 'start'}}))({PROBE_TAB})")
+      titles = (
+          f"[...new Set({PAGE_TEXT}.match(/along [ψθ]: (each row, the mean of its \\d+ θ cells|each θ cell, "
+          f"the mean of its \\d+ rows|its cells)/g) || [])]")
+      fit = ' && '.join(
+          [f'(t => t.length === {len(panels)}'] +
+          [f't.some(x => x.startsWith({json.dumps(p)}))' for p in panels]) + ')'
+      st['titles'] = await c.until(f'(t => ({fit})(t) ? t : null)({titles})',
+                                   120) if panels else []
+      return st
+
+    (_, a), (_, b) = cells
+    # zoomed about the two cells (a box 40 px bigger than theirs every way) so each is many px across
+    pa, pb = await page(*a), await page(*b)
+    await _drag(c, (min(pa[0], pb[0]) - 40, min(pa[1], pb[1]) - 40),
+                (max(pa[0], pb[0]) + 40, max(pa[1], pb[1]) + 40))
+    out['zoom'] = await c.strict(f'{rz}.box()')
+    pa, pb = await page(*a), await page(*b)
+    await _drag(c, pa, pb, alt=True)
+    out['drag'] = await state('drag', *want['drag'])
+    await _clicks(c, await page(*a), 1, mod=1)
+    out['psi'] = await state('psi', *want['psi'])
+    await _clicks(c, await page(*a), 1, mod=1 | 8)
+    out['theta'] = await state('theta', *want['theta'])
+    out['typed_ok'] = await c.type_into(BOX_FIELD, want['drag'][0])
+    out['typed'] = await state('typed', *want['drag'])
+    await page(*a)
+    await c.js(f'{movie}.focus()'
+               )  # Esc is the movie's key (the sidebar's field had the focus)
+    for kind in ('keyDown', 'keyUp'):
+      await c.call('Input.dispatchKeyEvent',
+                   type=kind,
+                   key='Escape',
+                   code='Escape',
+                   windowsVirtualKeyCode=27)
+    out['esc'] = await state('esc', '', 0, [])
+  return out
+
+
+PROBE_TAB = "__deep('[role=tab]').find(b => (b.textContent || '').trim() === 'Probe')"
+
+
+def part_box(chrome=None, shots=None):
+  """The box of cells (2026-12-09): a launch key (b,i,j to b,i,j; b,:,j its psi line; b,i,: its theta line) opens
+  the Probe tab with postgkyl's profiles across it (gk_box_profiles), one panel for a line one cell wide, two for a
+  box, none for one cell; the view keeps it; one that does not fit falls back to none with a note. The profiles are
+  the movie's numbers: a line's are its cells' values, a box's each row's (each theta cell's) volume mean of them
+  (gkview.cell_volumes), to rtol 1e-12; their edge values are drawn beside them (live traces box|psi|edges,
+  box|theta|edges), each pair averaging to its average (n_e is p = 1, so a cell's average is the mean of its two
+  opposite face means). The movie draws the box's cells (box_cells). --browser: an Alt-drag on the
+  poloidal plane from one cell to another picks the box between them, an Alt-click a cell's psi line, Alt-Shift-click
+  its theta line, a box typed in the sidebar is that box, Esc no box: each the box the page's address names, its
+  cells shaded, no cell probed, the zoom kept, the Probe tab's panels for it."""
+  import gkview as gv
+  import viewer_plots as vp
+  lab, run = _drift_run()
+  check(
+      run is not None,
+      f'the box: a multiblock run with frames here ({lab} / {run and run.name})'
+  )
+  if run is None:
+    return
+  b, cells = _box_cells(run)
+  (ca, _), (cb, _) = cells
+  picks = {
+      'drag': vp.page_box(run, {
+          'a': ca,
+          'b': cb
+      }),
+      'psi': vp.page_box(run, {
+          'a': ca,
+          'line': 'psi'
+      }),
+      'theta': vp.page_box(run, {
+          'a': ca,
+          'line': 'theta'
+      }),
+      'one': vp.page_box(run, {'a': ca})
+  }
+  launch = {
+      'sim': lab,
+      'run': run.name,
+      'frames': '-3:',
+      'qty': 'n_elc',
+      'tab': 'Probe',
+      'mode': 'value'
+  }
+  vol, got = gv.cell_volumes(run), {}
+  for name, pick in picks.items():
+    text = gv.box_pick_text(pick)
+    t = time.time()
+    d, built = headless(dict(launch, box=text))
+    bt, bad = d['box_tr'], [n for n, v in built.items() if v != 'ok']
+    if not isinstance(bt, gv.BoxTraces):
+      check(False, f'the box {text!r}: postgkyl gives no profiles: {bt}')
+      continue
+    got[name] = bt
+    try:
+      fig = vp.box_figure(d['run'], bt, d['k'], pal=d['pal'])
+      panels = [
+          a.text for a in fig.layout.annotations if a.text.startswith('along')
+      ]
+      lives = {(t.meta or {}).get('live') for t in fig.data}
+    except ValueError:
+      panels, lives = [], set()
+    edges = (
+        {f'box|{p}|edges'
+         for p, n in zip(('psi', 'theta'), bt.shape) if n > 1} <= lives
+        and np.allclose(bt.psi_edges.mean(-1), bt.along_psi, rtol=1e-10)
+        and np.allclose(bt.theta_edges.mean(-1), bt.along_theta, rtol=1e-10))
+    # the movie's own numbers at the box's cells, (rows, theta cells), at its last frame
+    fr = gv.frame(run, int(bt.frames[-1]))
+    own = np.concatenate(
+        [np.asarray(fr[bb]['n_elc']).ravel() for bb in range(run.nb)])
+    cell, v = (np.asarray(x)[list(bt.cells)].reshape(bt.shape)
+               for x in (own, vol))
+    same = (np.allclose(
+        bt.along_psi[-1], (v * cell).sum(1) / v.sum(1), rtol=1e-12, atol=0)
+            and np.allclose(bt.along_theta[-1], (v * cell).sum(0) / v.sum(0),
+                            rtol=1e-12,
+                            atol=0))
+    check(
+        not bad and d['view']['box'] == text and not d['boot']['notes']
+        and list(d['movie'].widget.box_cells) == list(bt.cells)
+        and len(panels) == (bt.shape[0] > 1) + (bt.shape[1] > 1) and same
+        and edges,
+        f'launch box {text!r} ({name}): {bt.shape[0]} rows x {bt.shape[1]} theta cells, every tab builds{bad or ""}, '
+        f'the view keeps it, the movie draws its {len(bt.cells)} cells, panels {panels}; the profiles are the '
+        f'movie\'s volume means of n_e over its cells (rtol 1e-12), drawn with their edge values, each pair '
+        f'averaging to its average ({time.time() - t:.1f} s)')
+  if 'psi' in got and 'theta' in got:
+    nr, nt = (n - 1 for n in run.nodes[b].shape[:2])
+    check(
+        got['psi'].shape[1] == 1 and got['theta'].shape[0] == 1
+        and got['psi'].shape[0] > nr and got['theta'].shape[1] >= nt,
+        f'a line runs across the blocks: block {b}\'s psi line {got["psi"].shape[0]} rows (the block\'s {nr}), its '
+        f'theta line {got["theta"].shape[1]} theta cells (the block\'s {nt})')
+  d, _ = headless(dict(launch, box=f'{run.nb},0,0'))
+  check(
+      d['box_tr'] is None and d['view']['box'] == ''
+      and any('no box' in n
+              for n in d['boot']['notes']) and not d['movie'].widget.box_cells,
+      f'a box that does not fit ({run.nb},0,0) falls back to none, with a note: {d["boot"]["notes"]}'
+  )
+  if chrome is None:
+    return
+
+  def wanted(name, panels):
+    bt = got.get(name)
+    return [gv.box_pick_text(picks[name]), len(bt.cells) if bt else -1, panels]
+
+  want = {
+      'drag': wanted('drag', ['along ψ', 'along θ']),
+      'psi': wanted('psi', ['along ψ']),
+      'theta': wanted('theta', ['along θ'])
+  }
+  with served(chrome, [w for k, v in launch.items()
+                       for w in (f'--{k}', v)]) as (url, dbg):
+    check(url is not None, 'the box: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_box(url, dbg, cells, want, shots))
+  z = r.get('zoom')
+
+  def said(name, n):
+    s = r.get(name) or {}
+    return (s.get('ok') and s.get('box') == want[n][0]
+            and s.get('cells') == want[n][1] and not s.get('probe')
+            and s.get('zoom') == z and s.get('titles') is not None)
+
+  ti = {n: (r.get(n) or {}).get('titles') for n in ('drag', 'psi', 'theta')}
+  check(
+      said('drag', 'drag'),
+      f'an Alt-drag from cell {ca} to {cb} is the box {want["drag"][0]!r}: {want["drag"][1]} cells shaded, none '
+      f'probed, the zoom kept; the Probe tab\'s panels {ti["drag"]} ({r.get("drag")})'
+  )
+  check(
+      said('psi', 'psi'),
+      f'an Alt-click on cell {ca} is its psi line {want["psi"][0]!r} ({want["psi"][1]} cells), one panel '
+      f'{ti["psi"]} ({r.get("psi")})')
+  check(
+      said('theta', 'theta'),
+      f'Alt-Shift-click: its theta line {want["theta"][0]!r} ({want["theta"][1]} cells), one panel '
+      f'{ti["theta"]} ({r.get("theta")})')
+  e = r.get('esc') or {}
+  check(
+      r.get('typed_ok') and said('typed', 'drag') and e.get('ok')
+      and e.get('box') == '' and e.get('cells') == 0,
+      f'a box typed in the sidebar is that box ({r.get("typed")}); Esc: no box, no cells shaded ({e})'
+  )
 
 
 # ------------------------------------------------------------- the charts' zoom and their texts on the page (12-04)
@@ -6193,6 +6466,7 @@ if __name__ == '__main__':
       'sidebar': lambda: part_sidebar(a.browser, a.shots),
       'drifts': lambda: part_drifts(a.browser, a.shots),
       'zoom': lambda: part_zoom(a.browser, a.shots),
+      'box': lambda: part_box(a.browser, a.shots),
       'charts': lambda: a.browser and part_charts(a.browser, a.shots),
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),

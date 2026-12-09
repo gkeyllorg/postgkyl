@@ -772,6 +772,27 @@ y axis, which now reads 'separatrix' at the band edge and 'SOL' above it (a limi
 'core' under it). The
 movie's canvas and the static figure draw them the same; the static figure shares the row with 'midplane'.
 
+## A box of cells: profiles along psi and theta anywhere (2026-12-09)
+The Probe tab shows postgkyl's profiles of the sidebar's quantity across a box of cells, at the movie's frames
+(`pgkyl gk_box_profiles`, through `pgkyl_box.py`). Pick the box on the movie, poloidal plane or strips: **Alt-drag**
+from one cell to another for the box between them (across blocks too, as far as their cells line up: psi neighbours,
+theta chains, the short way round the core); **Alt-click** a cell for its whole psi line (every row, inside out, at
+that theta cell, through each block's psi neighbour); **Alt-Shift-click** for its theta line (the whole ring or chain at
+that row); **Esc** for none. Or type it in the sidebar's **cell box** field: `b,i,j to b,i,j` (corners), `b,:,j` (a psi
+line), `b,i,:` (a theta line); i is the file's row, as the probe's. The view keeps it (`--box`, the page's address).
+
+The box's cells are shaded on the movie. A box one cell wide shows one panel (along psi or along theta), its cells'
+own values; a wider box shows both: along psi each row's volume mean over the box's theta cells (weights int J dx, the
+Jacobian's cell average times the cell size), against the distance from the separatrix along the box's columns (each
+column's path through the psi faces' middles and the cell centres, averaged); along theta each theta cell's mean over
+the rows, against the length along the rows from the box's lower theta edge. Each cell is drawn as postgkyl gives it: its
+average a dot, and a line from its one edge value to the other (the same volume means of the cells' face means, at the
+edges' positions), so a jump between cells (the DG solution's discontinuity, e.g. phi at the separatrix near an X point)
+is a break in the line; a cell average alone hides it. Block faces are dotted (at the face itself), the separatrix
+dashed, the first frame's averages dotted; static mode colours the frames' averages by time as on the profile tabs. Each curve keeps its pgkyl command. postgkyl computes T, T_par, T_perp and
+u_par by DG weak division, not the movie's ratio of cell averages: they differ by up to a few percent (n and phi are
+the movie's to 1e-16). One cell is no profile: click it for its time traces.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -805,9 +826,10 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   frame; viewer.json's default run, or at launch the newest run), **draw another run over it** (the overlay, see
   below), frame (slider + number box; it moves the movie too),
   movie frames (the frames the movie and the exported movie play: blank = all frames, `12`, `3,7,12`, `0:20` =
-  frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; a note under the field says what the entry
-  selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)", and how to write one), probe cell
-  (block,i,j, or a click on the movie), quantity, value / change since the first frame / change since the previous
+  frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; the ⓘ beside the field says on hover what the
+  entry selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)", and how to write one; an entry
+  that selects nothing says why under the field), probe cell (block,i,j, or a click on the movie), **cell box** (the
+  Probe tab's profiles across a box of cells, below), quantity, value / change since the first frame / change since the previous
   frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,
   outboard/inboard midplane), **drawn on the poloidal plane** (one dropdown since 2026-11-19, below: the plotted
   quantity, the grid, the separatrix, the wall, the block boundaries, the device background, the full domain of a
