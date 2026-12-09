@@ -4,13 +4,16 @@ On the synthetic three-block run of ``gk_tokamak_fixture`` (with its plate
 files), whose fields are bilinear ``a + b x + c y + e x y`` in each block's
 logical coordinates: a cell's average is the polynomial at the cell centre,
 exactly. The density has no y term, the heat flux on the leg a y term whose
-value differs between the leg's two theta cells.
+value differs between the leg's two theta cells. A face's mean of ``a + b x
++ c y + e x y`` is the polynomial at the face's coordinate and the cell's
+centre in the other direction, exactly.
 
 Run: PYTHONPATH=src pytest tests/test_diagnostics_gk_cell_values.py -v
 """
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 from pathlib import Path
 
@@ -18,6 +21,7 @@ import numpy as np
 import pytest
 
 import gk_tokamak_fixture as fx
+from postgkyl.diagnostics.gk.multib_layout import multib_layout
 
 # The package exports the function under the module's name.
 cv = importlib.import_module("postgkyl.diagnostics.gk.cell_values")
@@ -152,6 +156,66 @@ class TestCellValues:
       cv.cell_values([], "no-such-run")
 
 
+class TestFaces:
+  POLY = (1.0, 2.0, 3.0, 4.0)  # a + b x + c y + e x y in block 1, every frame
+
+  @staticmethod
+  def poly(x, y):
+    a, b, c, e = TestFaces.POLY
+    return a + b * x + c * y + e * x * y
+
+  def write(self, run):
+    for k, t in enumerate(fx.FRAME_TIMES):
+      fx._field(Path(run) / f"{fx.NAME}_b1-elc_M0_{k}.gkyl",
+                1,
+                fx.bilinear_coefficients(1, self.POLY),
+                time=t,
+                frame=k,
+                mass=fx.MASS["elc"],
+                charge=fx.CHARGE["elc"])
+
+  def test_the_four_faces_of_every_cell(self, run):
+    self.write(run)
+    layout = multib_layout(fx.NAME, path=run)
+    got = cv.layout_cell_values(layout, ["M0"],
+                                species=["elc"],
+                                blocks=[1],
+                                faces=True)
+    xe, ye = fx.cell_edges(1)
+    x, y = centres(1)
+    want = np.empty(x.shape[:1] + y.shape[1:] + (2, 2))
+    want[..., 0, 0], want[..., 0, 1] = self.poly(xe[:-1, None],
+                                                 y), self.poly(xe[1:, None], y)
+    want[..., 1,
+         0], want[..., 1,
+                  1] = self.poly(x, ye[None, :-1]), self.poly(x, ye[None, 1:])
+    assert got.block_faces(1).shape == (3, ) + want.shape
+    for k in range(3):
+      np.testing.assert_allclose(got.block_faces(1)[k],
+                                 want,
+                                 rtol=1e-14,
+                                 atol=1e-14)
+    # the cell's mean is the mean of either pair of opposite faces' (p = 1)
+    np.testing.assert_allclose(got.block_faces(1).mean(axis=-1),
+                               np.repeat(got.block(1)[..., None], 2, -1),
+                               rtol=1e-14)
+
+  def test_reversed_rows_swap_the_psi_faces(self, run):
+    layout = multib_layout(fx.NAME, path=run)
+    flipped = dataclasses.replace(layout, reversed=(False, True, False))
+    coeffs = fx.bilinear_coefficients(1, self.POLY)
+    kept = cv._face_means(layout, 1, coeffs, "serendipity", 1)
+    got = cv._face_means(flipped, 1, coeffs, "serendipity", 1)
+    np.testing.assert_array_equal(got[..., 0, :], kept[::-1, :, 0, ::-1])
+    np.testing.assert_array_equal(got[..., 1, :], kept[::-1, :, 1, :])
+
+  def test_only_when_asked(self, run):
+    got = cv.cell_values(["M0"], fx.NAME, species=["elc"], path=run)
+    assert got.faces is None
+    with pytest.raises(ValueError, match="hold no face means"):
+      got.block_faces(0)
+
+
 class TestRecord:
 
   @staticmethod
@@ -187,6 +251,17 @@ class TestRecord:
   def test_values_must_be_one_frames_rows_cells_array_per_block(self, kw):
     with pytest.raises(ValueError, match="one \\(frames = 2"):
       self.record(**kw)
+
+  def test_faces_must_sit_beside_the_values(self):
+    faces = (np.zeros((2, 2, 3, 2, 2)), np.zeros((2, 1, 2, 2, 2)))
+    r = self.record(faces=faces)
+    assert r.block_faces(3).shape == (2, 1, 2, 2, 2)
+    with pytest.raises(ValueError):
+      r.block_faces(3)[0, 0, 0, 0, 0] = 1.0
+    with pytest.raises(ValueError, match="faces must hold"):
+      self.record(faces=faces[:1])
+    with pytest.raises(ValueError, match="faces must hold"):
+      self.record(faces=(faces[0], np.zeros((2, 1, 2, 2))))
 
   @pytest.mark.parametrize("kw", [
       dict(time=np.array([1.0])),

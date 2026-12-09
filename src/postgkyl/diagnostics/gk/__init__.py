@@ -50,6 +50,7 @@ from .flux_coords import (CellEdges, ChainLengths, FluxSurfaces,
 from .sheath import (SheathEntrance, SheathProfile, sheath_entrance,
                      sheath_frames)
 from .cell_values import CellValues, cell_values
+from .cell_box import BoxProfiles, CellBox, box_profiles
 from .sol_profiles import (MidplaneProfile, TargetProfile, midplane_profile,
                            target_profiles)
 from .budgets import (BalanceIntervals, PlateFlux, TargetFluxes,
@@ -93,7 +94,7 @@ balance.__annotations__["bflux_files"] = Annotated[dict[str, str] | None,
                                                    KeyValue()]
 for _function in (balance, nodes, multib_layout, dt_limits, cell_edges,
                   flux_surfaces, poloidal_lengths, sheath_frames,
-                  sheath_entrance, cell_values, midplane_profile,
+                  sheath_entrance, cell_values, box_profiles, midplane_profile,
                   target_profiles, target_fluxes, balance_intervals,
                   frame_times, region_average, region_median_change,
                   nonpositive_cells, anomalous_diffusivity,
@@ -148,6 +149,9 @@ __all__ = [
     "SheathProfile",
     "cell_values",
     "CellValues",
+    "box_profiles",
+    "BoxProfiles",
+    "CellBox",
     "midplane_profile",
     "target_profiles",
     "MidplaneProfile",

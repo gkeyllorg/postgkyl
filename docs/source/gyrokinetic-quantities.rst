@@ -159,6 +159,19 @@ component of the ions' E x B plus grad-B drift::
 
    pgkyl gk_cell_values -q '["ExB_vel", "gradB_vel"]' -n sim -s '["ion"]' -r cyl -d 0
 
+``gk_box_profiles`` takes a box of cells between two corner cells
+``(block, i, j)`` (the files' indices) and gives a quantity along psi, each of
+the box's rows averaged over its theta cells, and along theta, each theta cell
+averaged over its rows. Each average weights a cell's average by its volume
+:math:`\int_\mathrm{cell} J\,dx`, so a line one cell wide gives its own cell
+averages. The box may cross aligned block faces: along psi from a core or
+private-flux block into the SOL block over it, along theta along the blocks'
+chain. For example, the potential along psi through theta cell 0 of a core
+block 10 (224 cells in psi) and the SOL block 2 over it, across the
+separatrix::
+
+   pgkyl gk_box_profiles -q '["field"]' -n sim -c 10 0 0 -o 2 76 0 -f 390
+
 Conversions support 2x and 3x data. In 2x, the grid contains radial and parallel
 coordinates while vector components retain all three geometry indices:
 0=radial, 1=binormal, 2=parallel for computational components and normals.

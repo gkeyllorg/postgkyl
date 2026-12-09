@@ -953,6 +953,73 @@ class PostgkylSession:
           The :class:`BalanceIntervals`.
         """
 
+  def gk_box_profiles(self,
+                      quantity: list[str] | tuple[str, ...],
+                      name: str,
+                      corner: tuple[int, int, int],
+                      frame: str | float = ':',
+                      *,
+                      opposite: tuple[int, int, int] | None = None,
+                      line: Literal['psi', 'theta'] | None = None,
+                      species: list[str] | tuple[str, ...] | None = None,
+                      path: str = './',
+                      geqdsk: str | None = None,
+                      gamma_e: float | None = None,
+                      gamma_i: float | None = None) -> PostgkylSession:
+    r"""A quantity across a box of cells of a tokamak run, along psi and along
+        theta, at the run's frames.
+
+        The box is the rectangle of cells from ``corner`` to ``opposite`` in the
+        run's (psi, theta) cell indices, or the whole ``line`` through ``corner``. It may cross aligned block faces: along
+        psi from a core or private-flux block into the SOL block over it (a line
+        across the separatrix), along theta along the blocks' chain (into a leg);
+        around a closed core, the way holding fewer cells. Along psi, each of the
+        box's rows is the volume mean (``int J dx``) of its theta cells' averages;
+        along theta, each theta cell is the volume mean of its rows' averages.
+        Along a line one cell wide, a profile is that line's cell averages. Each
+        average comes with its edge values, the same means of the cells' face
+        means, where a discontinuous solution's jumps between cells show.
+
+        The quantity is the sum of the listed registry quantities over the listed
+        species, as for :func:`~.cell_values.cell_values`. The rows are placed at
+        their distance from the separatrix along the box's columns of cells, the
+        theta cells at their length from the box's first along its rows.
+
+        Args:
+          quantity: Registry quantities to sum (``quantity_catalog()`` lists
+            them): ``['M0']`` the density, ``['temp']`` the temperature (J),
+            ``['field']`` the potential.
+          name: The run's file prefix (without ``_b<k>``).
+          corner: One corner cell ``(block, i, j)``: its block and its psi and
+            theta cell indices in the block's files.
+          frame: Frame number, comma list, or ``'start:stop[:step]'`` range
+            (``':'``: all); frames without the quantity's files are skipped.
+          opposite: The cell at the opposite corner; ``None``: ``corner`` (a box of
+            one cell).
+          line: ``'psi'``: instead of a box between two corners, the whole line of
+            cells through ``corner`` along psi, its theta cell's column through
+            every aligned block it meets (from a core or private-flux block's inner
+            edge across the separatrix to the SOL's outer edge); ``'theta'``: its
+            row along the whole chain (target to target, or once round a closed
+            core).
+          species: Species to sum over; ``None`` for species-independent
+            quantities.
+          path: Directory holding the run's output.
+          geqdsk: The run's equilibrium file, for its layout (see
+            :func:`~.multib_layout.multib_layout`).
+          gamma_e: The electrons' adiabatic index in the sound-speed quantities
+            (``c_s_hot_i``, ``mach_hot_i``); ``None``: their default (1).
+          gamma_i: The ions' adiabatic index there; ``None``: their default (3).
+
+        Returns:
+          The :class:`BoxProfiles`.
+
+        Raises:
+          ValueError: A corner cell does not exist, no rectangle of aligned blocks
+            joins the two, both ``opposite`` and ``line`` are given, or as for
+            :func:`~.cell_values.cell_values`.
+        """
+
   def gk_cell_edges(self,
                     name: str,
                     *,

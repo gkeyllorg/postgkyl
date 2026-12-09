@@ -26,7 +26,6 @@ layout once for all its frames.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import itertools
 import os
 from typing import Annotated
 
@@ -47,33 +46,6 @@ _MOMENTS = ("M0", "M1", "M2")
 
 
 # ------------------------------------------------------------- pure cores
-def face_weights(basis_type: str, ndim: int, poly_order: int, direction: int,
-                 side: int) -> np.ndarray:
-  """``(num_basis,)`` weights: a cell's coefficients times them is the mean
-  of its expansion over one face.
-
-  The expansion on the face is a polynomial of degree ``poly_order`` in each
-  tangential direction, so ``poly_order + 1`` Gauss-Legendre points per
-  direction average it exactly.
-
-  Args:
-    basis_type: The field's basis.
-    ndim: Its dimension.
-    poly_order: Its polynomial order.
-    direction: The face's normal direction.
-    side: ``-1`` for the lower face, ``+1`` for the upper.
-  """
-  x, w = np.polynomial.legendre.leggauss(poly_order + 1)
-  tangential = ndim - 1
-  points = np.insert(np.array(list(itertools.product(x, repeat=tangential))),
-                     direction,
-                     float(side),
-                     axis=1)
-  weights = np.prod(list(itertools.product(w, repeat=tangential)),
-                    axis=1) / 2**tangential
-  return weights @ dg.basis_matrix(basis_type, ndim, poly_order, points)
-
-
 def temperature(m0: np.ndarray, m1: np.ndarray, m2: np.ndarray,
                 mass: float) -> np.ndarray:
   """T (J) from point values of gyrokinetic moments: m (M2 - M1^2 / M0) /
@@ -232,8 +204,8 @@ def _face_values(file_name: str, theta_end: int,
   """A 2D modal field's mean over the theta face ``side`` of its cell column
   ``theta_end`` (one value per psi cell), and its metadata."""
   coeffs, ctx = _modal(file_name)
-  w = face_weights(ctx["basis_type"], coeffs.ndim - 1, ctx["poly_order"], 1,
-                   side)
+  w = dg.face_weights(ctx["basis_type"], coeffs.ndim - 1, ctx["poly_order"], 1,
+                      side)
   return coeffs[:, theta_end] @ w, ctx
 
 
@@ -396,6 +368,6 @@ def sheath_entrance(name: str,
 
 
 __all__ = [
-    "SheathEntrance", "SheathProfile", "face_weights", "floating_drop",
-    "sheath_entrance", "sheath_frames", "sheath_terms", "temperature"
+    "SheathEntrance", "SheathProfile", "floating_drop", "sheath_entrance",
+    "sheath_frames", "sheath_terms", "temperature"
 ]

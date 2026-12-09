@@ -9,7 +9,10 @@ component (``direction``, in the representation ``rep``). A block's cell average
 orientation, :meth:`~.multib_layout.MultibLayout.rows`), then its theta cells.
 
 These are what a view of the run draws per cell (maps, movies, probes), and
-what the midplane and target profiles (:mod:`.sol_profiles`) interpolate.
+what the midplane and target profiles (:mod:`.sol_profiles`) interpolate. On
+request (``faces``), the record also holds each cell's face means: the mean of
+the cell's expansion over each of its four faces, where a discontinuous
+solution shows its jumps between cells.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from typing import Annotated, Literal
 import numpy as np
 
 from postgkyl.cli_spec import CliType
+from postgkyl.dg import face_weights
 from postgkyl.dg.modal import cell_means
 from postgkyl.gdatastate.layout import require_dg_layout
 
@@ -48,6 +52,13 @@ class CellValues:
     direction: The vector component held, or ``None`` (scalar quantities).
     rep: Its representation (``load_quantity``'s), or ``None``: the
       quantities' own.
+    faces: Each block's face means ``(n_f, nr, nt, 2, 2)``, indexed
+      ``[..., direction, side]``: direction 0 the psi faces, side 0 the
+      inner and 1 the outer (the files' lower and upper swapped where the
+      rows are reversed); direction 1 the theta faces, side 0 the lower and
+      1 the upper. Each is the mean of the cell's expansion over that face
+      in the cell's logical coordinates. ``None`` unless asked for
+      (:func:`layout_cell_values`' ``faces``).
   """
 
   name: str
@@ -60,6 +71,7 @@ class CellValues:
   values: tuple[np.ndarray, ...]
   direction: int | None = None
   rep: str | None = None
+  faces: tuple[np.ndarray, ...] | None = None
 
   def __post_init__(self):
     frames, time = np.array(self.frames), np.array(self.time)
@@ -73,11 +85,19 @@ class CellValues:
       raise ValueError(f"CellValues: values must hold one (frames = "
                        f"{len(frames)}, rows, theta cells) array per block "
                        f"of {list(self.blocks)}")
-    for a in (frames, time, *values):
+    faces = None if self.faces is None else tuple(
+        np.array(f) for f in self.faces)
+    if faces is not None and (len(faces) != len(values)
+                              or any(f.shape != v.shape + (2, 2)
+                                     for f, v in zip(faces, values))):
+      raise ValueError("CellValues: faces must hold one (frames, rows, theta "
+                       "cells, 2, 2) array per block, beside its values")
+    for a in (frames, time, *values, *(faces or ())):
       a.setflags(write=False)
     object.__setattr__(self, "frames", frames)
     object.__setattr__(self, "time", time)
     object.__setattr__(self, "values", values)
+    object.__setattr__(self, "faces", faces)
 
   def block(self, b: int) -> np.ndarray:
     """Block ``b``'s cell averages ``(n_f, nr, nt)``.
@@ -89,6 +109,18 @@ class CellValues:
       raise ValueError(f"{self.name}: cell values of blocks "
                        f"{list(self.blocks)}, not {b}")
     return self.values[self.blocks.index(b)]
+
+  def block_faces(self, b: int) -> np.ndarray:
+    """Block ``b``'s face means ``(n_f, nr, nt, 2, 2)`` (see ``faces``).
+
+    Raises:
+      ValueError: The record holds no face means, or not block ``b``.
+    """
+    if self.faces is None:
+      raise ValueError(f"{self.name}: these cell values hold no face means "
+                       "(layout_cell_values(..., faces=True))")
+    self.block(b)
+    return self.faces[self.blocks.index(b)]
 
   def __str__(self) -> str:
     n = len(self.frames)
@@ -131,6 +163,22 @@ def _frame_text(frame: FrameSpec) -> str:
   return str(frame)
 
 
+def _face_means(layout: MultibLayout, block: int, coeffs: np.ndarray,
+                basis_type: str, poly_order: int) -> np.ndarray:
+  """A block's face means ``(nr, nt, 2, 2)`` (:class:`CellValues`'
+  ``faces``) from its modal coefficients ``(nr, nt, num_basis)`` in the
+  files' order, rows inside out."""
+  w = np.stack([
+      np.stack([face_weights(basis_type, 2, poly_order, d, s) for s in (-1, 1)],
+               axis=-1) for d in (0, 1)
+  ],
+               axis=-2)  # (num_basis, direction, side)
+  faces = layout.rows(block, np.einsum("ijk,kds->ijds", coeffs, w))
+  if layout.reversed[block]:  # the files' upper psi face is the inner one
+    faces = np.concatenate([faces[..., :1, ::-1], faces[..., 1:, :]], axis=-2)
+  return faces
+
+
 def _block_cells(
     layout: MultibLayout,
     block: int,
@@ -140,14 +188,17 @@ def _block_cells(
     direction: int | None = None,
     rep: str | None = None,
     gamma_e: float | None = None,
-    gamma_i: float | None = None) -> tuple[list[int], list[float], np.ndarray]:
-  """One block's frames of the spec, their times, and its cell averages there
-  ``(n_f, nr, nt)``, rows inside out.
+    gamma_i: float | None = None,
+    faces: bool = False
+) -> tuple[list[int], list[float], np.ndarray, np.ndarray | None]:
+  """One block's frames of the spec, their times, its cell averages there
+  ``(n_f, nr, nt)`` and, when ``faces``, its face means ``(n_f, nr, nt, 2,
+  2)`` (else ``None``), rows inside out.
 
   Raises:
     ValueError: A dataset carries no frame number, the quantities or species
-      are not all written at the same frames, or their sum has more than one
-      component.
+      are not all written at the same frames, their sum has more than one
+      component, or face means are asked of data that is not 2D modal.
   """
   stem = layout.block_name(block)
   by_frame: dict[int, list] = {}
@@ -169,7 +220,7 @@ def _block_cells(
     raise ValueError(f"{stem}: {', '.join(quantity)} not written for every "
                      "species at the same frames")
   frames = sorted(by_frame)
-  cells = []
+  cells, face = [], []
   for k in frames:
     total = by_frame[k][0]
     for data in by_frame[k][1:]:
@@ -182,8 +233,15 @@ def _block_cells(
     cells.append(
         layout.rows(block,
                     cell_means(total.values, dg.ndim, dg.block_size)[..., 0]))
+    if faces:
+      if dg.ndim != 2 or dg.value_form != "modal":
+        raise ValueError(f"{', '.join(quantity)}: face means need 2D modal "
+                         f"data, not {dg.ndim}D {dg.value_form}")
+      face.append(
+          _face_means(layout, block, np.asarray(total.values), dg.basis_type,
+                      dg.poly_order))
   time = [by_frame[k][0].ctx.get("time", np.nan) for k in frames]
-  return frames, time, np.array(cells)
+  return frames, time, np.array(cells), np.array(face) if faces else None
 
 
 def layout_cell_values(layout: MultibLayout,
@@ -196,9 +254,11 @@ def layout_cell_values(layout: MultibLayout,
                        | None = None,
                        blocks: Sequence[int] | None = None,
                        gamma_e: float | None = None,
-                       gamma_i: float | None = None) -> CellValues:
+                       gamma_i: float | None = None,
+                       faces: bool = False) -> CellValues:
   """:func:`cell_values` of a layout already built (not a CLI command: it
-  takes a :class:`~.multib_layout.MultibLayout`).
+  takes a :class:`~.multib_layout.MultibLayout`); with ``faces``, the
+  record holds the cells' face means too (:class:`CellValues`' ``faces``).
 
   Raises:
     ValueError: The blocks hold different frames of the quantity, none of
@@ -216,10 +276,10 @@ def layout_cell_values(layout: MultibLayout,
                      f"not {bad}")
   read = [
       _block_cells(layout, b, quantity, species, _frame_text(frame), direction,
-                   rep, gamma_e, gamma_i) for b in blocks
+                   rep, gamma_e, gamma_i, faces) for b in blocks
   ]
   frames, time = read[0][:2]
-  for b, (k, _, _) in zip(blocks, read):
+  for b, (k, _, _, _) in zip(blocks, read):
     if k != frames:
       raise ValueError(f"{layout.name}: blocks {blocks[0]} and {b} hold "
                        f"different frames of {', '.join(quantity)}")
@@ -229,7 +289,8 @@ def layout_cell_values(layout: MultibLayout,
   return CellValues(layout.name, layout.path, tuple(quantity),
                     None if species is None else tuple(species), tuple(blocks),
                     np.array(frames), np.array(time),
-                    tuple(c for _, _, c in read), direction, rep)
+                    tuple(c for _, _, c, _ in read), direction, rep,
+                    tuple(f for *_, f in read) if faces else None)
 
 
 def cell_values(quantity: list[str],

@@ -354,17 +354,33 @@ def _gaps(points: np.ndarray, poly: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- topology
+def neighbour(conn: np.ndarray, block: int, direction: int,
+              side: int) -> int | None:
+  """The block across one of a block's faces, where the two are aligned: the
+  face meets the neighbour's opposite face in the same direction, both
+  indices growing the same way (a block's upper face its neighbour's lower
+  one); ``None`` across a physical face or one joined otherwise.
+
+  Args:
+    conn: The topology ``(num_blocks, 2, 2, 3)``.
+    block: The block.
+    direction: ``0`` psi, ``1`` theta.
+    side: ``0`` the face at the lower end, ``1`` the upper.
+  """
+  p, d, edge = (int(v) for v in conn[block, direction, side])
+  if edge == PHYSICAL:
+    return None
+  return p if d == direction and edge == (
+      _LOWER_POS if side == 1 else _UPPER_POS) else None
+
+
 def theta_chains(conn: np.ndarray) -> list[tuple[tuple[int, ...], bool]]:
   """The blocks joined along theta, each ``(blocks in theta order, ring)``;
   ``ring``: the chain closes on itself."""
   nb = len(conn)
 
   def link(b, e):  # the block continuing the chain across theta face e
-    if conn[b, 1, e, 2] == PHYSICAL:
-      return None
-    p, d, edge = (int(v) for v in conn[b, 1, e])
-    return p if d == 1 and edge == (
-        _LOWER_POS if e == 1 else _UPPER_POS) else None
+    return neighbour(conn, b, 1, e)
 
   seen, out = set(), []
   for b0 in range(nb):
@@ -522,11 +538,9 @@ def derive_layout(conn: np.ndarray,
       region[b] = "core" if chain_of[b]["closed"] else "sol"
 
   def inner_of(b):  # the aligned block under b, or None
-    if phys(b, 0, 0):
-      return None
-    p, d, e = (int(v) for v in conn[b, 0, 0])
-    return p if d == 0 and e == _UPPER_POS and nodes[p].shape[1] == nodes[
-        b].shape[1] else None
+    p = neighbour(conn, b, 0, 0)
+    return p if p is not None and nodes[p].shape[1] == nodes[b].shape[
+        1] else None
 
   cores = [b for b in range(nb) if region[b] == "core"]
   if r_axis is not None:

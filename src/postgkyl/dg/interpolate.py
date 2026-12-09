@@ -10,6 +10,8 @@ endpoints and inserts NaN separators so plots preserve discontinuous traces.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 
 from postgkyl.gpython import basis as gpython_basis
@@ -28,6 +30,33 @@ def basis_matrix(basis_type: str, ndim: int, poly_order: int,
   evaluates a field's expansion there."""
   return gpython_basis.eval_matrix(basis_type, ndim, poly_order,
                                    np.atleast_2d(points), **basis_kwargs)
+
+
+def face_weights(basis_type: str, ndim: int, poly_order: int, direction: int,
+                 side: int) -> np.ndarray:
+  """``(num_basis,)`` weights: a cell's coefficients times them is the mean
+  of its expansion over one face.
+
+  The expansion on the face is a polynomial of degree ``poly_order`` in each
+  tangential direction, so ``poly_order + 1`` Gauss-Legendre points per
+  direction average it exactly.
+
+  Args:
+    basis_type: The field's basis.
+    ndim: Its dimension.
+    poly_order: Its polynomial order.
+    direction: The face's normal direction.
+    side: ``-1`` for the lower face, ``+1`` for the upper.
+  """
+  x, w = np.polynomial.legendre.leggauss(poly_order + 1)
+  tangential = ndim - 1
+  points = np.insert(np.array(list(itertools.product(x, repeat=tangential))),
+                     direction,
+                     float(side),
+                     axis=1)
+  weights = np.prod(list(itertools.product(w, repeat=tangential)),
+                    axis=1) / 2**tangential
+  return weights @ basis_matrix(basis_type, ndim, poly_order, points)
 
 
 def _validate_coefficients(values, grid, block_size, surface_dir=None):

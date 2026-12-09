@@ -87,6 +87,26 @@ def _cell_means(data: GData) -> np.ndarray:
   return means[..., 0]
 
 
+def _jacobian(layout: MultibLayout, block: int) -> tuple[GData, np.ndarray]:
+  """A block's Jacobian ``J`` (``geo_int_jacobgeo``) and its cells' logical
+  sizes ``(nr, nt)``."""
+  jacobian = GData(layout.file_name(block, "geo_int_jacobgeo"))
+  widths = [np.diff(edges) for edges in jacobian.get_grid()]
+  return jacobian, np.multiply.outer(*widths)
+
+
+def _integrals(data: GData, size: np.ndarray) -> np.ndarray:
+  """Each cell's integral of a scalar modal field ``(nr, nt)``, file rows:
+  its cell mean times the cell's logical size."""
+  return _cell_means(data) * size
+
+
+def cell_volumes(layout: MultibLayout, block: int) -> np.ndarray:
+  """A block's cell volumes ``int_cell J dx`` ``(nr, nt)``, file rows (per
+  radian of toroidal angle, in the logical coordinates' units)."""
+  return _integrals(*_jacobian(layout, block))
+
+
 def _block_frames(quantity: str,
                   species: str | None,
                   layout: MultibLayout,
@@ -168,12 +188,10 @@ def region_average(quantity: str,
   num = np.zeros(len(data[0]))
   den = np.zeros(len(data[0]))
   for b, block in enumerate(data):
-    jacobian = GData(layout.file_name(b, "geo_int_jacobgeo"))
-    widths = [np.diff(edges) for edges in jacobian.get_grid()]
-    size = np.multiply.outer(*widths)
-    volume = _in_region(layout, b, region, _cell_means(jacobian) * size)
+    jacobian, size = _jacobian(layout, b)
+    volume = _in_region(layout, b, region, _integrals(jacobian, size))
     for k, q in enumerate(block):
-      content = _in_region(layout, b, region, _cell_means(q * jacobian) * size)
+      content = _in_region(layout, b, region, _integrals(q * jacobian, size))
       ok = np.isfinite(content) & np.isfinite(volume)
       num[k] += content[ok].sum()
       den[k] += volume[ok].sum()
