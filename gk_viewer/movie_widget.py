@@ -85,6 +85,7 @@ function cmdBox(parent) {
       box.classList.toggle('on', merged.length > 0);
     },
     hide() { box.classList.remove('on'); },
+    isOn() { return box.classList.contains('on'); },
     el: box,
   };
 }
@@ -1533,8 +1534,12 @@ class LivePlot(anywidget.AnyWidget):
     tagged traces take that frame's y and its tagged shapes that frame's position (viewer_plots.live_spec), without
     the kernel. While the movie plays it rewrites plotly's own SVG (the line paths, markers and shape lines, through
     plotly's axis maps: ~1 ms a frame); when playback stops it hands plotly the shown frame (Plotly.restyle /
-    relayout), so hover and a resize agree with the drawing. Where plotly's SVG is not laid out as expected it uses
-    those calls throughout, at most a third of the time. fig: the figure's JSON; frame: the notebook's frame.
+    relayout), so hover and a resize agree with the drawing (a line in pieces, NaN between them: drawn whole into
+    plotly's first path of it, the others emptied). Where plotly's SVG is not laid out as expected it uses those calls
+    throughout, at most a third of the time. A chart marimo renders again into the same element (the cell re-ran)
+    does not blink: the one shown is put back and held while the new one is drawn hidden over it, then they swap. A
+    click on a curve: its pgkyl commands (meta.pgkyl) in a box under the chart at the frame shown, following it, kept
+    across such a rebuild. fig: the figure's JSON; frame: the notebook's frame.
     slides: viewer_plots.slide_spec for each of viewer_plots.EXPORT_NAMES: buttons in the chart's toolbar download it as
     shown or laid out for a slide, as a PNG of the frame it shows, its fonts embedded (window.__gkvSlides[name](size):
     the same image as a data URL; (size, true): the figure drawn). panels: the chart's subplots (viewer_plots.
@@ -1578,7 +1583,9 @@ class LivePlot(anywidget.AnyWidget):
       out = dict(error=f'{type(e).__name__}: {e}')
     self.send(dict(out, kind='pick', key=content.get('key')))
 
-  _css = CMD_CSS + """.gkv-live { width: 100%; }
+  _css = CMD_CSS + """.gkv-live { width: 100%; position: relative; }
+.gkv-live .gkv-wrap.gkv-under { position: absolute; left: 0; right: 0; top: 0; visibility: hidden; opacity: 0;
+  pointer-events: none; }
 .gkv-live .gkv-live-note { min-height: 1.3em; font-size: 12px; opacity: 0.75; padding-left: 60px; }
 .gkv-live .gkv-wrap { position: relative; margin-top: 26px; }
 .gkv-live .modebar-container { top: -26px !important; }   /* a band of its own: on the plot it hid the legend's end */
@@ -1616,12 +1623,13 @@ function bind(div, traces, shapes) {
     const [g, cd, t] = groups.get(tr.index) || [];
     if (!g || cd.length !== tr.n || (t.line && t.line.shape !== 'linear')) return null;
     const xa = axis(t.xaxis), ya = axis(t.yaxis);
-    const line = g.querySelector('path.js-line');
-    if (!xa || !ya || !xa.c2p || !ya.c2p || (!line && String(t.mode).includes('lines'))) return null;
+    // plotly draws a line with gaps (NaN between pieces: a box's edge values) as one path per piece
+    const lines = Array.from(g.querySelectorAll('path.js-line'));
+    if (!xa || !ya || !xa.c2p || !ya.c2p || (!lines.length && String(t.mode).includes('lines'))) return null;
     const xs = Float64Array.from(cd, c => xa.c2p(c.x));   // x is the same at every frame
     const pts = Array.from(g.querySelectorAll('.points path.point'), p => [p, p.__data__ && p.__data__.i]);
     if (pts.some(([, i]) => !(i >= 0 && i < tr.n))) return null;
-    T.push({ tr, line, xs, ya, pts });
+    T.push({ tr, lines, xs, ya, pts });
   }
   for (const sh of shapes) {
     const p = div.querySelector(`.shapelayer path[data-index="${sh.index}"]`), fs = fl.shapes && fl.shapes[sh.index];
@@ -1632,16 +1640,17 @@ function bind(div, traces, shapes) {
   return { T, S };
 }
 function drawSVG(F, j) {
-  for (const { tr, line, xs, ya, pts } of F.T) {
+  for (const { tr, lines, xs, ya, pts } of F.T) {
     const y = tr.y, o = j * tr.n;
-    if (line) {
+    if (lines.length) {   // the whole line, its pieces too, in plotly's first path; its other paths empty
       let d = '', pen = 'M';
       for (let k = 0; k < tr.n; k++) {
         const v = y[o + k];
         if (!isFinite(v)) { pen = 'M'; continue; }
         d += pen + xs[k].toFixed(2) + ',' + ya.c2p(v).toFixed(2); pen = 'L';
       }
-      line.setAttribute('d', d);
+      lines[0].setAttribute('d', d);
+      for (let q = 1; q < lines.length; q++) lines[q].setAttribute('d', '');
     }
     for (const [p, i] of pts) {
       const v = y[o + i];
@@ -1835,31 +1844,63 @@ function picker(model, div, wrap) {
 }
 
 async function render({ model, el }) {
-  // marimo renders a re-run cell's chart into the same element: the earlier one goes first
-  if (el.__gkvDone) el.__gkvDone();
+  // marimo renders a re-run cell's chart into the same element (the notebook rebuilds its tabs when the page writes
+  // its frame, on a step or a pause, and on a sidebar change), emptying it first. The chart shown there is put back
+  // at once (before the page paints), held at its frame, while this one is drawn hidden over it; then they swap, so
+  // the place never stands empty. A chart still being drawn there when another comes is dropped. The open pgkyl box
+  // goes over to the new chart if its curves are there.
+  if (el.__gkvDrawing) el.__gkvDrawing();
+  const before = el.__gkvDone || null;
+  if (before) { before.hold(); before.restore(); }
   for (const k of ['frame', 'updates', 'path', 'ms', 'error', 'zoomed']) delete el.dataset[k];
   el.dataset.render = window.__gkvLives = (window.__gkvLives || 0) + 1;   // for the checks: this render's number
   el.classList.add('gkv-live');
   const wrap = document.createElement('div'), div = document.createElement('div'), note = document.createElement('div');
-  wrap.className = 'gkv-wrap';
+  wrap.className = before ? 'gkv-wrap gkv-under' : 'gkv-wrap';
   note.className = 'gkv-live-note';
   wrap.append(div);
   const picks = picker(model, div, wrap);
-  el.append(wrap, note, picks.note);
-  const cmd = cmdBox(el);
-  let gone = false, stop = () => {};
+  el.append(wrap);
+  // clicked: the curves last clicked ({name, pgkyl: its command's template, pf: the clicked point's frame}), whose
+  // commands at the frame shown the box holds while it is open
+  let cmd = null, clicked = [], gone = false, held = false, stop = () => {};
   const done = () => {
     if (gone) return;
     gone = true; stop(); picks.dispose();
     if (el.__gkvDone === done) el.__gkvDone = null;
+    if (el.__gkvDrawing === done) el.__gkvDrawing = null;
     if (window.Plotly) window.Plotly.purge(div);
-    wrap.remove(); note.remove(); picks.note.remove(); cmd.el.remove();
+    wrap.remove(); note.remove(); picks.note.remove(); if (cmd) cmd.el.remove();
   };
-  el.__gkvDone = done;
+  done.hold = () => { held = true; stop(); };   // another chart is being drawn for its place: it stops following
+  done.restore = () => { for (const n of [wrap, note, picks.note, cmd && cmd.el]) if (n && n.parentNode !== el) el.append(n); };
+  done.clicked = () => (cmd && cmd.isOn() ? clicked : []);
+  // marimo's cleanup, when this view goes (the cell re-ran, or its output is gone): held and kept, for the chart
+  // marimo renders here next to take its place; gone at once when the element has left the page
+  const leave = () => {
+    if (gone) return;
+    done.hold();
+    if (!el.isConnected) done();
+    else requestAnimationFrame(() => { if (!el.isConnected) done(); });
+  };
+  el.__gkvDrawing = done;
+  const takePlace = () => {   // drawn (or failed to): in the place of the chart shown before, taking its open box
+    const was = before ? before.clicked() : [];
+    if (before) before();
+    wrap.classList.remove('gkv-under');
+    el.append(note, picks.note);
+    cmd = cmdBox(el);
+    if (el.__gkvDrawing === done) el.__gkvDrawing = null;
+    el.__gkvDone = done;
+    return was;
+  };
   let Plotly;
   try { Plotly = await plotlyReady(); }
-  catch (e) { div.textContent = 'This chart needs plotly.js, which did not load: ' + e.message; return done; }
-  if (gone) return done;
+  catch (e) {
+    if (!gone) { takePlace(); div.textContent = 'This chart needs plotly.js, which did not load: ' + e.message; }
+    return leave;
+  }
+  if (gone) return leave;
   const Fg = model.get('fig'), L = model.get('live');
   const traces = L.traces.map(t => ({ index: t.index, n: t.n, y: new Float32Array(bytes(t.y).buffer) }));
   const idxs = traces.map(t => t.index);
@@ -1886,9 +1927,10 @@ async function render({ model, el }) {
     if (L.shapes.length) await within(Plotly.relayout(div, lay), 3000);
   }
   const schedule = () => { if (!sched && !busy && !gone) { sched = true; requestAnimationFrame(apply); } };
-  function request(frame) { want = last = frame; schedule(); }
+  function request(frame) { if (held) return; want = last = frame; schedule(); }
   async function apply() {   // on the page's next animation frame, after the movie has drawn
     sched = false;
+    if (held) return;
     if (want === null || want === shown) return;
     const wait = nextOK - performance.now();
     if (!F && wait > 0) { sched = true; setTimeout(() => requestAnimationFrame(apply), wait); return; }
@@ -1901,6 +1943,7 @@ async function render({ model, el }) {
       else { busy = true; await plotlyTo(j, frame); }
       tell(j);
       shown = frame; el.dataset.frame = frame; el.dataset.updates = ++updates;
+      if (cmd && cmd.isOn()) showCmd();   // the open box: the commands for the frame now shown
     } catch (e) { el.dataset.error = String((e && e.message) || e); }
     finally {
       busy = false;
@@ -1911,7 +1954,7 @@ async function render({ model, el }) {
     }
   }
   async function settle() {   // playback stopped: plotly's data to the shown frame (hover, resize)
-    if (gone || busy || shown === plotted) return;
+    if (gone || held || busy || shown === plotted) return;
     const j = L.frames.indexOf(shown);
     if (j < 0) return;
     busy = true;
@@ -1964,7 +2007,8 @@ async function render({ model, el }) {
     for (const k of AXES) { const r = mine[ident(k)]; if (Array.isArray(r) && r.length === 2) { want[`${k}.range`] = r; want[`${k}.autorange`] = false; } }
     if (Object.keys(want).length) { try { await within(Plotly.relayout(div, want), 3000); } catch (e) { el.dataset.error = String((e && e.message) || e); } }
   }
-  if (gone) return done;
+  if (gone) return leave;
+  const was = takePlace();
   div.on('plotly_relayout', saveZoom);
   el.dataset.zoomed = JSON.stringify(div.__gkvZoomed());
   // the subplot last pointed at (hover or click): what a half-width download takes
@@ -1985,8 +2029,9 @@ async function render({ model, el }) {
     figure: async size => slideFigure(div, await picked(size)),
     image: async size => slideImage(div, await picked(size)),
   };
-  if (gone) return done;
+  if (gone) return leave;
   const rebind = () => {   // every redraw by plotly (a resize, settle) draws plotly's data: bind again, redraw ours
+    if (held) return;
     const w = div._fullLayout && div._fullLayout.width;
     if (w && Math.abs(w - fitW) > 0.5) {   // a new width: the columns fitted to it (its redraw binds)
       fitW = w;
@@ -2003,32 +2048,42 @@ async function render({ model, el }) {
   div.on('plotly_afterplot', rebind);
   // a click on a chart: the pgkyl commands of the curves under it (traces' meta.pgkyl, pgkyl_cmd.py), at the frame
   // the chart shows; '{cmp_frame}': the overlay's frame matched to it; '{point_frame}': the clicked point's own frame
-  div.on('plotly_click', ev => {
-    const j = L.frames.indexOf(shown), items = [], seen = new Set();
-    for (const p of (ev && ev.points) || []) {
-      const tr = Fg.data[p.curveNumber], m = tr && tr.meta;
-      if (!m || typeof m !== 'object' || !m.pgkyl || seen.has(p.curveNumber)) continue;
-      seen.add(p.curveNumber);
-      let t = String(m.pgkyl).replaceAll('{frame}', String(shown));
+  function showCmd() {   // the box: the clicked curves' commands at the frame shown
+    const j = L.frames.indexOf(shown), items = [];
+    for (const it of clicked) {
+      let t = String(it.pgkyl).replaceAll('{frame}', String(shown));
       if (t.includes('{cmp_frame}')) {
         const cf = L.cmp_frames && j >= 0 ? L.cmp_frames[j] : -1;
         t = cf >= 0 ? t.replaceAll('{cmp_frame}', String(cf)) : '# the overlay has no frame near this time';
       }
-      if (t.includes('{point_frame}')) {
-        const fl = m.pgkyl_frames, pf = fl ? fl[p.pointIndex] : null;
-        t = pf != null ? t.replaceAll('{point_frame}', String(pf)) : t;
-      }
-      items.push({ name: String(tr.name || '').replace(/<[^>]+>/g, ''), text: t });
+      if (t.includes('{point_frame}') && it.pf != null) t = t.replaceAll('{point_frame}', String(it.pf));
+      items.push({ name: it.name, text: t });
     }
     if (items.length) cmd.show(items, `· frame ${shown}`);
+  }
+  div.on('plotly_click', ev => {
+    const got = [], seen = new Set();
+    for (const p of (ev && ev.points) || []) {
+      const tr = Fg.data[p.curveNumber], m = tr && tr.meta;
+      if (!m || typeof m !== 'object' || !m.pgkyl || seen.has(p.curveNumber)) continue;
+      seen.add(p.curveNumber);
+      const fl = m.pgkyl_frames;
+      got.push({ name: String(tr.name || '').replace(/<[^>]+>/g, ''), pgkyl: m.pgkyl,
+                 pf: fl && fl[p.pointIndex] != null ? fl[p.pointIndex] : null });
+    }
+    if (got.length) { clicked = got; showCmd(); }
   });
+  // the box open on the chart this one replaced: kept, for the curves this chart has too
+  const mine = new Set(Fg.data.map(t => t.meta && typeof t.meta === 'object' ? t.meta.pgkyl : null).filter(Boolean));
+  clicked = was.filter(it => mine.has(it.pgkyl));
   const onFrame = e => request(e.detail.frame);
   window.addEventListener('gkv:frame', onFrame);
   model.on('change:frame', () => request(model.get('frame')));
   el.dataset.frame = shown;
   tell(L.frames.indexOf(shown));
   stop = () => { clearTimeout(idle); window.removeEventListener('gkv:frame', onFrame); };
-  return done;
+  if (clicked.length) showCmd();
+  return leave;
 }
 export default { render };
 """

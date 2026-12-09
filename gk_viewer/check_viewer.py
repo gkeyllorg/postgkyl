@@ -1029,6 +1029,12 @@ def _charts(run, summ, cmp=None):
   if D['kind']:
     out['diffusivity'] = vp.diffusivity_figure(
         run, D, cmp=cmp, D_cmp=gv.diffusivity(cmp.run) if cmp else None)
+  if not run.single:  # the Probe tab's box of cells: 2 x 2 cells in the middle of the block with the most cells
+    b, ((c, _), _) = _box_cells(run)
+    nt = run.nodes[b].shape[1] - 1
+    i, j = divmod(c - gv.cell_offsets(run)[b], nt)
+    pick = gv.box_pick_of(run, f'{b},{i},{j} to {b},{i + 1},{j + 1}')
+    out['box'] = vp.box_figure(run, gv.box_traces(run, 'phi', pick, fs[-2:]), k)
   try:
     th = thomson.read(
         run.shot
@@ -6164,11 +6170,69 @@ async def drive_liveplot(page, dbg, n_ev=60):
         b[0] == want and b[1] >= 3 and not b[3] and fps >= 30,
         f'the plotly fallback follows the frames (at frame {b[0]} of {want}, {b[1]} updates of {b[2]:.0f} ms '
         f'for {n_ev} frames sent) and the page keeps {fps:.0f} frames/s')
+    # chart c: plotly draws a line in pieces as one path per piece; at another frame, every piece is that frame's
+    j1 = 1 if L['frames'][1] != want else 2
+    f1 = L['frames'][j1]
+    await send(f1)
+    await c.until(f"document.getElementById('c').dataset.frame === '{f1}'", 10)
+    pc = await c.js(f"""(() => {{
+      const el = document.getElementById('c'), gd = el.querySelector('.js-plotly-plot'), ya = gd._fullLayout.yaxis;
+      const want = __Yc[{j1}].filter(v => v !== null).map(v => ya.c2p(v));
+      const got = [...gd.querySelectorAll('path.js-line')].flatMap(p => [...(p.getAttribute('d') || '')
+        .matchAll(/[ML]([-\\d.e+]+),([-\\d.e+]+)/g)].map(m => +m[2]));
+      const near = (a, B) => B.some(b => Math.abs(a - b) < 0.02);
+      return {{path: el.dataset.path, got: got.length, want: want.length, pieces: gd.querySelectorAll('path.js-line').length,
+              stray: got.filter(v => !near(v, want)).length, missing: want.filter(v => !near(v, got)).length}};
+    }})()""") or {}
+    check(
+        pc.get('path') == 'svg' and pc.get('pieces', 0) > 1
+        and pc.get('got') == pc.get('want') and pc.get('stray') == 0
+        and pc.get('missing') == 0,
+        f'a line in pieces follows the frames whole: at frame {f1}, each of its {pc.get("want")} points that '
+        f'frame\'s, none left from the frame plotly drew ({pc})')
+    # chart a: a curve clicked, its command in the box at the frame shown, then at the next frame shown; drawn again
+    # into its element (marimo re-running the cell), a chart is seen at every animation frame meanwhile, and the
+    # box stays open at the new chart's frame
+    f2 = L['frames'][2]
+    r = await c.js(r"""(async () => {
+      const a = document.getElementById('a'), gd = a.querySelector('.js-plotly-plot');
+      const i = gd.data.findIndex(t => t.meta && String(t.meta.pgkyl || '').includes('{frame}'));
+      gd.emit('plotly_click', {points: [{curveNumber: i, pointIndex: 0, data: gd.data[i]}]});   // as plotly sends it
+      const title = () => { const b = a.querySelector('.gkv-cmd.on'); return b ? b.querySelector('.hd .what').textContent : null; };
+      const t0 = title();
+      window.dispatchEvent(new CustomEvent('gkv:frame', {detail: {frame: __L.frames[2]}}));
+      await new Promise(r => setTimeout(r, 400));
+      const t1 = title();
+      let blank = 0, ticks = 0, on = true;
+      const seen = () => [...a.querySelectorAll('.gkv-wrap')].some(w => !w.classList.contains('gkv-under') && w.querySelector('.main-svg'));
+      const tick = () => { ticks++; if (!seen()) blank++; if (on) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+      const r0 = a.dataset.render;
+      await window.__again();
+      await new Promise(r => setTimeout(r, 500));
+      on = false;
+      return {t0, t1, t2: title(), blank, ticks, wraps: a.querySelectorAll('.gkv-wrap').length,
+              boxes: a.querySelectorAll('.gkv-cmd').length, again: a.dataset.render !== r0};
+    })()""") or {}
+    check(
+        f'frame {f1}' in str(r.get('t0')) and f'frame {f2}' in str(r.get('t1'))
+        and f'frame {K}' in str(r.get('t2')),
+        f'a curve clicked: its pgkyl command at the frame shown ({r.get("t0")!r}), then at the next one '
+        f'({r.get("t1")!r}); kept open when the chart is drawn again, at its frame ({r.get("t2")!r})'
+    )
+    check(
+        r.get('again') and r.get('blank') == 0 and r.get('ticks', 0) > 3
+        and r.get('wraps') == 1 and r.get('boxes') == 1,
+        f'a chart drawn again into its element: the one shown stays until the new one is drawn ({r.get("blank")} of '
+        f'{r.get("ticks")} animation frames without a chart), then only the new one ({r.get("wraps")} chart, '
+        f'{r.get("boxes")} command box)')
 
 
 def part_liveplot(chrome):
   """A LivePlot alone in a page (its esm under a stand-in model): Sim 2's targets figure with lambda_q undefined
-    at one frame (chart a); the same figure with spline curves, which plotly's SVG path does not draw (chart b)."""
+    at one frame (chart a); the same figure with spline curves, which plotly's SVG path does not draw (chart b); a
+    line in pieces, NaN between them as a box's edge values, which plotly draws as one path per piece (chart c)."""
+  import plotly.graph_objects as go
   import plotly.offline
   import gkview as gv
   import movie_widget as mm
@@ -6190,19 +6254,45 @@ def part_liveplot(chrome):
       i for i, sh in enumerate(w.fig['layout']['shapes'])
       if sh.get('name') == f'lam|{tg.name}'
   ][0]
+  # chart c: four pieces of two points, each frame's apart from the others'
+  q = np.arange(12)
+  Y = np.array([
+      np.where(q % 3 == 2, np.nan, 10.0 * (q // 3) + 3 * (n % 5) + q % 3)
+      for n in range(len(frames))
+  ])
+  wc = mm.live_plot(
+      go.Figure(
+          go.Scatter(x=np.where(q % 3 == 2, np.nan, q // 3 + q % 3 / 2),
+                     y=Y[-1],
+                     mode='lines',
+                     meta=dict(live='pieces',
+                               pgkyl='pgkyl pieces -f {frame}'))),
+      dict(summ, pieces=Y), K)
   tmp = tempfile.mkdtemp(prefix='check_viewer_liveplot_')
   page = os.path.join(tmp, 'liveplot.html')
   with open(page, 'w') as f:
     f.write(
-        f"""<!doctype html><meta charset="utf-8"><body style="width: 1400px"><div id="a"></div><div id="b"></div>
+        f"""<!doctype html><meta charset="utf-8"><body style="width: 1400px"><div id="a"></div><div id="b"></div><div id="c"></div>
 <script>{plotly.offline.get_plotlyjs()}</script>
 <script type="module">
 window.__L = {json.dumps(dict(w.live, K=K, hole=hole))}; window.__lam = {i_lam};
 const mod = await import(URL.createObjectURL(new Blob([{json.dumps(mm.LivePlot._esm)}], {{type: 'text/javascript'}})));
 const model = fig => {{ const v = {{fig, live: window.__L, frame: {K}}};
   return {{get: k => v[k], on() {{}}, off() {{}}, set() {{}}, save_changes() {{}}}}; }};
-await mod.default.render({{model: model({json.dumps(w.fig)}), el: document.getElementById('a')}});
+let leaveA = await mod.default.render({{model: model({json.dumps(w.fig)}), el: document.getElementById('a')}});
 await mod.default.render({{model: model({json.dumps(spline)}), el: document.getElementById('b')}});
+const mc = {{get: k => ({{fig: {json.dumps(wc.fig)}, live: {json.dumps(wc.live)}, frame: {K}}})[k], on() {{}}, off() {{}},
+  set() {{}}, save_changes() {{}}}};
+await mod.default.render({{model: mc, el: document.getElementById('c')}});
+window.__Yc = {json.dumps([[None if np.isnan(v) else float(v) for v in row] for row in Y])};
+// chart a drawn again into its element, as marimo does when the notebook re-runs its cell: the view's cleanup, the
+// element emptied, the new view rendered
+window.__again = async () => {{
+  const el = document.getElementById('a');
+  leaveA();
+  el.innerHTML = '';
+  leaveA = await mod.default.render({{model: model({json.dumps(w.fig)}), el}});
+}};
 window.__ready = true;
 </script>""")
   in_chrome(chrome, page, drive_liveplot)

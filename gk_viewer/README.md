@@ -894,7 +894,15 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   past the axes says so under the chart while it plays; paused there, the axes widen to show all of it. An axis a
   cursor would widen (at the first or last frame) spans every position. Where plotly's
   SVG is not laid out as expected (a plotly upgrade) it uses plotly's own updates instead, at most a third of the
-  time. *Cells* and *Static figure* change when playback pauses. A tab's charts are drawn once scrolled into view.
+  time. A line in pieces (a box's edge values: NaN between them, which plotly draws as one path per piece) is drawn
+  whole into plotly's first path, its others emptied (before 2026-12-09 the others kept the frame plotly last drew: a
+  stale line behind the playing one). *Cells* and *Static figure* change when playback pauses. A tab's charts are
+  drawn once scrolled into view.
+
+  A step, a pause or a sidebar change re-runs the notebook's tabs, and marimo renders each chart again into its
+  element, emptying it first. The chart shown is put back at once, held at its frame, while the new one is drawn
+  hidden over it; then they swap, so a chart never blinks out (2026-12-09: before, each step left the place empty for
+  ~0.2 s). An open pgkyl box goes over to the new chart, and follows the frame the chart shows.
 
 Simulations offered: `viewer.json`'s `sims` (`gkview.SIMS`). Shot and equilibrium time come from each run's geqdsk header.
 
@@ -1108,7 +1116,8 @@ span; the export title has its own band; the R-Z ticks are fewer and shorter; th
 **pgkyl commands** (`pgkyl_cmd.py`, postgkyl 2's command line). Click a curve in any chart (every curve of the
 clicked panel at the frame the chart shows; the overlay's at its matched frame; a λq or peak-q point at its own
 frame), a cell, the space-time strip or a profile in the movie (the cell's value, its block's map, its history; the
-profile), or a map figure (one window per block): a box under it gives the pgkyl command (copy button), `cd` into the
+profile), or a map figure (one window per block): a box under it gives the pgkyl command (copy button; a chart's box
+stays open as the movie moves, its commands at the frame shown), `cd` into the
 run and pgkyl (`viewer.json`'s, else the one on PATH) on the files the viewer read. They compute the numbers shown:
 each file loaded under a tag saying what it holds, `select -c 0` (the coefficient behind a cell average: pgkyl 2 does
 no arithmetic on modal coefficients), the viewer's T, u, Mach, q_par formulas in `evaluate` (its inputs named f0, f1,
