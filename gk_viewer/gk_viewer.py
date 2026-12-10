@@ -1,7 +1,9 @@
 import marimo
 
 __generated_with = "0.25.2"
-# runs/viewer.css: the poster theme's font and dark-mode surfaces, written by view.sh from viewer_plots.page_css()
+# runs/viewer.css: the poster theme's font and dark-mode surfaces and the page's layout, written by view.sh from
+# viewer_plots.page_css(). The cells that draw a part of the page are named at_<part>: the layout places them by it
+# (viewer_plots.LAYOUT_CSS); a cell with no name shows only its progress bars and errors, over the movie
 app = marimo.App(width="full",
                  app_title="Gkeyll run viewer",
                  css_file="runs/viewer.css")
@@ -35,13 +37,14 @@ def _():
 
 
 @app.cell
-def _(mm, mo):
+def at_shell_loaders(mm, mo):
   # plotly.js for the tabs' live charts, put into the page once (hidden): marimo does not expose its own copy; and
-  # the themes' tracked fonts (fonts/), registered with the page
+  # the themes' tracked fonts (fonts/), registered with the page; what the header's buttons do
   import plotly.offline as _po
   _loader = mo.ui.anywidget(mm.PlotlyLoader(src=_po.get_plotlyjs()))
   _fonts = mo.ui.anywidget(mm.font_loader())
-  mo.vstack([_loader, _fonts])
+  _shell = mo.ui.anywidget(mm.PageShell())
+  mo.vstack([_loader, _fonts, _shell])
   return
 
 
@@ -99,7 +102,7 @@ def _(gv, mo, prefs, sim_pick, vp, vs):
 
 
 @app.cell
-def _(dark_pick, json, mo, theme_pick, vp):
+def at_shell_theme(dark_pick, json, mo, theme_pick, vp):
   pal = vp.look(theme_pick.value, dark_pick.value)
   # marimo takes its theme from <body data-vscode-theme-kind> before its own setting (useTheme.js, watched by a
   # MutationObserver), so setting it from this same-origin iframe re-themes the page live, without a reload; the
@@ -118,21 +121,17 @@ def _(dark_pick, json, mo, theme_pick, vp):
 
 
 @app.cell
-def _(gv, json, mo):
-  # the cluster this viewer serves from (gkview.this_cluster), named in the page's top-right corner (the header's
-  # badge) and in the browser tab's title, so that two viewers open at once tell themselves apart
+def at_shell_title(boot, gv, json, mo):
+  # the cluster this viewer serves from (gkview.this_cluster), named at the header's right end and in the browser tab's
+  # title, so that two viewers open at once tell themselves apart
   try:
-    cluster, _err = gv.this_cluster(), None
+    cluster = gv.this_cluster()
   except ValueError as _e:
-    cluster, _err = None, str(_e)
+    cluster = None
+    boot['notes'].append(f'no cluster badge: {_e}')
   _title = json.dumps('Gkeyll run viewer' +
                       (f' · {cluster.name}' if cluster else ''))
-  mo.vstack([
-      mo.iframe(f'<script>parent.document.title = {_title};</script>',
-                height='0px'),
-      mo.callout(mo.md(f'**Cluster badge not drawn:** {_err}'), kind='warn')
-      if _err else mo.md('')
-  ])
+  mo.iframe(f'<script>parent.document.title = {_title};</script>', height='0px')
   return (cluster, )
 
 
@@ -159,14 +158,14 @@ def _(gv, mo, prefs):
 
   path_text = mo.ui.text(value=str(prefs.get('path') or ''),
                          placeholder='a run directory, or a directory of runs',
-                         label='directory (--path)',
+                         label='or a directory (--path)',
                          full_width=True,
                          on_change=_set_path)
   return (path_text, )
 
 
 @app.cell
-def _(HERE, boot, gv, mo, os, path_text, prefs, vs):
+def at_note_sims(HERE, boot, gv, mo, os, path_text, prefs, vs):
   # each simulation's default run is opened once at start-up: its own geqdsk names the shot and time
   # the directory field's (--path): one more simulation, first, its directory's runs offered (path_simulation).
   # None to offer: the page opens anyway, every panel empty (gkview.empty_run), and says how to add one
@@ -218,7 +217,7 @@ def _(HERE, boot, gv, mo, os, path_text, prefs, vs):
       sim_info,
       value=_pick,
       searchable=True,
-      label='shot (type to search)',
+      label='shot and simulation (type to search)',
       full_width=True,
       disabled=not _keys,
       on_change=lambda v: prefs.update(
@@ -229,7 +228,7 @@ def _(HERE, boot, gv, mo, os, path_text, prefs, vs):
   mo.callout(mo.md(
       f'**No simulation data yet: every panel below is empty** (the page\'s layout, no data). `{gv.CONFIG_FILE}` '
       f'{_cfg}. To add one: copy `{_ex}` to that file, set its `base` and list your simulations in `sims` '
-      '(README: Setup), then restart `./view.sh`; or type a run directory in the directory field above (or launch '
+      '(README: Setup), then restart `./view.sh`; or type a run directory in the settings (or launch '
       'with `gk-viewer --path DIR`).'),
              kind='info') if not _keys else None
   return path_note, sim_info, sim_pick
@@ -348,7 +347,7 @@ def _(boot, mo, prefs, run, vp, vs):
           for k, v in _names.items()
       },
       value=[_names[b] for b in sorted(_want or [])],
-      label='blocks drawn (none chosen: every block)',
+      label='blocks (none chosen: every block)',
       full_width=True,
       on_change=lambda v: prefs.update(blocks=vs.blocks_text(set(v))))
   return (blocks_pick, )
@@ -391,7 +390,7 @@ def _(boot, gv, mo, os, prefs, sim_info):
       },
       value=_value or 'none',
       searchable=True,
-      label='draw another run over it (type to search)',
+      label='run (type to search)',
       full_width=True,
       on_change=lambda v: prefs.update(cmp=f'{v[0]}/{os.path.basename(v[1])}'
                                        if v else None))
@@ -416,7 +415,7 @@ def _(cmp_pick, gv, mo):
               remove_on_exit=True))
       cmp_hist = (gv.dt_history(cmp_run), gv.integrated(cmp_run),
                   gv.field_energy(cmp_run))
-    except Exception as _e:  # a run that cannot be read: said in the sidebar, no overlay
+    except Exception as _e:  # a run that cannot be read: said in the settings, no overlay
       cmp_run = cmp_summ = cmp_hist = None
       cmp_err = f'{type(_e).__name__}: {_e}'
   return cmp_err, cmp_hist, cmp_run, cmp_summ
@@ -523,7 +522,6 @@ def _(
   },
                             value=_qlab[_q],
                             label='quantity',
-                            full_width=True,
                             on_change=lambda v: prefs.update(qty=v))
   _modes = {
       'value': 'value',
@@ -535,27 +533,24 @@ def _(
                              value=next(lab for lab, v in _modes.items()
                                         if v == _m),
                              label='show',
-                             full_width=True,
                              on_change=lambda v: prefs.update(mode=v))
   scale_pick = mo.ui.dropdown(['this frame', 'whole run'],
                               value='this frame',
                               label='colour scale (the movie: '
                               'always over the frames it plays)')
   log_pick = mo.ui.switch(value=vs.as_bool(prefs.get('log', False)),
-                          label='log scale (positive values)',
+                          label='log',
                           on_change=lambda v: prefs.update(log=v))
   _views = list(vp.zoom_boxes(run, mirror=mirror_on))
   zoom_pick = mo.ui.dropdown(_views,
                              value=_first('zoom', _views, 'whole domain'),
-                             label='poloidal view',
-                             full_width=True,
+                             label='view',
                              on_change=lambda v: prefs.update(zoom=v))
   _xs = {'distance from the separatrix': 'distance', 'R': 'R'}
   _x = _first('x', set(_xs.values()), 'distance')
   x_pick = mo.ui.dropdown(_xs,
                           value=next(lab for lab, v in _xs.items() if v == _x),
-                          label='profile x axis',
-                          full_width=True,
+                          label='x',
                           on_change=lambda v: prefs.update(x=v))
   return log_pick, mode_pick, qty_pick, scale_pick, x_pick, zoom_pick
 
@@ -612,7 +607,7 @@ def _(background, dataclasses, gv, mo, prefs, run, vp, vs):
           _lab for _k, _lab in _offer.items()
           if vs.as_bool(prefs.get(_k, _dflt[_k]))
       ],
-      label='drawn on the poloidal plane',
+      label='drawn on it',
       full_width=True,
       on_change=lambda v: prefs.update({_k: _k in v
                                         for _k in layers_offer}))
@@ -644,8 +639,7 @@ def _(gv, mo, prefs, run):
   drifts_pick = None if run.single or not run.frames() else mo.ui.multiselect(
       _offer,
       value=[_lab for _lab, _k in _offer.items() if _k in _was],
-      label='drifts drawn as arrows (their sum)',
-      full_width=True,
+      label='drift arrows',
       on_change=lambda v: prefs.update(drifts=','.join(gv.drift_terms(v))))
   _sp = {gv.species_tag(_s)[0]: _s for _s in run.species}
   _s = prefs.get('drift_species')
@@ -654,7 +648,7 @@ def _(gv, mo, prefs, run):
   drift_species_pick = mo.ui.dropdown(
       _sp,
       value=gv.species_tag(_s)[0],
-      label='species of the ∇B, curvature, diamagnetic drifts',
+      label='species of the ∇B, curvature and diamagnetic arrows',
       on_change=lambda v: prefs.update(drift_species=v)) if (
           drifts_pick is not None and _s) else None
   return drift_species_pick, drifts_pick
@@ -723,8 +717,7 @@ def _(mo, prefs, vp, vs):
           _n for _n, _k in _names.items()
           if vs.as_bool(prefs.get(_k, getattr(vp.Curves(), _k)))
       ],
-      label='curves on the line charts',
-      full_width=True,
+      label='curves',
       on_change=lambda v: prefs.update(
           {_k: _k in v
            for _k in vp.CURVE_SWITCHES}))
@@ -741,7 +734,7 @@ def _(curves_pick, vp):
 
 
 @app.cell
-def _(background, mm, mo):
+def at_shell_background(background, mm, mo):
   # the picture put into the page once (hidden), for the movie (movie_widget.BackgroundLoader)
   mo.ui.anywidget(
       mm.background_loader(background)) if background is not None else mo.md('')
@@ -853,12 +846,13 @@ def _(mo, prefs):
   # and the movie export is a picture of the shown quantity at the outboard midplane over them; dynamic (off): the
   # shown frame, the playback, the movie
   static_pick = mo.ui.switch(value=bool(prefs.get('static', False)),
-                             label='static: every movie frame at once',
+                             label='all frames at once',
                              on_change=lambda v: prefs.update(static=v))
   # a static chart's species, told apart by dash: the electrons solid and the ions dashed, or (on) the other way round
-  ions_solid_pick = mo.ui.switch(value=bool(prefs.get('ions_solid', False)),
-                                 label='static: ions solid, electrons dashed',
-                                 on_change=lambda v: prefs.update(ions_solid=v))
+  ions_solid_pick = mo.ui.switch(
+      value=bool(prefs.get('ions_solid', False)),
+      label='all frames at once: ions solid, electrons dashed',
+      on_change=lambda v: prefs.update(ions_solid=v))
   return (ions_solid_pick, static_pick)
 
 
@@ -943,9 +937,23 @@ def _(get_box, gv, mo, movie_frames, prefs, qty_pick, run):
 
 
 @app.cell
+def _(mm, mo, prefs, vs):
+  # the flux surface of the movie's space-time panels (movie_widget.RINGS)
+  _rings = {_lab: _n for _n, (_lab, _, _) in enumerate(mm.RINGS)}
+  _want = vs.norm_label(prefs.get('ring') or '')
+  ring_pick = mo.ui.dropdown(
+      _rings,
+      value=next((_lab for _lab in _rings if vs.norm_label(_lab) == _want),
+                 list(_rings)[0]),
+      label='space-time',
+      on_change=lambda v: prefs.update(ring=list(_rings)[v]))
+  return (ring_pick, )
+
+
+@app.cell
 def _(mo, prefs):
   frames_text = mo.ui.text(value=str(prefs.get('frames', '') or ''),
-                           label='movie frames',
+                           label='frames played',
                            placeholder='blank = all frames; or 0:20, ::5, -10:',
                            full_width=True,
                            on_change=lambda v: prefs.update(frames=v))
@@ -984,97 +992,76 @@ def _(frames, frames_text, gv, html, mo, vp):
 
 
 @app.cell
-def _(
+def at_tools(drift_err, drifts_pick, log_pick, mo, mode_pick, qty_pick,
+             ring_pick, static_pick, zoom_pick):
+  # the line of controls under the header: what the movie shows, and (right) every frame of it at once in the charts
+  _line = mo.hstack([
+      mo.hstack([
+          qty_pick, mode_pick, log_pick, zoom_pick,
+          *([drifts_pick] if drifts_pick is not None else []), ring_pick
+      ],
+                justify='start',
+                align='center',
+                wrap=True,
+                gap=0.8), static_pick
+  ],
+                    justify='space-between',
+                    align='center',
+                    gap=0.8)
+  mo.vstack([
+      _line,
+      mo.callout(mo.md(f'No drift arrows: {drift_err}'), kind='warn')
+  ]) if drift_err else _line
+  return
+
+
+@app.cell
+def at_settings(
     bg_note,
     bg_opacity,
     blocks_pick,
     box_text,
-    cmp_err,
-    cmp_pick,
-    curves_pick,
     dark_pick,
     drift_by_species,
-    drift_err,
     drift_species_pick,
-    drifts_pick,
     frame_pick,
     frames_help,
     frames_msg,
     frames_text,
     ions_solid_pick,
     layers_pick,
-    log_pick,
     mirror_pick,
     mo,
-    mode_pick,
     path_note,
     path_text,
     probe_text,
-    qty_pick,
     reload_btn,
     run_pick,
     sim_pick,
-    static_pick,
     sync_btn,
     sync_note,
     theme_pick,
-    x_pick,
-    zoom_pick,
 ):
-  mo.sidebar(
-      [
-          # the Gkeyll logo (black or white by the mode, viewer_plots.page_css), then the rest of the title
-          mo.Html(
-              '<div class="gkv-title"><span class="gkv-logo" role="img" aria-label="Gkeyll"></span>'
-              '<span class="gkv-title-text">run viewer</span></div>'),
-          sim_pick,
-          path_text,
-          path_note or mo.md(''),
-          run_pick,
+  # the settings drawer (the header's Settings): sections that fold
+  def _section(title, items, shut=False):
+    return (
+        f'<details class="gkv-sec"{"" if shut else " open"}><summary>{title}</summary>'
+        + mo.vstack([_x for _x in items if _x is not None]).text + '</details>')
+
+  mo.Html(
+      _section('Run', [
+          sim_pick, run_pick, path_text, path_note,
           mo.hstack([reload_btn] + ([sync_btn] if sync_btn is not None else []),
-                    justify='start'),
-          sync_note,
-          cmp_pick,
-          mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')
-          if cmp_err else mo.md(''),
-          mo.md('---'),
-          static_pick,
-          mo.
-          md('<small>Static: the profile tabs draw every movie frame, coloured by time (dark blue to green); '
-             'off (dynamic): the frame below, the playback</small>'),
-          ions_solid_pick,
+                    justify='start'), sync_note
+      ]) + _section('Movie', [
           frame_pick,
-          mo.
-          md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
-             'pauses)</small>'),
           mo.hstack([frames_text, frames_help], align='end', widths=[1, 0.05]),
-          frames_msg or mo.md(''),
-          probe_text,
-          box_text,
-          mo.md('---'),
-          qty_pick,
-          mode_pick,
-          log_pick,
-          zoom_pick,
-          mirror_pick if mirror_pick is not None else mo.md(''),
-          layers_pick,
-          drifts_pick if drifts_pick is not None else mo.md(''),
-          drift_species_pick
-          if drift_species_pick is not None and drift_by_species else mo.md(''),
-          mo.callout(mo.md(f'No drift arrows: {drift_err}'), kind='warn')
-          if drift_err else mo.md(''),
-          bg_opacity if bg_opacity is not None else mo.md(''),
-          bg_note,
-          blocks_pick,
-          mo.md('---'),
-          curves_pick,
-          x_pick,
-          mo.md('---'),
-          theme_pick,
-          dark_pick
-      ],
-      width='24rem',
-  )
+          frames_msg, ions_solid_pick
+      ]) + _section('Poloidal plane', [
+          layers_pick, mirror_pick, blocks_pick,
+          drift_species_pick if drift_by_species else None, bg_opacity, bg_note
+      ]) + _section('Cells picked', [probe_text, box_text], shut=True) +
+      _section('Look', [theme_pick, dark_pick]))
   return
 
 
@@ -1119,40 +1106,38 @@ def _(cmp_hist, cmp_run, cmp_summ, gv, k, np, summ, vp):
 
 
 @app.cell
-def _(boot, frame_pick, mo, probe_text, qty_pick, run_pick, sim_pick):
+def at_note_boot(boot, cluster, frame_pick, mo, probe_text, qty_pick, run_pick,
+                 sim_pick):
   # values from the launch view that no longer fit (after the cells that resolve them)
-  _ = (sim_pick, run_pick, frame_pick, qty_pick, probe_text)
+  _ = (sim_pick, run_pick, frame_pick, qty_pick, probe_text, cluster)
   mo.callout(mo.md('**Opened with changes:** ' + '; '.join(dict.fromkeys(boot['notes']))), kind='warn') \
       if boot['notes'] else None
   return
 
 
 @app.cell
-def _(blocks, cluster, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick,
-      t_now, vp):
-  # the header's title and summary, with the cluster this viewer serves from in its top-right corner: a grid of its
-  # own (marimo's markdown draws no box; viewer_plots.page_css)
-  def _head(md):
+def at_header(blocks, cluster, cmp, cmp_err, cmp_pick, dt_hist, fr, frames, gv,
+              html, k, mo, np, run, sim_pick, t_now, vp):
+  # the header's line: the settings' button, what run this is, the shown frame's numbers (more under Details), a run to
+  # draw over it, the cluster. Plain HTML: its buttons are movie_widget.PageShell's, its look viewer_plots.LAYOUT_CSS's
+  def _pop(label, body, right=False):
+    return (
+        f'<details class="gkv-pop{" gkv-right" if right else ""}"><summary class="gkv-btn">{label}</summary>'
+        f'<div class="gkv-panel">{body}</div></details>')
+
+  def _head(name, numbers, compare):
     return mo.Html(
-        f'<div class="gkv-head">{md.text}{vp.cluster_badge(cluster)}</div>'
-    ) if cluster else md
+        '<div class="gkv-head"><button class="gkv-btn" data-gkv="settings" title="the run, the movie\'s frames, '
+        'what the poloidal plane draws, the theme">☰ Settings</button>'
+        '<span class="gkv-logo" role="img" aria-label="Gkeyll"></span>'
+        f'<button class="gkv-name" data-gkv="settings" title="{html.escape(name)}: another run in the settings">'
+        f'{html.escape(name)} ▾</button>{numbers}<span class="gkv-grow"></span>{compare}'
+        '<button class="gkv-btn gkv-mid" data-gkv="link" title="the page\'s address, which reopens this view (without the '
+        f'access token)">Copy link</button>{vp.cluster_badge(cluster) if cluster else ""}</div>'
+    )
 
   # no frame shown (the empty run): the header's places, nothing in them
-  mo.stop(
-      k is None,
-      mo.vstack([
-          _head(mo.md('## No simulation\n\nrun, domain, cells, frames: none')),
-          mo.md('<small>**Simulation output:** none</small>'),
-          mo.hstack([
-              mo.stat('—', label=_lab, caption=_cap, bordered=True)
-              for _lab, _cap in (('time', 'no frame'), ('time step', 'no step'),
-                                 ('λq', 'no target'),
-                                 ('cells with n ≤ 0', 'no cell'))
-          ],
-                    justify='start',
-                    wrap=True,
-                    gap=0.75)
-      ]))
+  mo.stop(k is None, _head('No simulation', '', ''))
   _, _, _, _desc = sim_pick.value
   _ts, _tu = vp.time_unit(run.time(frames[-1]))
   _ncell = sum(v.size
@@ -1182,42 +1167,30 @@ def _(blocks, cluster, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick,
   _neg = int(
       sum((fr[b][f'n_{s}'] <= 0).sum() for b in range(run.nb)
           for s in run.species))
-  _tiles = [
-      mo.stat(f'{t_now * _ts:.4g} {_tu}',
-              label='time',
-              caption=f'frame {k} of {frames[0]}–{frames[-1]}',
-              bordered=True),
-      mo.stat(f'{_dt_now:.3g} s',
-              label='time step',
-              caption=f'latest {_vd[-1]:.3g} s',
-              bordered=True)
-  ]
+  _heat = [
+  ]  # each target: its name, lambda_q and peak heat flux, the overlay's
   _cmp_tg = {
       t.name: t
       for t in cmp.run.layout.targets
   } if cmp is not None and cmp.fr is not None else {}
   for _tg in run.layout.targets:
     _q, _, _lam = gv.target_heat_flux(run, fr, _tg)
-    _cap = f'peak heat flux {_q.max() / 1e6:.3g} MW/m²'
-    if _tg.name in _cmp_tg:
-      _qb, _, _lb = gv.target_heat_flux(cmp.run, cmp.fr, _cmp_tg[_tg.name])
-      _cap += f' · overlay: {_lb:.2f} mm, {_qb.max() / 1e6:.3g} MW/m²' if np.isfinite(
-          _lb) else ' · overlay: –'
-    _tiles.append(
-        mo.stat(f'{_lam:.2f} mm' if np.isfinite(_lam) else '–',
-                label=f'λq, {_tg.name}',
-                caption=_cap,
-                bordered=True))
-  _tiles.append(
-      mo.stat(str(_neg),
-              label='cells with n ≤ 0',
-              caption='all blocks, both species',
-              bordered=True))
+    _row = [
+        _tg.name, f'{_lam:.2f} mm' if np.isfinite(_lam) else '–',
+        f'{_q.max() / 1e6:.3g} MW/m²'
+    ]
+    if cmp is not None:
+      _row.append('–')
+      if _tg.name in _cmp_tg:
+        _qb, _, _lb = gv.target_heat_flux(cmp.run, cmp.fr, _cmp_tg[_tg.name])
+        if np.isfinite(_lb):
+          _row[-1] = f'{_lb:.2f} mm, {_qb.max() / 1e6:.3g} MW/m²'
+    _heat.append((float(_q.max()), _row))
   _over = []
   if cmp is not None:
     _ts2, _tu2 = vp.time_unit(run.time(frames[-1]))
     _over.append(
-        mo.md(f'**Overlay** (long dashes in the tabs): {cmp.label}, ' + (
+        mo.md(f'Drawn over it, in long dashes: {cmp.label}, ' + (
             f'its frame {cmp.k} at {(t_now + cmp.dt) * _ts2:.4g} {_tu2} ({cmp.dt * _ts2:+.3g} {_tu2} from '
             'the shown time)' if cmp.k >= 0 else
             f'no frame near {t_now * _ts2:.4g} {_tu2} (it spans {cmp.summ["t"][0] * _ts2:.4g}–'
@@ -1237,19 +1210,43 @@ def _(blocks, cluster, cmp, dt_hist, fr, frames, gv, k, mo, np, run, sim_pick,
         + ('' if gv.geqdsk_path(run) else ': not found'))
   if cmp is not None:
     _where.append(f'**Overlay output:** `{cmp.run.path}/`')
-  mo.vstack([
-      _head(
-          mo.md(f'## {run.title} · {run.sim}: {_desc}\n\n' +
-                ' · '.join(_bits))),
-      mo.md('<small>' + '<br>'.join(_where) + '</small>'),
-      *_over,
-      mo.hstack(_tiles, justify='start', wrap=True, gap=0.75),
-  ])
+  _cells = ['target', 'λq', 'peak heat flux'
+            ] + (['the other run\'s'] if cmp is not None else [])
+  _tr = lambda row, tag: '<tr>' + ''.join(  # noqa: E731
+      f'<{tag}>{html.escape(_c)}</{tag}>' for _c in row) + '</tr>'
+  _table = ('<table>' + _tr(_cells, 'th') +
+            ''.join(_tr(_row, 'td')
+                    for _, _row in _heat) + '</table>') if _heat else ''
+  _details = (mo.md(
+      f'**{run.title} · {run.sim}: {_desc}**\n\n' + ' · '.join(_bits)
+  ).text + _table + mo.md(
+      f'Cells with n ≤ 0 (all blocks, both species): {_neg}. Time step: {vp.small_time(_dt_now)}'
+      + (f', latest {vp.small_time(_vd[-1])}' if len(_vd) else '') + '.').text +
+              mo.md('<small>' + '<br>'.join(_where) + '</small>').text)
+  _top = max(_heat) if _heat else None
+  _numbers = (
+      f'<span class="gkv-wide">Δt <b>{vp.small_time(_dt_now)}</b></span>' +
+      (f'<span class="gkv-mid">peak heat flux <b>{_top[1][2]}</b> '
+       f'{html.escape(_top[1][0].removesuffix(" target"))}</span>'
+       if _top else '') +
+      (f'<span class="gkv-warn" title="cells with n ≤ 0, all blocks, both species: hatched on the maps">{_neg} '
+       f'cell{"s" if _neg != 1 else ""} n ≤ 0</span>' if _neg else '') +
+      _pop('Details&nbsp;▾', _details))
+  _compare = _pop(
+      ('Compared with ' +
+       html.escape(cmp.run.name)) if cmp is not None else '+ Compare a run',
+      mo.vstack([
+          mo.md('Draw another run over this one, in the charts:'), cmp_pick,
+          *_over, *([mo.callout(mo.md(f'Not drawn: {cmp_err}'), kind='warn')]
+                    if cmp_err else [])
+      ]).text,
+      right=True)
+  _head(f'{run.title} · {run.sim}', _numbers, _compare)
   return
 
 
 @app.cell
-def _(
+def at_movie(
     blocks,
     box_now,
     log_pick,
@@ -1263,7 +1260,6 @@ def _(
     qty_pick,
     run,
     summ,
-    x_pick,
     zoom_pick,
 ):
   # the movie: every frame it plays sent to the page once, animated there (movie_widget.py)
@@ -1274,7 +1270,6 @@ def _(
                                   qty_pick.value,
                                   mode_pick.value,
                                   log_pick.value,
-                                  x_pick.value,
                                   movie_frames,
                                   blocks=blocks,
                                   mirror=mirror_on),
@@ -1299,6 +1294,13 @@ def _(box_tr, movie):
 def _(bg_shown, mm, movie):
   # the device picture behind the movie, set on the widget: the switch and the opacity slider redraw it, no rebuild
   movie.widget.background = mm.background_ref(bg_shown)
+  return
+
+
+@app.cell
+def _(movie, ring_pick):
+  # the space-time panels' surface, set on the widget: a choice redraws them, no rebuild
+  movie.widget.ring = int(ring_pick.value)
   return
 
 
@@ -1396,17 +1398,32 @@ def _(frames, gv, mo, run):
 
 
 @app.cell
-def _(mo, prefs):
-  TABS = [
+def at_tabs(mm, mo, prefs):
+  # the charts' tabs and menus; the open one is prefs['tab']'s at first, then the last clicked (the tabs' cell never
+  # runs again: tab_bar.value changes)
+  MENUS = [('Run', ['Options', 'Cells', 'Run']),
+           ('Export', ['Static figure', 'Save & export'])]
+  _tabs = [
       'Midplane profiles', 'Targets', 'Time traces', 'Probe', 'Balance & power',
-      'Diffusivity', 'Options', 'Cells', 'Static figure', 'Save & export', 'Run'
+      'Diffusivity'
   ]
-  # the open tab: prefs['tab'] (a plain value, re-runs nothing) for the tabs when their cell re-runs, so a changed
-  # option keeps the tab; get_tab for the page's address, which follows a click (set_tab). The tabs' cell must not
-  # read get_tab: marimo re-runs every reader of a state set from a click, that cell included
+  TABS = _tabs + [_t for _, _names in MENUS for _t in _names]
   prefs['tab'] = prefs['tab'] if prefs.get('tab') in TABS else TABS[0]
-  get_tab, set_tab = mo.state(prefs['tab'])
-  return TABS, get_tab, set_tab
+  tab_bar = mo.ui.anywidget(
+      mm.TabBar(tabs=_tabs,
+                menus=[list(_m) for _m in MENUS],
+                value=prefs['tab']))
+  tab_bar
+  return TABS, tab_bar
+
+
+@app.cell
+def _(TABS, prefs, tab_bar):
+  # the open tab
+  _ = tab_bar.value
+  open_tab = tab_bar.widget.value if tab_bar.widget.value in TABS else TABS[0]
+  prefs['tab'] = open_tab
+  return (open_tab, )
 
 
 @app.cell
@@ -1424,7 +1441,6 @@ def _(
     frames_text,
     get_box,
     get_probe,
-    get_tab,
     gv,
     k,
     layers_offer,
@@ -1434,10 +1450,12 @@ def _(
     mirror_pick,
     mo,
     mode_pick,
+    open_tab,
     os,
     path_text,
     prefs,
     qty_pick,
+    ring_pick,
     run,
     run_pick,
     sim_pick,
@@ -1474,7 +1492,8 @@ def _(
       drift_species=drift_species_pick.value
       if drift_species_pick is not None and drift_terms else None,
       **dataclasses.asdict(curves_shown),
-      tab=get_tab(),
+      tab=open_tab,
+      ring=ring_pick.selected_key,
       frames=frames_text.value.strip(),
       probe=vp.probe_cells_text(run, _p),
       box=gv.box_picks_text(get_box()),
@@ -1751,7 +1770,7 @@ def _(
     zoom_pick,
 ):
   movie_msg = mo.md(
-      f'_{len(movie_frames)} frames (the sidebar\'s movie frames), {movie_fps.value} frames/s: '
+      f'_{len(movie_frames)} frames (the settings\' movie frames), {movie_fps.value} frames/s: '
       f'{len(movie_frames) / max(movie_fps.value, 1):.1f} s; about '
       f'{0.3 * len(movie_frames):.0f} s to render._' +
       ('' if rz_box is None else f' _{vp.zoom_note(rz_box)}_'))
@@ -1853,6 +1872,7 @@ def _(
     blocks,
     box_tr,
     cmp,
+    curves_pick,
     curves_shown,
     dt_hist,
     dtlim,
@@ -1891,7 +1911,6 @@ def _(
     os,
     pal,
     pc,
-    prefs,
     qty_pick,
     ro,
     run,
@@ -1899,7 +1918,6 @@ def _(
     save_fig_btn,
     save_view_btn,
     scale_pick,
-    set_tab,
     state_name,
     static_btn,
     static_figure,
@@ -1907,7 +1925,6 @@ def _(
     subprocess,
     summ,
     t_now,
-    TABS,
     th,
     th_note,
     th_pick,
@@ -1918,6 +1935,23 @@ def _(
     x_pick,
     zoom_pick,
 ):
+
+  # each tab's contents, built the first time it is opened (tab_page, at the end) and kept until something they show
+  # changes
+  def _row(*parts):
+    # a tab's line of controls: UI elements and folds (_fold), side by side
+    return mo.Html('<div class="gkv-row">' +
+                   ''.join(_x if isinstance(_x, str) else mo.as_html(_x).text
+                           for _x in parts) + '</div>')
+
+  def _fold(label, body, about=False):
+    # a chip that opens what it holds, across the line
+    return (
+        f'<details class="gkv-fold{" gkv-about" if about else ""}"><summary class="gkv-chip">{label}</summary>'
+        f'{mo.as_html(body).text}</details>')
+
+  def _about(text):
+    return _fold('about', mo.md(f'<small>{text}</small>'), True)
 
   def _safe(build):
     # a tab that fails says why, the traceback folded away, instead of breaking the page
@@ -1954,7 +1988,7 @@ def _(
     _shown = vp.shown_curves(fig, curves_shown)
     if _shown is None:
       return mo.callout(mo.md(
-          f'Nothing to draw here: {vp.hidden_note(fig, curves_shown)} among the sidebar curves.'
+          f'Nothing to draw here: {vp.hidden_note(fig, curves_shown)} among the curves.'
       ),
                         kind='neutral')
     _name = f"{run.sim.replace(' ', '').lower()}_{run.name}_{chart}_frame{k}"
@@ -2004,18 +2038,26 @@ def _(
   ] if _over_frames is not None else []
 
   def _profiles():
-    _measured, _top, _notes = None, _fetch(), []
+    _measured, _top, _chips = None, _fetch(), [curves_pick, x_pick]
     if th is not None:  # the measured profiles: on the sidebar's experiment switch, as every curve of theirs
       _t0, _t1 = (th.frame_time(v / 1e3) for v in th_pick.value)
       _measured = (th, _t0, _t1)
-      _top += [
-          th_pick,
-          _live(vp.thomson_timeline(th, _t0, _t1, run.eq_ms / 1e3, pal=pal),
-                'thomson')
+      _chips = [
+          _fold(
+              f'measured: {_t0 * 1e3:.0f}–{_t1 * 1e3:.0f} ms',
+              mo.vstack([
+                  th_pick,
+                  _live(
+                      vp.thomson_timeline(th,
+                                          _t0,
+                                          _t1,
+                                          run.eq_ms / 1e3,
+                                          pal=pal), 'thomson')
+              ])), *_chips,
+          _about(vp.measured_note(run, fr, th, _t0, _t1))
       ]
-      _notes.append(
-          mo.md(f'<small>{vp.measured_note(run, fr, th, _t0, _t1)}</small>'))
     return mo.vstack(_top + [
+        _row(*_chips),
         _live(
             vp.profiles_figure(run,
                                fr,
@@ -2030,7 +2072,6 @@ def _(
                                ions_solid=ions_solid_pick.value),
             'midplane_profiles'),
         *_static_note,
-        *_notes,
         _live(
             vp.history_figure(run,
                               summ,
@@ -2052,6 +2093,16 @@ def _(
         mo.callout(mo.md(vp.sheath_note(run, _sh)), kind='neutral')
     ]
     return mo.vstack([
+        _row(
+            curves_pick,
+            _about(
+                'λq: the midplane width holding 63 % of the parallel heat flux reaching the target, each SOL '
+                'flux surface placed at its midplane radius (DPP 2025 definition, as on the progress posters). '
+                'Heat flux: q_par = sum over species of m (M3par + M3perp) / 2, cell average in the plate cell. '
+                'The total power to each target: the Balance & power tab.' +
+                (' Where a leg\'s SOL never reaches Z = 0, its surfaces sit at their distance along the plate from '
+                 'its inner corner (no λq there).' if vp.
+                 targets_along(run, blocks) else ''))),
         _live(
             vp.targets_figure(run,
                               fr,
@@ -2062,20 +2113,17 @@ def _(
                               blocks=blocks,
                               static=_over_frames), 'targets'),
         *_static_note,
-        mo.
-        md('<small>λq: the midplane width holding 63 % of the parallel heat flux reaching the target, each SOL '
-           'flux surface placed at its midplane radius (DPP 2025 definition, as on the progress posters). '
-           'Heat flux: q_par = sum over species of m (M3par + M3perp) / 2, cell average in the plate cell. '
-           'The total power to each target: the Balance & power tab.' +
-           (' Where a leg\'s SOL never reaches Z = 0, its surfaces sit at their distance along the plate from '
-            'its inner corner (no λq there).' if vp.
-            targets_along(run, blocks) else '') + '</small>'),
         mo.md('#### The sheath entrance'),
         *_sheath,
     ])
 
   def _traces():
     return mo.vstack([
+        _row(
+            curves_pick,
+            _about(
+                'Region changes, relative to the first frame: the density\'s volume mean over the region, and the '
+                'temperature\'s mean over its particles.')),
         _live(
             vp.timetraces_figure(run,
                                  summ,
@@ -2086,9 +2134,6 @@ def _(
                                  pal=pal,
                                  cmp=cmp,
                                  blocks=blocks), 'time_traces'),
-        mo.
-        md('<small>Region changes, relative to the first frame: the density\'s volume mean over the region, and the '
-           'temperature\'s mean over its particles.</small>'),
         mo.md('#### What sets the time step'),
         *([
             _live(vp.dtlimits_figure(run, dtlim, dt_hist, t_now, pal=pal),
@@ -2133,13 +2178,13 @@ def _(
       return mo.vstack(_box() + [
           mo.callout(mo.md(
               'Click a cell in the movie (poloidal plane, strips or the space-time strip), or '
-              'type block,i,j in the sidebar; Ctrl-click (⌘-click) another to compare them. A box of cells: '
+              'type block,i,j in the settings; Ctrl-click (⌘-click) another to compare them. A box of cells: '
               'Alt-drag from a cell to another, Alt-click a cell for its whole ψ line (Alt-Shift-click: its θ '
-              'line), or type it in the sidebar; with Ctrl (⌘) as well, one more box to compare.'
+              'line), or type it in the settings; with Ctrl (⌘) as well, one more box to compare.'
           ),
                      kind='neutral')
       ])
-    return mo.vstack(_box() + [
+    return mo.vstack([_row(curves_pick)] + _box() + [
         mo.md(vp.probe_note(run, _cs, cmp, pal)),
         _live(vp.probe_figure(run, summ, _cs, t_now, pal=pal, cmp=cmp), 'probe')
     ])
@@ -2169,6 +2214,7 @@ def _(
     _share = sum(v['power'][-1] for v in _B['targets'].values()
                  ) / _B['E']['out'][_i] * 100 if _i >= 0 else vp.np.nan
     return mo.vstack([
+        _row(curves_pick),
         mo.
         md('#### Conservation: the particle and energy budgets over each interval between frames'
            ),
@@ -2263,15 +2309,15 @@ def _(
             selection=None,
             page_size=max(len(_set_rows), 1),
             show_column_summaries=False,
-            # widths that fit the panel, the text wrapping in them: sized to their content, the last two
-            # columns ran off its edge (1335 px in a 1055 px panel)
+            # widths that fit the charts' column, the text wrapping in them: sized to their content, the last
+            # two ran off its edge
             wrapped_columns=['section', 'value', 'default', 'meaning', 'note'],
-            column_widths=dict(section=140,
-                               option=130,
-                               value=170,
-                               default=120,
-                               meaning=320,
-                               note=100)) if _set_rows else mo.
+            column_widths=dict(section=95,
+                               option=120,
+                               value=125,
+                               default=95,
+                               meaning=230,
+                               note=95)) if _set_rows else mo.
         md('_No options recorded (no options_used.txt or command file)._'))
     _paths = [
         dict(option=k, path=v, exists='yes' if os.path.exists(v) else 'no')
@@ -2294,7 +2340,7 @@ def _(
               show_column_summaries=False,
               wrapped_columns=['this_run', 'overlay', 'set_by'],
               column_widths=dict(
-                  compare=80, option=150, this_run=280, overlay=280, set_by=160
+                  compare=75, option=130, this_run=200, overlay=200, set_by=120
               ),
               style_cell=vp.compare_style(pal)) if _side else mo.
           md('_Neither run records an option._'))
@@ -2346,6 +2392,7 @@ def _(
     _D = gv.diffusivity(run)
     _Db = gv.diffusivity(cmp.run) if cmp is not None else None
     _items = [
+        _row(curves_pick, x_pick),
         mo.
         md(f'**{run.name}:** {"D from " if _D["kind"] == "file" else "a uniform D, from " if _D["kind"] else ""}'
            f'{_D["source"]}.')
@@ -2513,42 +2560,45 @@ def _(
       _items.append(mo.accordion(_logs))
     return mo.vstack(_items)
 
-  _export = mo.vstack([
-      mo.md('#### The view'),
-      view_cmd,
-      mo.hstack([state_name, save_view_btn], align='end', justify='start'),
-      view_msg,
-      mo.
-      md('#### The figure, the grid and a movie, laid out for the page or a slide'
-         ),
-      export_size,
-      mo.
-      md('_A slide: 16:9, text 16 pt or more and lines 2 pt or more at the size given (full width 12 in, half '
-         'width 6.2 in: the figure\'s poloidal plane alone, the grid\'s plane and its key); PNG at 300 dpi; an '
-         'SVG names the theme\'s fonts. The charts of the other tabs: the two slide buttons in each chart\'s '
-         'toolbar (top right)._'),
-      mo.md(
-          '#### The figure (the Static figure tab\'s map of the shown frame)'),
-      mo.hstack([fig_name, fig_fmt, save_fig_btn], align='end',
-                justify='start'),
-      fig_msg,
-      fig_download,
-      mo.md(
-          "#### The grid (the run's cells, each block in its region's colour)"),
-      grid_export,
-      mo.
-      md('#### The static picture (the shown quantity at the outboard midplane over the sidebar\'s movie '
-         'frames, coloured by time; the sidebar\'s static switch)'
-         if static_pick.value else
-         '#### A movie (the map over the sidebar\'s movie frames, one colour scale)'
-         ),
-      mo.hstack([movie_name, static_btn] if static_pick.value else
-                [movie_name, movie_fps, make_movie_btn],
-                align='end',
-                justify='start'),
-      movie_msg,
-  ],
-                      gap=0.6)
+  _export = lambda: mo.vstack(
+      [  # noqa: E731
+          mo.md('#### The view'),
+          view_cmd,
+          mo.hstack([state_name, save_view_btn], align='end', justify='start'),
+          view_msg,
+          mo.
+          md('#### The figure, the grid and a movie, laid out for the page or a slide'
+             ),
+          export_size,
+          mo.
+          md('_A slide: 16:9, text 16 pt or more and lines 2 pt or more at the size given (full width 12 in, half '
+             'width 6.2 in: the figure\'s poloidal plane alone, the grid\'s plane and its key); PNG at 300 dpi; an '
+             'SVG names the theme\'s fonts. The charts of the other tabs: the two slide buttons in each chart\'s '
+             'toolbar (top right)._'),
+          mo.
+          md('#### The figure (the Static figure tab\'s map of the shown frame)'
+             ),
+          mo.hstack(
+              [fig_name, fig_fmt, save_fig_btn], align='end', justify='start'),
+          fig_msg,
+          fig_download,
+          mo.
+          md("#### The grid (the run's cells, each block in its region's colour)"
+             ),
+          grid_export,
+          mo.
+          md('#### The static picture (the shown quantity at the outboard midplane over the settings\' movie '
+             'frames, coloured by time; the toolbar\'s static switch)'
+             if static_pick.value else
+             '#### A movie (the map over the settings\' movie frames, one colour scale)'
+             ),
+          mo.hstack([movie_name, static_btn] if static_pick.value else
+                    [movie_name, movie_fps, make_movie_btn],
+                    align='end',
+                    justify='start'),
+          movie_msg,
+      ],
+      gap=0.6)
   _tabs = {
       'Midplane profiles': _profiles,
       'Targets': _targets,
@@ -2563,29 +2613,21 @@ def _(
       'Run': _run
   }
 
-  def _open(name):
-    prefs['tab'] = name
-    set_tab(name)
+  _pages = {}
 
-  # bound to a name: marimo keeps UI elements by weak reference, and an unnamed one is gone when the cell ends, its
-  # clicks never reaching _open (the page then fell back to the first tab whenever this cell re-ran)
-  tabs_ui = mo.ui.tabs(
-      {
-          name: (_safe(_tabs[name]) if callable(_tabs[name]) else _tabs[name])
-          for name in TABS
-      },
-      value=prefs['tab'],
-      lazy=True,
-      on_change=_open)
-  mo.vstack([
-      mo.
-      md('<small>Click a curve in any chart, a cell or a profile in the movie, or a map figure: the equivalent '
-         'pgkyl command (postgkyl\'s command line, the files this viewer read), ready to paste.</small>'
-         ),
-      tabs_ui,
-  ],
-            gap=0.3)
-  return (tabs_ui, )
+  def tab_page(name):
+    """The contents of the tab of that name."""
+    if name not in _pages:
+      _pages[name] = _safe(_tabs[name])()
+    return _pages[name]
+
+  return (tab_page, )
+
+
+@app.cell
+def at_charts(open_tab, tab_page):
+  tab_page(open_tab)
+  return
 
 
 if __name__ == "__main__":

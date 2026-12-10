@@ -3,14 +3,14 @@
 # environment here (.venv, from requirements.lock.txt); its settings (viewer.json: copy viewer.example.json; flux.env)
 # and everything it writes (runs/) are here too, all ignored by git.
 #   ./view.sh [run|edit] [--KEY VALUE ...]
-#   ./view.sh                                    app view (controls in the sidebar, code hidden)
+#   ./view.sh                                    app view (code hidden)
 #   ./view.sh edit                               notebook view (every cell visible and editable)
 #   ./view.sh --shot 203899 --frame 30 --qty T_elc        open on a shot, a frame and a quantity
 #   ./view.sh --sim 'Sim 1' --run prod_D1_coll --frames 0:60 --probe 10,0,15 --tab Probe
 #   ./view.sh --state runs/states/my_view.json   a view saved from the page (Save & export)
 #   ./view.sh --path DIR --blocks 1-3 --cmp 'Sim 1/prod_coll'   any run directory, some blocks, another run over it
 #                                                (or a directory of runs, or a simulation's with runs/ in it; the
-#                                                sidebar's directory field changes it)
+#                                                settings' directory field changes it)
 #   gk-viewer --path DIR                         the same from anywhere: gk-viewer is a link to this file, e.g.
 #                                                ln -s "$PWD/view.sh" ~/.local/bin/gk-viewer
 #   ./view.sh --flux                             log in to PPPL Flux first (password + Duo): Fetch from Flux works

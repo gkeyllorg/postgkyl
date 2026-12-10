@@ -700,7 +700,7 @@ def _page(theme):
 # starts from these, so a heading property of another theme's sheet cannot outlive it under the same rule.
 HEADING_RESET = 'color: inherit; background: none; padding: 0; border-radius: 0; text-transform: none;'
 
-# The Gkeyll logo at the top of the sidebar (gk_viewer.py), black on a light page and white on a dark one
+# The Gkeyll logo in the header (gk_viewer.py), black on a light page and white on a dark one
 LOGO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logo')
 
 
@@ -726,15 +726,15 @@ def logo(colour):
 
 
 def cluster_badge(cluster):
-  """The page's top-right badge (gk_viewer.py's header) naming the cluster the viewer serves from
-  (gkview.Cluster): its logo when it has one, else its name as text; the host under it."""
+  """The header's badge at its right end (gk_viewer.py) naming the cluster the viewer serves from (gkview.Cluster): its
+  logo when it has one, else its name as text; the host on hover."""
   name, host = html.escape(cluster.name), html.escape(cluster.host)
   mark = (
       f'<img class="gkv-cluster-logo" src="{image_uri(cluster.logo)}" alt="{name}">'
       if cluster.logo else f'<span class="gkv-cluster-name">{name}</span>')
   return (
-      f'<div class="gkv-cluster" title="This viewer serves from {host} ({name})">{mark}'
-      f'<span class="gkv-cluster-host">{host}</span></div>')
+      f'<div class="gkv-cluster" title="This viewer serves from {host} ({name})">{mark}</div>'
+  )
 
 
 def help_icon(tip):
@@ -747,10 +747,117 @@ def help_icon(tip):
       'text-decoration: none">?</span>')
 
 
+# The page's layout (gk_viewer.py's cells named at_..., told apart by marimo's data-cell-name; .published: the app, not
+# the notebook view): the header's line, a line of controls, then the movie beside the charts, the movie's play bar along
+# the window's bottom (movie_widget.Movie) and the settings a drawer at the left. Where the window is ONE_SCREEN or
+# larger, all of it is in view at once (--gkv-one: 1, which the movie and the charts read: they size themselves to
+# their columns, and the charts' column scrolls on its own); under that, one above the other, the page scrolling. A cell
+# with no name draws nothing but its progress bars and errors: a row of its own over the movie.
+ONE_SCREEN = (
+    1180, 680
+)  # px, the window's least width and height: what the movie's panels take at their smallest
+_AT = '.marimo-cell.published[data-cell-name'
+LAYOUT_CSS = f"""
+:root {{ --gkv-bar: 52px; --gkv-edge: 16px; --gkv-strip: color-mix(in srgb, var(--foreground) 5%, var(--background)); }}
+#App:has({_AT}=at_header]) {{ padding: 0; }}
+#App:has({_AT}=at_header]) > div, #App > div > div:has({_AT}=at_header]) {{ padding: 0; margin: 0; max-width: none; }}
+#App > div:has({_AT}=at_header]) {{ padding: 0 var(--gkv-edge) calc(var(--gkv-bar) + 12px) !important; }}
+div:has(> {_AT}=at_header]) {{ isolation: isolate; }}
+{_AT}^=at_] {{ width: auto; margin: 0; border-radius: 0; }}
+{_AT}^=at_] .output-area {{ overflow: visible; max-height: none; padding: 0; margin: 0; }}
+{_AT}^=at_] .output-area > .output {{ margin: 0; }}
+{_AT}^=at_note_] .output-area > .output {{ margin: 8px 0 0; }}
+{_AT}^=at_shell] {{ position: absolute; width: 0; height: 0; overflow: hidden; }}
+{_AT}=at_header] {{ order: -3; position: sticky; top: 0; z-index: 50 !important; min-width: 0; box-sizing: border-box;
+  margin: 0 calc(-1 * var(--gkv-edge)); padding: 0 62px 0 var(--gkv-edge); background: var(--background);
+  border-bottom: 1px solid var(--border); }}
+{_AT}=at_tools] {{ order: -2; margin: 0 calc(-1 * var(--gkv-edge)); padding: 5px var(--gkv-edge); background: var(--gkv-strip) !important;
+  border-bottom: 1px solid var(--border); min-width: 0; }}
+{_AT}=at_tabs] {{ margin-top: 8px; z-index: 45 !important; min-width: 0; }}
+{_AT}=at_charts] {{ min-width: 0; padding-top: 6px; }}
+{_AT}=at_charts] .markdown.prose {{ font-size: 14px; line-height: 1.5; }}
+{_AT}=at_settings] {{ position: fixed; z-index: 60 !important; left: 0; top: 48px; bottom: var(--gkv-bar); width: 22rem;
+  max-width: 92vw; box-sizing: border-box; overflow: hidden auto; padding: 0 16px 16px; background: var(--background);
+  border-right: 1px solid var(--border); box-shadow: 4px 0 18px rgba(0, 0, 0, 0.15); visibility: hidden;
+  transform: translateX(-104%); transition: transform 0.16s, visibility 0.16s; }}
+:root[data-gkv-settings=open] {_AT}=at_settings] {{ visibility: visible; transform: none; }}
+@media screen and (min-width: {ONE_SCREEN[0]}px) and (min-height: {ONE_SCREEN[1]}px) {{
+  :root {{ --gkv-one: 1; }}
+  #App > div:has({_AT}=at_header]) {{ padding-bottom: 0 !important; }}
+  div:has(> {_AT}=at_header]) {{ display: grid; height: calc(100vh - var(--gkv-bar)); column-gap: 18px;
+    grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);
+    grid-template-rows: auto auto auto auto auto auto minmax(0, 1fr); }}
+  .marimo-cell.published {{ grid-column: 1 / -1; grid-row: 5; min-width: 0; }}
+  {_AT}=at_header] {{ grid-row: 1; }}
+  {_AT}=at_tools] {{ grid-row: 2; }}
+  {_AT}=at_note_sims] {{ grid-row: 3; }}
+  {_AT}=at_note_boot] {{ grid-row: 4; }}
+  {_AT}=at_movie] {{ grid-column: 1; grid-row: 6 / span 2; min-height: 0; padding-top: 8px; overflow: hidden auto; }}
+  {_AT}=at_tabs] {{ grid-column: 2; grid-row: 6; }}
+  {_AT}=at_charts] {{ grid-column: 2; grid-row: 7; min-height: 0; overflow: hidden auto; padding-right: 4px; }}
+}}
+/* marimo's own menu, in the header's line; none of its outline of the page's headings (ticks at the right edge) */
+[data-testid=notebook-actions-dropdown] {{ margin: 9px 16px; }}
+#App [class*='top-[25vh]'] {{ display: none; }}
+/* the controls, smaller than marimo's (in their shadow roots too, which take this sheet from runs/viewer.css) */
+.mo-label :is(label, .markdown) {{ font-size: 13px; }}
+.mo-label {{ white-space: var(--gkv-label, normal); }}
+.mo-label select, .mo-label [data-slot=select-root] > button {{ margin-bottom: 0; font-size: 13px; }}
+.mo-label select {{ field-sizing: content; max-width: var(--gkv-select, 100%); }}
+.mo-label [data-slot=select-root] > button {{ max-width: var(--gkv-multi, 100%); }}
+.mo-label button[role=switch] {{ zoom: 0.75; }}
+[data-testid=marimo-plugin-button], [data-testid=marimo-plugin-button] .markdown {{ font-size: 13px; }}
+{_AT}=at_tools], {_AT}=at_charts] {{ --gkv-select: 13rem; --gkv-multi: 8rem; --gkv-label: nowrap; }}
+/* a table's wrapped columns as narrow as they are asked to be (marimo: 200 px or more, cut off) */
+td [class*='min-w-[200px]'] {{ min-width: 0; overflow-wrap: anywhere; }}
+/* the header's line */
+.gkv-head {{ display: flex; align-items: center; gap: 14px; height: 48px; white-space: nowrap; font-size: 13px;
+  color: var(--muted-foreground); }}
+.gkv-head b {{ font-size: 15px; color: var(--foreground); }}
+.gkv-head .gkv-grow {{ flex: 1 1 0; }}
+.gkv-btn {{ display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px;
+  padding: 4px 10px; background: var(--background); color: var(--foreground); cursor: pointer; font-size: 13px;
+  line-height: 1.4; list-style: none; white-space: nowrap; }}
+.gkv-btn:hover, details[open] > .gkv-btn {{ background: var(--muted); }}
+.gkv-btn::-webkit-details-marker, .gkv-chip::-webkit-details-marker {{ display: none; }}
+.gkv-btn[data-said]::after {{ content: ': ' attr(data-said); }}
+.gkv-name {{ flex: 0 1 auto; min-width: 7rem; overflow: hidden; text-overflow: ellipsis; padding: 3px 0; border: 0;
+  background: none; cursor: pointer; font-size: 16px; font-weight: 700; color: var(--foreground); }}
+.gkv-warn {{ border: 1px solid #e8b4b0; background: #fdf3f2; color: #b3261e; border-radius: 999px; padding: 3px 11px;
+  font-weight: 700; }}
+body.dark .gkv-warn {{ border-color: #7d3a35; background: #3a1f1d; color: #ffb4ab; }}
+.gkv-pop {{ position: relative; }}
+.gkv-panel {{ position: absolute; top: calc(100% + 8px); left: 0; z-index: 61; width: min(44rem, 80vw); max-height: 70vh;
+  overflow-y: auto; white-space: normal; box-sizing: border-box; padding: 12px 16px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--background); color: var(--foreground); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); }}
+.gkv-pop.gkv-right .gkv-panel {{ left: auto; right: 0; width: min(30rem, 80vw); }}
+.gkv-panel .markdown {{ font-size: 13px; line-height: 1.5; }}
+.gkv-panel .markdown :is(p, small) {{ font-size: inherit; margin: 4px 0; }}
+.gkv-panel table {{ border-collapse: collapse; margin: 8px 0; }}
+.gkv-panel :is(td, th) {{ text-align: left; padding: 3px 24px 3px 0; font-weight: 400; border: 0; }}
+.gkv-panel th {{ color: var(--muted-foreground); }}
+.gkv-panel code {{ overflow-wrap: anywhere; }}
+@media (max-width: 1599px) {{ .gkv-head .gkv-wide {{ display: none; }} }}
+@media (max-width: 1299px) {{ .gkv-head .gkv-mid {{ display: none; }} }}
+/* the settings' sections, a tab's line of controls */
+.gkv-sec {{ border-bottom: 1px solid var(--border); padding: 10px 0; }}
+.gkv-sec > summary {{ font-weight: 700; cursor: pointer; padding: 2px 0; }}
+.gkv-sec[open] > summary {{ margin-bottom: 8px; }}
+.gkv-row {{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }}
+.gkv-chip {{ display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 3px 11px; cursor: pointer;
+  list-style: none; font-size: 13px; }}
+.gkv-chip::after {{ content: ' ▾'; color: var(--muted-foreground); }}
+.gkv-fold {{ flex: none; }}
+.gkv-fold[open] {{ flex: 1 0 100%; order: 9; }}
+.gkv-fold[open] > .gkv-chip {{ margin-bottom: 6px; background: var(--muted); }}
+.gkv-fold.gkv-about:not([open]) {{ margin-left: auto; }}
+"""
+
+
 def page_css(theme=DEFAULT_THEME):
   """CSS for the marimo page in a theme (_page): its fonts and headings, its light-mode accents, and in dark mode
-    its surfaces (body.dark is marimo's); the sidebar's title, its logo black or white by the mode (logo); the cluster badge
-    (cluster_badge). The page puts the chosen theme's into the document at run time
+    its surfaces (body.dark is marimo's); the header's logo, black or white by the mode (logo), and cluster badge
+    (cluster_badge); the page's layout (LAYOUT_CSS). The page puts the chosen theme's into the document at run time
     (gk_viewer.py); view.sh writes DEFAULT_THEME's to runs/viewer.css, the first paint, which stays in the page.
     Every theme sets every rule, and every heading rule every heading property (HEADING_RESET), so neither that
     sheet nor a theme switched from leaves anything behind."""
@@ -777,23 +884,14 @@ def page_css(theme=DEFAULT_THEME):
 }}
 :root:has(body.dark) .markdown :is(h1, h3) {{ {head(t['h_dark'])} }}
 :root:has(body.dark) .markdown h2 {{ {head(t['h2'] or t['h_dark'])} }}
-.gkv-title {{ display: flex; align-items: flex-end; gap: 0.5rem; margin: 0.2rem 0 0.5rem; }}
-.gkv-logo {{ flex: none; width: 9.5rem; aspect-ratio: {black[1]} / {black[2]};
+.gkv-logo {{ flex: none; width: 6.4rem; aspect-ratio: {black[1]} / {black[2]};
   background: url({black[0]}) left bottom / contain no-repeat; }}
 :root:has(body.dark) .gkv-logo {{ background-image: url({white[0]}); }}
-.gkv-title-text {{ font-family: {t['head']}; font-size: 1.75rem; font-weight: 700; line-height: 1;
-  white-space: nowrap; margin-bottom: 0.55rem; color: var(--foreground); }}
-.gkv-head {{ display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1.5rem; align-items: start; }}
-.gkv-head > .markdown > *, .gkv-head > :not(.gkv-cluster) {{ grid-column: 1; }}
-.gkv-cluster {{ grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end;
-  gap: 0.2rem; margin-top: 0.4rem; color: var(--foreground); }}
-.gkv-cluster-logo {{ display: block; height: 2.75rem; width: auto; }}
-.gkv-cluster-name {{ font-family: {t['head']}; font-size: 1.35rem; font-weight: 700; line-height: 1; white-space: nowrap;
-  padding: 0.35rem 0.65rem; border: 2px solid currentColor; border-radius: 0.45rem; }}
-.gkv-cluster-host {{ font-size: 0.75rem; opacity: 0.7; white-space: nowrap; }}
-[role=tablist][role=tablist] {{ flex-wrap: wrap; max-height: none; }}
-[role=tablist] > [role=tab][role=tab] {{ padding-inline: 0.5rem; }}
-"""
+.gkv-cluster {{ flex: none; display: flex; align-items: center; color: var(--foreground); }}
+.gkv-cluster-logo {{ display: block; height: 2rem; width: auto; }}
+.gkv-cluster-name {{ font-family: {t['head']}; font-size: 0.95rem; font-weight: 700; line-height: 1; white-space: nowrap;
+  padding: 0.28rem 0.5rem; border: 2px solid currentColor; border-radius: 0.4rem; }}
+{LAYOUT_CSS}"""
 
 
 def species_colour(pal, s):
@@ -864,6 +962,16 @@ def time_unit(t):
   """(scale, label) of the time axes over the times t (a run's last time, or all of them): us for runs shorter than
   1 ms (and for no time at all)."""
   return (1e6, 'µs') if np.max(t, initial=0.0) < 1e-3 else (1e3, 'ms')
+
+
+def small_time(t):
+  """A time t (s) far under a run's, in words, e.g. a time step's '0.563 ns' ('–': none)."""
+  if not np.isfinite(t):
+    return '–'
+  for unit, label in ((1e-3, 'ms'), (1e-6, 'µs'), (1e-9, 'ns')):
+    if abs(t) >= unit:
+      break
+  return f'{t / unit:.3g} {label}'
 
 
 # ------------------------------------------------------------------------- static: every movie frame at once
@@ -1626,7 +1734,7 @@ def zoom_note(box):
   r0, r1, z0, z1 = (f'{v:.4g}'.replace('-', '−') for v in box)
   return (
       f'Zoomed as the movie\'s poloidal plane: R {r0} to {r1} m, Z {z0} to {z1} m (a double-click on the plane, '
-      'or its reset zoom button: the view chosen in the sidebar).')
+      'or its reset zoom button: the view chosen in the toolbar).')
 
 
 def map_figure(run,
@@ -2067,7 +2175,8 @@ def value_scale(V, label, log=False):
 SUBTITLE = 13  # subplot titles (make_subplots' 16 overran narrow columns)
 COLUMN_TITLE = 'column title'  # the name of a title that heads a column (the profiles' sides), not its top panel
 LEGEND_GAP = 28  # px from the legend's lowest row to the plots' top: clear of the subplot titles (13 px, 1.3 lines)
-END_LABEL_COLUMN = 310  # px of plot per column of the time traces on a ~760 px wide chart (sizes the end labels' room)
+END_LABEL_COLUMN = 240  # px of plot per column of the time traces on a ~650 px wide chart (sizes the end labels' room)
+END_LABEL_STEP = 0.13  # of the curves' span: the least between two end labels (14 px of a row drawn ~110 px tall)
 _FT = {}
 # each open page runs the notebook in a thread of its own, and a font is not safe to use in two at once (2026-12-10:
 # a page loaded while another still drew crashed the server)
@@ -2202,7 +2311,7 @@ def _layout(fig, height, pal, t=60, b=50, l=60, r=20, gap=LEGEND_GAP, **kw):
                                 y=1 + gap / (height - t - b),
                                 xanchor='left',
                                 x=0,
-                                font_color=pal.ink2),
+                                font=dict(size=11, color=pal.ink2)),
                     **kw)
   # no x zero line: at distance 0 it would hide the dashed separatrix
   fig.update_xaxes(gridcolor=pal.grid,
@@ -4164,7 +4273,7 @@ def timetraces_figure(run,
   fig = subplots(rows=3,
                  cols=2,
                  vertical_spacing=0.11,
-                 horizontal_spacing=0.08,
+                 horizontal_spacing=0.11,
                  subplot_titles=[
                      'time step', 'cells with n ≤ 0',
                      'particles (relative to the first sample)',
@@ -4371,7 +4480,7 @@ def timetraces_figure(run,
       span = hi_all - lo_all or 1.0
       ends.sort()
       for a, b in zip(ends, ends[1:]):
-        b[0] = max(b[0], a[0] + 0.08 * span)
+        b[0] = max(b[0], a[0] + END_LABEL_STEP * span)
       over = ends[-1][0] - hi_all
       if over > 0:  # the stack moves down as a whole, its spacing kept
         for e in ends:
@@ -4546,7 +4655,7 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
     med, a, b = gv.dt_agreement(lim)
     fig.add_annotation(
         text=
-        f'not reproduced: the step taken is {med:.3g} of the rebuilt one ({a:.3g}–{b:.3g}); the run has a '
+        f'not reproduced: the step taken is {med:.3g} of the rebuilt one ({a:.3g}–{b:.3g}); <br>the run has a '
         'term or setting the rebuild lacks',
         x=0.5,
         y=0.98,
@@ -4934,7 +5043,7 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
   fig = subplots(rows=2,
                  cols=2,
                  vertical_spacing=0.16,
-                 horizontal_spacing=0.09,
+                 horizontal_spacing=0.12,
                  subplot_titles=[
                      f'{gv.species_tag(s)[0]} particles (whole device)'
                      for s in sp[:2]
@@ -5688,7 +5797,7 @@ def box_note(run, bts, pal=LOOKS['dark']):
       'volume mean (∫J dx) of its θ cells, along θ each θ cell the volume mean of its rows; a line one cell wide '
       'shows its cells\' own averages. Beside each average (a dot), its edge values (a line from one edge to the '
       'other): the same means of the cells\' face means, so a jump between two cells shows as a break. Values '
-      'whatever the sidebar\'s mode, at the movie\'s frames; n and φ are the cell averages the movie shows, T, '
+      'whatever the toolbar\'s mode, at the movie\'s frames; n and φ are the cell averages the movie shows, T, '
       'u<sub>∥</sub> and the Mach number postgkyl\'s (of its DG quantity: close to the movie\'s ratios of '
       'cell-averaged moments). The overlay run is not drawn here. Alt-drag on the movie: another box; Alt-click: a '
       'cell\'s ψ line, Alt-Shift-click its θ line; with Ctrl (⌘) held as well, the box is added to the ones shown '

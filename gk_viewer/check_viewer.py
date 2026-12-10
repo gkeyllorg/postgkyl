@@ -5,7 +5,7 @@
   GK_VIEWER_DATA=<data dir> <viewer venv>/bin/python check_viewer.py --browser CHROME   also the page in a browser
 (the data directory's viewer.json must offer 'Sim 1', 'Sim 2' and '2025 re-run'; the checks read those runs)
 
-1. headless: the notebook runs with every tab built (mo.ui.tabs made eager), for each simulation; a launch view
+1. headless: the notebook runs, every tab built (its tab_page), for each simulation; a launch view
    (mo.cli_args) opens where it says; one that does not fit falls back with a note per key;
 2. thomson: the reader equals the sim-init workflow's 203899 channel export (n_e and T_e); the beam flattop equals
    the scan's own loop on random traces; Sim 2's profiles carry the Thomson points on each side, n and T rows;
@@ -74,23 +74,23 @@
     directory field (part_path; --browser: a directory typed into the field opens it).
 17. (2026-11-29) discover (part_discover): viewer.json's "discover" patterns add the simulations new under them to its
     "sims" at each launch, in a stand-in base (no data needed).
-18. (2026-11-29) sidebar (part_sidebar, on this data directory's own simulations): a fresh launch on the newest run;
-    dropdowns for the choices of one of a few; the logo black on light pages and white on dark ones; --browser: the
-    run drawn over another under the run; the movie's bar floating at the bottom of the window once the page scrolls
-    past it, and back in its place.
+18. (2026-11-29; 2026-12-10: the page on one screen) screen (part_screen, on this data directory's own simulations):
+    a fresh launch on the newest run; dropdowns for the choices of one of a few; the logo black on light pages and
+    white on dark ones; --browser: the page fits the window (the movie beside the charts, the play bar along the
+    bottom, the settings a drawer, the tabs and their menus), scrolls in a narrow one.
 19. (2026-12-02) zoom (part_zoom, on this data directory's newest run with drifts): the key the kernel gives a box
     zoomed into is each view's own for its box; --browser: drag a box on the poloidal plane, Shift-drag, click,
     double-click and the reset button with real mouse events; the zoom kept by a new movie, dropped by another view.
 20. (2026-12-04) labels: the map figures for a slide and in a box too; every chart's panels, alone and in pairs, titled
     as the chart shows them. zoom: a map drawn in a box (the exports follow the page's zoom), its arrows' label and
     key clear of other text; --browser: the kernel draws the zoom (the static figure's note), each view keeps its own.
-    sidebar: the bar whole in every frame the compositor paints as the wheel scrolls past it (a screencast). charts
+    charts
     (--browser): a chart's zoom kept by the next chart, set aside while its axis is titled otherwise, drawn by the
     downloads, reset by a double-click; every tab's charts and their downloads clear of text overlaps at 1680 and
     1280 px windows.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, sidebar, drifts, zoom, charts,
-browser, layout, liveplot, picks).
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, screen, drifts, zoom, box,
+compare, outliers, charts, browser, layout, liveplot, picks).
 Exit status: the number of failures.
 """
 import argparse
@@ -131,30 +131,23 @@ def headless(cli, texts=None):
   tab's HTML."""
   import marimo as mo
   from marimo._runtime.params import CLIArgs
-  saved = mo.cli_args, mo.ui.tabs
+  saved = mo.cli_args
+  mo.cli_args = lambda: CLIArgs(cli)
   built = {}
-
-  def eager(tabs, value=None, lazy=False, **kw):
-    out = {}
-    for name, f in tabs.items():
-      r = f() if callable(f) else f
-      txt = str(getattr(r, 'text', ''))
-      built[name] = 'failed' if ('traceback' in txt
-                                 and 'callout' in txt) else 'ok'
-      if texts is not None:
-        texts[name] = txt
-      out[name] = r
-    return saved[1](out, value=value, **kw)
-
-  mo.cli_args, mo.ui.tabs = (lambda: CLIArgs(cli)), eager
   try:
     spec = importlib.util.spec_from_file_location(
         'gk_viewer', os.path.join(HERE, 'gk_viewer.py'))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     _, defs = m.app.run()
+    for name in defs['TABS']:
+      txt = str(getattr(defs['tab_page'](name), 'text', ''))
+      built[name] = 'failed' if ('traceback' in txt
+                                 and 'callout' in txt) else 'ok'
+      if texts is not None:
+        texts[name] = txt
   finally:
-    mo.cli_args, mo.ui.tabs = saved
+    mo.cli_args = saved
   return defs, built
 
 
@@ -1562,7 +1555,7 @@ def part_devices(chrome=None, shots=None):
   # a fresh launch after a session that ended dark, on another simulation, in a theme asked for
   headless({'sim': 'TCV', 'dark': 'true', 'theme': 'STEP'})
   d, _ = headless({})
-  # the simulation whose newest run began last (part_sidebar), in its device's theme
+  # the simulation whose newest run began last (part_screen), in its device's theme
   newest = {lab: gv.newest_run(gv.runs_root(sd))[1] for lab, sd, *_ in gv.SIMS}
   first = max(newest, key=newest.get)
   theme = vp.device_theme(gv.sim_settings(first).device, gv.DEVICE)
@@ -1648,10 +1641,10 @@ THEME_STATE = (
     "primary: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(), "
     "search: decodeURIComponent(location.search.replace(/\\+/g, ' ')).replace(/ /g, '+') }; })"
 )
-# the run's title (the page's first level-2 heading): its text colour and what it sits on, the stops of its own
+# the run's title (the header's, .gkv-name): its text colour and what it sits on, the stops of its own
 # background image (a theme's title bar) or the first background colour up its ancestors ('r,g,b' each)
 HEADING_STATE = (
-    "(() => { const h = __deep('.markdown h2')[0]; if (!h) return null; const cs = getComputedStyle(h); "
+    "(() => { const h = __deep('.gkv-name')[0]; if (!h) return null; const cs = getComputedStyle(h); "
     "let bg = cs.backgroundImage.match(/rgba?\\([^)]*\\)/g) || []; "
     "for (let e = h; !bg.length && e; e = e.parentElement || (e.getRootNode() || {}).host) { "
     "const b = getComputedStyle(e).backgroundColor; if (!/^(transparent|rgba\\(0, 0, 0, 0\\))$/.test(b)) bg = [b]; } "
@@ -1682,7 +1675,7 @@ def contrast(a, b):
 
 async def _drive_devices(url, dbg, shots):
   """The page fresh (no launch key); on TCV by its address; ASDEX Upgrade chosen in the theme dropdown; the simulation
-  changed to STEP in the sidebar's list; reloaded: {step: THEME_STATE}; screenshots in shots."""
+  changed to STEP in the settings' list; reloaded: {step: THEME_STATE}; screenshots in shots."""
   from urllib.parse import urlencode
   import viewer_plots as vp
   state = THEME_STATE + f'({json.dumps(list(vp.THEME_LOOKS))})'
@@ -1697,7 +1690,7 @@ async def _drive_devices(url, dbg, shots):
     return await c.js(state)
 
   async def shot(name):
-    """A screenshot once the movie has drawn (the page's main column comes after the sidebar)."""
+    """A screenshot once the movie has drawn."""
     if shots:
       await c.until(
           "(e => e && +(e.dataset.draws || 0) > 0)(__deep('.gkv-movie')[0])",
@@ -1724,7 +1717,8 @@ async def _drive_devices(url, dbg, shots):
     out['chosen'] = await settle(
         "s.style === 'ASDEX Upgrade' && s.search.includes('theme=')")
     await shot('chosen')
-    # the sidebar's simulation list (a searchable dropdown): opened, 'STEP' typed, its option taken
+    # the settings' simulation list (a searchable dropdown): opened, its option 'STEP' taken
+    await c.settings()
     combo = (
         "(d => d && d.querySelector('button'))(__deep('[data-testid=marimo-plugin-searchable-dropdown]')"
         ".find(e => / · TCV$/.test((e.textContent || '').trim())))")
@@ -1735,6 +1729,7 @@ async def _drive_devices(url, dbg, shots):
     )
     await c.until(f'!!({option})', 20)
     await c.press(option)
+    await c.settings(False)
     out['moved'] = await settle("s.search.includes('sim=STEP')", 180)
     await c.call('Page.reload')
     await asyncio.sleep(3)
@@ -3200,10 +3195,9 @@ def part_blank(chrome=None, shots=None):
     vp.plt.close(fig)
     check(
         data['frames'] == [] and data['ncell'] == 0 and data['strips'] == []
-        and data['boxes'] == {'whole domain': None}
-        and [len(s['x']) for s in data['prof']['sides']] == [0, 0]
-        and meshes == 0 and 'poloidal plane' in labels and 'R (m)' in labels,
-        f'the empty run\'s movie: no frame, no cell, no strip, no view to frame, both midplanes empty; its map: '
+        and data['boxes'] == {'whole domain': None} and meshes == 0
+        and 'poloidal plane' in labels and 'R (m)' in labels,
+        f'the empty run\'s movie: no frame, no cell, no strip, no view to frame; its map: '
         f'{meshes} meshes, the axes {[x for x in labels if x]}')
     part_schema(tmp)
     if chrome is None:
@@ -3234,7 +3228,7 @@ def part_blank(chrome=None, shots=None):
       check(
           st['note'] and st['movie']
           and st['movie']['time'] == 'no frames (no run)'
-          and st['movie']['canvases'] == 4 and st['movie']['idle']
+          and st['movie']['canvases'] == 3 and st['movie']['idle']
           and all(len(charts.get(t, [])) == n
                   for t, n in want.items()) and not not_blank
           and st['tabs']['Static figure']['images'] >= 1 and not st['errors'],
@@ -3249,9 +3243,7 @@ async def _drive_blank(url, dbg, tabs, want, shots):
   """The blank page: the note at the top, the movie, each tab opened (want: tab -> the charts it should draw, waited
   for; each chart scrolled into view and drawn: its title, axis titles, legend, drawn lines and images), the page's
   error text; screenshots (dark, then light) in shots."""
-  panel = (
-      "__deep('[role=tabpanel]').filter(p => p.getAttribute('data-state') === 'active' && "
-      "p.getBoundingClientRect().height > 0)")
+  panel = f'[{CHARTS}]'
   inside = (
       "(root, s) => { const o = []; const w = r => { r.querySelectorAll(s).forEach(e => o.push(e)); "
       "r.querySelectorAll('*').forEach(e => { if (e.shadowRoot) w(e.shadowRoot); }); }; w(root); return o; }"
@@ -3276,9 +3268,9 @@ async def _drive_blank(url, dbg, tabs, want, shots):
       os.makedirs(shots, exist_ok=True)
       await c.shot(os.path.join(shots, 'blank_dark_top.png'))
     for name in tabs:
-      await c.press(f"__tab({json.dumps(name)})")
+      await c.tab(name)
       await asyncio.sleep(2)
-      # the panel scrolled to (its outputs mount as they come into view) until the charts it should draw are there
+      # the panel scrolled to until the charts it should draw are there
       count = (
           f"(p => {{ if (!p) return 0; p.scrollIntoView({{block: 'end'}}); "
           f"return ({inside})(p, '.gkv-live').length; }})(({panel})[0])")
@@ -3317,7 +3309,7 @@ async def _drive_blank(url, dbg, tabs, want, shots):
       await c.until("!document.body.classList.contains('dark')", 15)
       await asyncio.sleep(3)
       await c.shot(os.path.join(shots, 'blank_light_top.png'))
-      await c.press("__tab('Midplane profiles')")
+      await c.tab('Midplane profiles')
       await asyncio.sleep(2)
       await c.until(
           f"(p => p && ({inside})(p, '.gkv-live').length >= 2)(({panel})[0])",
@@ -3465,12 +3457,14 @@ def part_schema(tmp):
   )
 
 
+# the charts' column of the page (gk_viewer.py's cell at_charts)
+CHARTS = "document.querySelector('.marimo-cell[data-cell-name=at_charts]')"
 # a marimo multiselect (its text holds the given label): its trigger, and one of its options once it is open
 DROPDOWN_TRIGGER = (
     "(m => m && (m.shadowRoot || m).querySelector('[role=combobox], button'))(__deep('marimo-multiselect').find(e => "
     "((e.shadowRoot || e).textContent || '').includes(%s)))")
 DROPDOWN_OPTION = "__deep('[role=option]').find(o => (o.textContent || '').trim() === %s)"
-LAYERS_DROPDOWN = 'drawn on the poloidal plane'  # the sidebar's choices of what the poloidal plane draws (11-19)
+LAYERS_DROPDOWN = 'drawn on it'  # the settings' choices of what the poloidal plane draws (11-19)
 
 # ----------------------------------------------------------------------------------------- the curves shown (11-17)
 MEASURED_GROUPS = {'thomson', 'chers',
@@ -3592,7 +3586,7 @@ KEPT_CHARTS = (
     'history', 'thomson'
 )  # the midplane over time (a map of one quantity), the shot's timeline
 CURVE_LABELS = ['Electrons', 'Ions', 'Simulation', 'Experiment']
-CURVES_DROPDOWN = 'curves on the line charts'  # the sidebar's dropdown of them (CDP.choose)
+CURVES_DROPDOWN = 'curves'  # the charts' dropdown of them (CDP.choose)
 CURVES_TRIGGER = DROPDOWN_TRIGGER % json.dumps(CURVES_DROPDOWN)
 # the four curves choices' states as the page's address carries them (the view writes each key)
 CURVE_STATES = ("(q => " + json.dumps([k.lower() for k in CURVE_LABELS]) +
@@ -3617,9 +3611,6 @@ async def _drive_species(url, dbg, shots):
     await asyncio.sleep(3)
     await c.js(DEEP)
     await c.until("__deep('[role=tablist]').length > 0", 180)
-    await c.js(
-        "(__deep('[role=tablist]')[0] || document.body).scrollIntoView({block: 'start'})"
-    )
     return await c.until(PROFILES_READ, 180)
 
   states = CURVE_STATES
@@ -3803,7 +3794,7 @@ def part_species(chrome=None, shots=None):
           'probe': '6,200,7',
           'simulation': 'false'
       }, texts=texts)
-  note = 'Nothing to draw here: simulation not chosen among the sidebar curves.'
+  note = 'Nothing to draw here: simulation not chosen among the curves.'
   count = {t: texts[t].count(note) for t in texts if note in texts[t]}
   check(
       count == {
@@ -3923,7 +3914,7 @@ async def _drive_path(url, dbg, other):
   address then (written by the view's cell, which runs after the new run's: waited for)."""
   from urllib.parse import urlencode
   out = {}
-  head = "(h => h ? h.textContent : null)(__deep('.markdown h2')[0])"
+  head = "(h => h ? h.textContent : null)(__deep('.gkv-name')[0])"
   async with opened(url, dbg) as c:
     await asyncio.sleep(3)
     await c.js(DEEP)
@@ -4077,56 +4068,37 @@ def part_discover():
     check(refused, 'a "discover" that is no list of patterns is refused')
 
 
-# ------------------------------------------------------------------ the sidebar, the title, the floating bar (11-29)
-# the movie's bar: whether it floats, where it is, where its place in the movie is, the frames drawn; and a scroll of
-# the page's own scroller (marimo's #App)
-# (floating: not at its place, the bar's slot; 12-04: the compositor moves it, a scroll-driven animation, no class)
-BAR_STATE = (
-    "(e => { const r = e.querySelector('.bar').getBoundingClientRect(), s = e.querySelector('.bar-slot')"
-    ".getBoundingClientRect(); return {floating: Math.abs(r.top - s.top) > 1 || Math.abs(r.left - s.left) > 1, "
-    "top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: innerHeight, slot: s.top, draws: "
-    "+(e.dataset.draws || 0)}; })(__deep('.gkv-movie')[0])")
-# what the page draws at the centre of the bar's play button (an element of the bar: the bar on top), the marimo
-# cell under it there (another than the movie's: the bar floats over it), and the cells under the pointer ([x, y])
-# and holding the movie
+# ---------------------------------------------------------------------------------- the page on one screen (12-10)
+# where the page's parts are: the cells of the layout (viewer_plots.LAYOUT_CSS: [left, top, right, bottom, how much
+# taller its contents are]), the play bar, the movie's canvases, the charts on the page; how far the page scrolls
+SCREEN = (
+    "(() => { const box = e => (r => [r.left, r.top, r.right, r.bottom])(e.getBoundingClientRect()), cells = {}, app = "
+    "document.getElementById('App'), m = __deep('.gkv-movie')[0]; "
+    "for (const e of document.querySelectorAll('.marimo-cell[data-cell-name^=at_]')) "
+    "cells[e.dataset.cellName] = box(e).concat(e.scrollHeight - e.clientHeight); "
+    "return {w: innerWidth, h: innerHeight, scroll: [app.scrollWidth - app.clientWidth, app.scrollHeight - "
+    "app.clientHeight], cells, bar: box(m.querySelector('.bar')), canvases: [...m.querySelectorAll('canvas')].map(box), "
+    "charts: __deep('.gkv-live .js-plotly-plot').map(box), draws: +(m.dataset.draws || 0)}; })()"
+)
+ONE_SCREENS = (
+    (1680, 1000), (1440, 800), (1200, 690))  # window sizes the page fits
+# the bar's play button: what the page draws at its centre (an element of the bar: the bar on top)
 BAR_ON_TOP = (
-    "(([px, py]) => { const m = __deep('.gkv-movie')[0], bar = m.querySelector('.bar'), b = m.querySelector('.bar "
-    "button.play').getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; const deep = (x, y) "
-    "=> { let e = document.elementFromPoint(x, y); while (e && e.shadowRoot) { const f = e.shadowRoot"
-    ".elementFromPoint(x, y); if (!f || f === e) break; e = f; } return e; }; const cell = e => { for (; e && e !== "
-    "document; e = e.parentNode || e.host) if (e.nodeType === 1 && e.classList.contains('marimo-cell')) return e.id; "
-    "return null; }; const e = deep(x, y), movie = cell(m); return {onTop: !!e && bar.contains(e), at: e ? e.tagName "
-    "+ '.' + String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className) : null, "
-    "beneath: (document.elementsFromPoint(x, y).find(c => c.classList.contains('marimo-cell') && c.id !== movie) || "
-    "{}).id || null, pointer: cell(deep(px, py)), movie}; })")
-# the play button painted one colour no other pixel of the page has (BUTTON_RGB), to count it in a screencast's frames
-BUTTON_RGB = (0, 255, 1)
-PAINT_PLAY = (
-    "(m => { const st = document.createElement('style'); st.textContent = '.gkv-movie .bar button.play { "
-    "background: rgb(0, 255, 1) !important; border-color: rgb(0, 255, 1) !important; color: rgb(0, 255, 1) "
-    "!important; }'; (m.getRootNode() === document ? document.head : m.getRootNode()).appendChild(st); "
-    "return true; })(__deep('.gkv-movie')[0])")
-
-
-def button_pixels(png):
-  """How many pixels of a PNG are BUTTON_RGB (within 12 of it, summed over the channels)."""
-  from PIL import Image
-  a = np.asarray(Image.open(io.BytesIO(png)).convert('RGB')).astype(int)
-  return int((np.abs(a - BUTTON_RGB).sum(-1) < 12).sum())
-
-
-SCROLL_PAGE = "(y => { (document.getElementById('App') || document.scrollingElement).scrollTo(0, y); return true; })"
-# the movie's player options (speed, loop, interpolate, the space-time surface), and a choice of them made on the page
+    "(() => { const m = __deep('.gkv-movie')[0], bar = m.querySelector('.bar'), b = bar.querySelector('button.play')"
+    ".getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; let e = document.elementFromPoint("
+    "x, y); while (e && e.shadowRoot) { const f = e.shadowRoot.elementFromPoint(x, y); if (!f || f === e) break; "
+    "e = f; } return !!e && bar.contains(e); })()")
+# the movie's player options (speed, loop, interpolate), and a choice of them made on the page
 MOVIE_OPTIONS = (
-    "(m => ({render: m.dataset.render, fps: m.querySelector('.fps').value, loop: "
-    "m.querySelector('.loop').checked, interp: m.querySelector('.interp').checked, ring: "
-    "m.querySelector('.ring').value}))(__deep('.gkv-movie').slice(-1)[0])")
+    "(m => ({render: m.dataset.render, fps: m.querySelector('.fps').value, loop: m.querySelector('.loop').checked, "
+    "interp: m.querySelector('.interp').checked}))(__deep('.gkv-movie').slice(-1)[0])"
+)
 SET_OPTIONS = (
     "(m => { const set = (s, v) => { const e = m.querySelector(s); if (e.type === 'checkbox') e.checked = v; "
     "else e.value = v; e.dispatchEvent(new Event('change', {bubbles: true})); }; set('.fps', '30'); "
-    "set('.loop', true); set('.interp', true); set('.ring', '2'); return true; })(__deep('.gkv-movie')[0])"
+    "set('.loop', true); set('.interp', true); return true; })(__deep('.gkv-movie')[0])"
 )
-# the sidebar's 'show' dropdown set to 'value': the movie cell runs again, a new movie
+# the toolbar's 'show' dropdown set to 'value': the movie cell runs again, a new movie
 SHOW_VALUE = (
     "(s => { const o = [...s.options].find(x => x.textContent.trim() === 'value'); s.value = o.value; "
     "s.dispatchEvent(new Event('change', {bubbles: true})); return true; })(__deep('select').find(e => "
@@ -4134,106 +4106,107 @@ SHOW_VALUE = (
 )
 
 
-async def _drive_sidebar(url, dbg, shots):
-  """The page fresh: its controls' labels and how far down the page each is (the sidebar's order); the movie's bar in
-  its place, after the page scrolled down, after its play button was pressed there for 2 s and pressed again, after
-  the page scrolled back up, and at each of 24 scroll positions 8 px apart across the top edge of the window; the
-  player's options chosen on the page, and those of the new movie after the sidebar's 'show' changed."""
-  out = {}
+async def _drive_screen(url, dbg, rings, shots):
+  """The page in windows it fits (ONE_SCREENS) and in a narrower one, scrolled; the settings opened and closed, the
+  header's panels; every tab; the play button; another space-time surface (the second of rings); the player's options
+  over a new movie; a cell's commands folded. Returns what was there at each."""
+  out = {'fit': {}, 'tabs': {}}
   async with opened(url, dbg) as c:
     await asyncio.sleep(3)
     await c.js(DEEP)
     await c.until(
         "__deep('.gkv-movie')[0] && +(__deep('.gkv-movie')[0].dataset.draws || 0) > 0",
         180)
+
+    async def size(w, h):
+      await c.call('Emulation.setDeviceMetricsOverride',
+                   width=w,
+                   height=h,
+                   deviceScaleFactor=1,
+                   mobile=False)
+      await asyncio.sleep(3)
+
+    async def shot(name):
+      if shots:
+        await c.shot(os.path.join(shots, f'screen_{name}.png'))
+
+    for w, h in ONE_SCREENS:
+      await size(w, h)
+      await c.until("__deep('.gkv-live svg.main-svg').length > 0", 120)
+      await asyncio.sleep(2)
+      out['fit'][w, h] = await c.js(SCREEN)
+      await shot(f'{w}x{h}')
+    await size(1000, 800)
+    await c.js("document.getElementById('App').scrollTo(0, 600)")
     await asyncio.sleep(1)
-    # the title, then each control's label (marimo's data-label: the label's HTML, as JSON), with its height: of the
-    # first box in it (the element holding the label draws none of its own)
-    out['labels'] = await c.js(
-        "(top => [[JSON.stringify('run viewer'), top(__deep('.gkv-title')[0])]].concat(__deep('[data-label]')"
-        ".map(e => [e.getAttribute('data-label'), top(e)])))(e => { if (!e) return null; for (const x of [e, "
-        "...(e.shadowRoot ? e.shadowRoot.querySelectorAll('*') : []), ...e.querySelectorAll('*')]) { "
-        "const r = x.getBoundingClientRect(); if (r.height > 0) return r.top; } return null; })"
+    out['narrow'] = dict(await c.js(SCREEN), onTop=await c.js(BAR_ON_TOP))
+    await shot('1000x800')
+    await c.js("document.getElementById('App').scrollTo(0, 0)")
+    await size(*ONE_SCREENS[0])
+    # the settings: shut, opened by the header's button, shut by Esc; the controls in it, top to bottom
+    drawer = (
+        "(e => { const r = e.getBoundingClientRect(); return {left: r.left, right: r.right, shown: "
+        "getComputedStyle(e).visibility === 'visible', labels: [...e.querySelectorAll('[data-label]')].map(x => "
+        "x.getAttribute('data-label'))}; })(document.querySelector('.marimo-cell[data-cell-name=at_settings]'))"
     )
-    # the cluster badge: where it sits against the header's title and the page; the browser tab's title
+    button = "document.querySelector('[data-gkv=settings]')"
+    out['drawer'] = [await c.js(drawer)]
+    await c.press(button)
+    await asyncio.sleep(0.6)
+    out['drawer'].append(await c.js(drawer))
+    await shot('settings')
+    for kind in ('keyDown', 'keyUp'):
+      await c.call('Input.dispatchKeyEvent',
+                   type=kind,
+                   key='Escape',
+                   code='Escape',
+                   windowsVirtualKeyCode=27)
+    await asyncio.sleep(0.6)
+    out['drawer'].append(await c.js(drawer))
+    # the header: its panels opened, and shut by a click elsewhere; the cluster's badge, the browser tab's title
+    out['pops'] = []
+    for i in range(
+        await c.js("document.querySelectorAll('details.gkv-pop').length") or 0):
+      pop = f"document.querySelectorAll('details.gkv-pop')[{i}]"
+      await c.press(f"{pop}.querySelector('summary')")
+      await asyncio.sleep(0.5)
+      p = await c.js(
+          f"(d => (r => ({{open: d.open, box: [r.left, r.top, r.right, r.bottom], text: "
+          f"d.querySelector('.gkv-panel').textContent}}))(d.querySelector('.gkv-panel').getBoundingClientRect()))({pop})"
+      )
+      await shot(f'header_{i}')
+      await c.press("__deep('.gkv-movie canvas.st')[0]")
+      await asyncio.sleep(0.5)
+      p['shut'] = await c.js(f'!{pop}.open')
+      out['pops'].append(p)
     out['cluster'] = await c.js(
-        "(b => b && (r => ({text: b.textContent, top: r.top, left: r.left, h: r.height, title: document.title, "
-        "head: __deep('.markdown h2')[0].getBoundingClientRect().top, mid: (a => (a.left + a.right) / 2)("
-        "(document.getElementById('App') || document.documentElement).getBoundingClientRect())}))"
-        "(b.getBoundingClientRect()))(__deep('.gkv-cluster')[0])")
-    out['placed'] = await c.js(BAR_STATE)
-    # the page tall enough to scroll 1500 px: the tabs below the movie load once they are scrolled to (marimo's lazy
-    # tabs), so the page is scrolled to its bottom until they have
-    await c.until(
-        f"{SCROLL_PAGE}(1e9) && (a => a.scrollHeight - a.clientHeight >= 1500)(document.getElementById('App') || "
-        "document.scrollingElement)", 120)
-    await c.strict(f'{SCROLL_PAGE}(1500)')
-    await c.until(f'{BAR_STATE}.floating', 20)
-    out['scrolled'] = await c.js(BAR_STATE)
-    if shots:
-      await c.shot(os.path.join(shots, 'sidebar_bar_floating.png'))
-    await c.strict(
-        "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
-    await asyncio.sleep(2)
-    await c.strict(
-        "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
-    out['played'] = await c.js(BAR_STATE)
-    await c.strict(f'{SCROLL_PAGE}(0)')
-    await c.until(f'!{BAR_STATE}.floating', 20)
-    out['back'] = await c.js(BAR_STATE)
-    if shots:
-      await c.shot(os.path.join(shots, 'sidebar_top.png'))
-    # the bar's place crossing the window's top edge, 8 px at a time: how much of the bar is out of the window at
-    # each (px)
-    top0, out['edge'] = round(out['back']['slot']), []
-    for y in range(top0 - 96, top0 + 96, 8):
-      await c.strict(f'{SCROLL_PAGE}({y})')
-      await asyncio.sleep(0.25)
-      b = await c.js(BAR_STATE)
-      out['edge'].append((y, b['floating'], b['bottom'] - b['top'] -
-                          max(0,
-                              min(b['bottom'], b['h']) - max(b['top'], 0))))
-    await c.strict(f'{SCROLL_PAGE}(0)')
-    # the bar as a person leaves it (12-08): its play button clicked with the mouse, twice (the focus in the movie's
-    # marimo cell), the page scrolled down 1500 px (the bar floating over the tabs) and the pointer over the page just
-    # above the bar (the cell there under the pointer)
+        "(b => b && (r => ({left: r.left, top: r.top, bottom: r.bottom, html: b.outerHTML, title: document.title}))"
+        "(b.getBoundingClientRect()))(document.querySelector('.gkv-cluster'))")
+    # the tabs: each opened, and the bar then (its buttons as they read)
+    for name in await c.js("__deep('[data-tab]').map(b => b.dataset.tab)"):
+      ok = await c.tab(name)
+      await asyncio.sleep(2)
+      out['tabs'][name] = (
+          ok, await c.js("__deep('.gkv-tabs')[0].dataset.open"), await
+          c.js("__deep('.gkv-tabs .menu > button').map(b => b.textContent)"),
+          await c.js(f'{CHARTS}.getBoundingClientRect().height') or 0)
+    await c.tab('Midplane profiles')
+    # the play bar: its button plays the movie, and lies over the rest of the page
     play = "__deep('.gkv-movie')[0].querySelector('.bar button.play')"
+    out['played'] = [(await c.js(SCREEN))['draws']]
     await c.press(play)
-    await asyncio.sleep(1)
+    await asyncio.sleep(3)
     await c.press(play)
-    await c.strict(f'{SCROLL_PAGE}(1500)')
-    await asyncio.sleep(0.5)
-    b = await c.js(BAR_STATE)
-    pointer = [(b['left'] + b['right']) / 2, b['top'] - 60]
-    await c.call('Input.dispatchMouseEvent',
-                 type='mouseMoved',
-                 x=pointer[0],
-                 y=pointer[1])
-    await asyncio.sleep(0.5)
-    out['on_top'] = await c.js(f'{BAR_ON_TOP}({json.dumps(pointer)})')
-    if shots:
-      await c.shot(os.path.join(shots, 'sidebar_bar_pointer_over_page.png'))
-    await c.strict(f'{SCROLL_PAGE}(0)')
-    # the frames the compositor paints as the mouse wheel scrolls the page down past the bar's place and back, the
-    # movie paused, then playing: the play button's pixels in each (a bar cut off or gone between two places has
-    # fewer; a JS-placed bar lagged a frame behind the scroll and showed two such frames each way)
-    await c.strict(PAINT_PLAY)
-    await asyncio.sleep(0.5)
-    shot = await c.call('Page.captureScreenshot', format='png')
-    out['button'] = button_pixels(base64.b64decode(shot.get('data', '')))
-    out['cast'] = {}
-    for playing in (False, True):
-      if playing:
-        await c.strict(
-            "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
-        await asyncio.sleep(1)
-      frames = await c.cast([80] * 20 + [-80] * 20)
-      out['cast'][playing] = [button_pixels(f) for f in frames]
-      if playing:
-        await c.strict(
-            "__deep('.gkv-movie')[0].querySelector('.bar button.play').click()")
-    await c.strict(f'{SCROLL_PAGE}(0)')
-    # the player's options chosen, then a new movie (the sidebar's 'show' changed)
+    out['played'] += [(await c.js(SCREEN))['draws'], await c.js(BAR_ON_TOP)]
+    # another space-time surface: no new movie
+    render = "__deep('.gkv-movie').slice(-1)[0].dataset.render"
+    was = await c.js(render)
+    await c.strict(
+        f'{CHOOSE_OPTION}({json.dumps(rings[0])}, {json.dumps(rings[1])})')
+    out['ring'] = await c.until(
+        "new URLSearchParams(location.search).get('ring') === "
+        f"{json.dumps(rings[1])}", 60), await c.js(render) == was
+    # the player's options chosen, then a new movie (the toolbar's 'show' changed)
     await c.strict(SET_OPTIONS)
     out['chosen'] = await c.js(MOVIE_OPTIONS)
     await c.strict(SHOW_VALUE)
@@ -4241,36 +4214,87 @@ async def _drive_sidebar(url, dbg, shots):
         f"(o => o && o.render !== {json.dumps(out['chosen']['render'])})({MOVIE_OPTIONS})",
         180)
     out['rebuilt'] = await c.js(MOVIE_OPTIONS)
+    # a cell's commands: open, folded by their button, the next cell's folded too
+    strips = "__deep('.gkv-movie')[0].querySelector('canvas.strips')"
+    cmd = "(e => ({on: e.classList.contains('on'), folded: e.classList.contains('folded'), h: e.getBoundingClientRect().height}))(__deep('.gkv-movie .gkv-cmd')[0])"
+    out['cmd'] = []
+    for dx in (0.4, 0.6):
+      x, y = await c.js(
+          f"(r => [r.left + 82 + {dx} * (r.width - 92), r.top + 60])({strips}.getBoundingClientRect())"
+      )
+      for kind in ('mousePressed', 'mouseReleased'):
+        await c.call('Input.dispatchMouseEvent',
+                     type=kind,
+                     x=x,
+                     y=y,
+                     button='left',
+                     clickCount=1)
+      await asyncio.sleep(1.5)
+      out['cmd'].append(await c.js(cmd))
+      if len(out['cmd']) == 1:
+        await c.press("__deep('.gkv-movie .gkv-cmd .f')[0]")
+        await asyncio.sleep(0.5)
+        out['cmd'].append(await c.js(cmd))
+    await shot('folded')
   return out
 
 
-def part_sidebar(chrome=None, shots=None):
-  """The sidebar (2026-11-29), on this data directory's own simulations: a fresh launch opens the simulation whose
-  newest run began last (gkview.newest_run), on that run; the choices of one of a few are dropdowns (theme, show,
-  profile x axis, colour scale); every theme's page CSS puts the Gkeyll logo in the title, black on a light page and
-  white on a dark one. --browser: the run drawn over another sits under the run (before the frame); the movie's bar
-  stays in its place at the top, floats as a tile at the bottom of the window, over the movie's column, once the page
-  scrolls past it (its play button plays the movie there), and goes back to its place when the page scrolls up; it is
-  never cut off at the window's edge (it floats unless all of its place is in view), nor in any frame the compositor
-  paints as the mouse wheel scrolls the page past it, paused or playing (12-04: a screencast); nor under another cell
-  the pointer is over after a mouse click on its play button (12-08: marimo raises cells); the player's options
-  (speed, loop, interpolate, the space-time surface) outlive a movie rebuilt by a change in the sidebar. The page
-  names the cluster it serves from (12-08): a badge in the header's top-right corner and the browser tab's title."""
+def _fits(s):
+  """What of SCREEN's readings s is not as the page on one screen: [] when it is whole."""
+  at, bad = s['cells'], []
+  say = lambda ok, what: None if ok else bad.append(what)  # noqa: E731
+  head, tools, movie, tabs, charts = (at[f'at_{n}']
+                                      for n in ('header', 'tools', 'movie',
+                                                'tabs', 'charts'))
+  say(max(s['scroll']) <= 1, f'the page scrolls by {s["scroll"]} px')
+  say(head[1] == 0 and head[0] <= 0 and head[2] >= s['w'] - 1, f'header {head}')
+  say(head[3] <= tools[1] + 1 and tools[3] <= min(movie[1], tabs[1]) + 1,
+      f'header, tools, movie and tabs one over another: {head, tools, movie}')
+  say(movie[2] <= min(tabs[0], charts[0]) and tabs[3] <= charts[1] + 1,
+      f'movie {movie} beside tabs {tabs} and charts {charts}')
+  say(
+      max(movie[3], charts[3]) <= s['bar'][1] + 1
+      and abs(s['bar'][3] - s['h']) <= 1 and s['bar'][0] <= 0
+      and s['bar'][2] >= s['w'] - 1, f'the play bar {s["bar"]}')
+  say(
+      movie[4] <= 1 and len(s['canvases']) == 3
+      and all(c[0] >= movie[0] - 1 and c[1] >= movie[1] -
+              1 and c[2] <= movie[2] + 1 and c[3] <= movie[3] + 1
+              for c in s['canvases']),
+      f'the movie\'s canvases {s["canvases"]} in {movie}')
+  return bad
+
+
+def part_screen(chrome=None, shots=None):
+  """The page (2026-11-29, 2026-12-10), on this data directory's own simulations: a fresh launch opens the simulation
+  whose newest run began last (gkview.newest_run), on that run; the choices of one of a few are dropdowns (theme, show,
+  profile x axis, colour scale); every theme's page CSS puts the Gkeyll logo in the header, black on a light page and
+  white on a dark one. --browser: in the windows of ONE_SCREENS the page fits the window (_fits): the header, the line
+  of controls, the movie (its three canvases whole) beside the tabs and the charts, the play bar along the bottom, no
+  scrolling; the first chart whole in its column in the first two; in a narrower window the page scrolls, the header
+  and the play bar staying. The settings open from the header's button and shut on Esc, their controls in order; the
+  header's panels lie in the window and shut on a click elsewhere; the cluster's badge at the header's right end and
+  in the browser tab's title (12-08). Every tab opens, a menu's named by its button. The play button plays the movie;
+  another space-time surface makes no new movie; the player's options (speed, loop, interpolate) outlive a movie
+  rebuilt; a cell's commands fold to a line, and stay folded for the next cell."""
   import marimo as mo
   import gkview as gv
+  import movie_widget as mm
   import viewer_plots as vp
   newest = {lab: gv.newest_run(gv.runs_root(d)) for lab, d, *_ in gv.SIMS}
   want = max(newest, key=lambda lab: newest[lab][1])
   d, built = headless({})
   picks = {
       n: type(d[n]).__name__
-      for n in ('theme_pick', 'mode_pick', 'x_pick', 'scale_pick')
+      for n in ('theme_pick', 'mode_pick', 'x_pick', 'scale_pick', 'ring_pick')
   }
   check(
       d['run'].sim == want and d['run'].name == newest[want][0]
-      and all(v == 'ok' for v in built.values()),
+      and all(v == 'ok'
+              for v in built.values()) and set(built) == set(d['TABS']),
       f'a fresh launch opens the simulation whose newest run began last: {d["run"].sim} / {d["run"].name} '
-      f'(newest runs: { {k: v[0] for k, v in newest.items()} })')
+      f'(newest runs: { {k: v[0] for k, v in newest.items()} }), every tab ({len(built)}) builds: {built}'
+  )
   check(all(isinstance(d[n], mo.ui.dropdown) for n in picks),
         f'the choices of one of a few are dropdowns: {picks}')
   black, white = vp.logo('black')[0], vp.logo('white')[0]
@@ -4279,9 +4303,10 @@ def part_sidebar(chrome=None, shots=None):
       all(
           re.search(r'\.gkv-logo \{[^}]*' + re.escape(black), c) and re.search(
               r'body\.dark\) \.gkv-logo \{ background-image: url\(' +
-              re.escape(white), c) for c in css.values()),
-      f'every theme\'s page CSS ({len(css)}) puts the black logo in the title of a light page, the white one in a dark'
-  )
+              re.escape(white), c) and vp.LAYOUT_CSS in c
+          for c in css.values()),
+      f'every theme\'s page CSS ({len(css)}) puts the black logo in the header of a light page, the white one in a '
+      'dark, and lays out the page')
   fr = list(range(201))
   said = {
       spec: vp.frame_list(gv.select_frames(spec, fr))
@@ -4305,87 +4330,105 @@ def part_sidebar(chrome=None, shots=None):
   )
   if chrome is None:
     return
-  with served(chrome, []) as (url, dbg):
-    check(url is not None, 'the sidebar: view.sh serves the page')
+  rings = [lab for lab, _, _ in mm.RINGS][:2]
+  with served(chrome, ['--mode', 'change', '--ring', rings[0]]) as (url, dbg):
+    check(url is not None, 'the page: view.sh serves it')
     if url is None:
       return
-    r = asyncio.run(_drive_sidebar(url, dbg, shots))
-  tops = {}
-  for lab, top in r.get('labels') or []:
-    try:
-      tops.setdefault(re.sub(r'<[^>]+>', '', json.loads(lab)).strip(), top)
-    except (TypeError, ValueError):
-      continue
+    r = asyncio.run(_drive_screen(url, dbg, rings, shots))
+  fit = {k: _fits(s) for k, s in r['fit'].items()}
+  check(
+      len(fit) == len(ONE_SCREENS) and not any(fit.values()),
+      f'the page fits the window, nothing to scroll to, at {list(fit)}: { {k: v for k, v in fit.items() if v} or "whole"}'
+  )
+  first = {
+      k: (round(s['charts'][0][3]), round(s['cells']['at_charts'][3]))
+      for k, s in r['fit'].items() if s['charts']
+  }
+  check(
+      all(k in first and first[k][0] <= first[k][1] for k in ONE_SCREENS[:2]),
+      f'the first tab\'s first chart whole in its column (its foot, the column\'s, px: {first})'
+  )
+  n = r['narrow']
+  check(
+      n['scroll'][1] > 600 and n['scroll'][0] <= 1
+      and abs(n['cells']['at_header'][1]) <= 1
+      and abs(n['bar'][3] - n['h']) <= 1 and n['onTop'],
+      f'a narrow window: the page scrolls ({n["scroll"]} px), the header stays at the top '
+      f'({n["cells"]["at_header"][1]}) and the play bar at the bottom ({n["bar"]}), over the rest'
+  )
+  shut, shown, again = r['drawer']
+  labels = [
+      re.sub(r'<[^>]+>', '', json.loads(x)).strip() for x in shown['labels']
+      if x
+  ]
+  order = [
+      'shot and simulation (type to search)', 'run', 'or a directory (--path)',
+      'frame', 'frames played', 'drawn on it', 'cell boxes', 'theme',
+      'dark mode'
+  ]
   at = [
-      tops.get(t)
-      for t in ('run viewer', 'shot (type to search)', 'run',
-                'draw another run over it (type to search)', 'frame')
+      next((i for i, lab in enumerate(labels) if lab.startswith(x)), None)
+      for x in order
   ]
   check(
-      None not in at and at == sorted(at),
-      f'the sidebar\'s order: title, shot, run, the run drawn over it, frame (heights {at})'
+      not shut['shown'] and shown['shown'] and shown['left'] == 0
+      and not again['shown'] and None not in at and at == sorted(at),
+      f'the settings: shut at first, opened by the header\'s button, shut by Esc; their controls in order: {labels}'
+  )
+  check(
+      len(r['pops']) == 2
+      and all(p['open'] and p['shut'] and p['box'][0] >= 0 and p['box'][2] <=
+              ONE_SCREENS[0][0] and p['box'][3] <= ONE_SCREENS[0][1]
+              for p in r['pops']) and 'λq' in r['pops'][0]['text'],
+      f'the header\'s Details (with λq) and Compare open in the window and shut on a click elsewhere: '
+      f'{[(p["open"], p["shut"], [round(v) for v in p["box"]]) for p in r["pops"]]}'
   )
   b = r.get('cluster') or {}
   check(
-      here.name in b.get('text', '') and here.host in b.get('text', '')
-      and b.get('title', '').endswith(f'· {here.name}') and b['left'] > b['mid']
-      and b['top'] < b['head'] + b['h'],
-      f'the cluster badge in the header\'s top-right corner, beside its title, and the tab\'s title naming '
-      f'the cluster: {b}')
-  placed, scrolled, played, back = (r.get(k) or {}
-                                    for k in ('placed', 'scrolled', 'played',
-                                              'back'))
-  check(
-      placed.get('floating') is False and scrolled.get('floating') is True
-      and 0 < scrolled['top'] < scrolled['bottom'] <= scrolled['h']
-      and scrolled['bottom'] > scrolled['h'] - 60 and scrolled['slot'] < 0
-      and played.get('floating') is True
-      and played['draws'] > scrolled['draws'] + 5
-      and back.get('floating') is False and back['slot'] >= 0,
-      f'the movie\'s bar: in its place at first ({placed}); scrolled past, a tile at the bottom of the window '
-      f'({scrolled}), its play button drawing frames ({scrolled.get("draws")} -> {played.get("draws")}); back in its '
-      f'place when the page scrolls up ({back})')
-  edge = r.get('edge') or []
-  # cut off: more than a pixel of the bar out of the window (sub-pixel positions)
-  cut = [(y, f, round(v, 1)) for y, f, v in edge if v > 1]
-  check(
-      len(edge) >= 20 and not cut,
-      f'the bar\'s place crossing the window\'s edge, {len(edge)} scroll positions 8 px apart: the bar wholly in the '
-      f'window at every one, in its place or floating (cut off, px: {cut})')
-  on_top = r.get('on_top') or {}
-  check(
-      on_top.get('onTop') is True and on_top.get('beneath') is not None
-      and on_top.get('pointer') not in (None, on_top.get('movie')),
-      f'the bar after a mouse click on its play button (the focus in the movie\'s cell), floating over another cell '
-      f'({on_top.get("beneath")}) with the pointer over another cell ({on_top.get("pointer")}; the movie\'s: '
-      f'{on_top.get("movie")}): on top of the page at its play button (there: {on_top.get("at")})'
+      here.name in b.get('html', '') and here.host in b.get('html', '')
+      and b.get('title', '').endswith(f'· {here.name}')
+      and b['left'] > 0.5 * ONE_SCREENS[0][0]
+      and b['bottom'] <= r['fit'][ONE_SCREENS[0]]['cells']['at_header'][3],
+      f'the cluster\'s badge at the header\'s right end, the cluster in the browser tab\'s title: {b.get("title")!r}'
   )
-  # the compositor's frames as the wheel scrolls past the bar's place and back (12-04): the play button whole in each
-  rest, cast = r.get('button') or 0, r.get('cast') or {}
-  short = {
-      p: [(i, n) for i, n in enumerate(c) if n < 0.9 * rest]
-      for p, c in cast.items()
+  tabs = r['tabs']
+  wrong = {
+      k: v
+      for k, v in tabs.items() if not (v[0] and v[1] == k and v[3] > 100)
   }
+  named = all(f'{k} ▾' in v[2] for k, v in tabs.items()
+              if k in ('Options', 'Cells', 'Static figure', 'Save & export'))
   check(
-      rest > 100 and len(cast) == 2
-      and all(len(c) >= 20 for c in cast.values()) and not any(short.values()),
-      f'the bar as the page scrolls (the mouse wheel, 20 steps of 80 px down and back), each frame the compositor '
-      f'painted: the play button whole ({rest} px at rest) in every one, paused and playing '
-      f'({ {p: len(c) for p, c in cast.items()} } frames; cut or gone: {short})'
+      set(tabs) == set(d['TABS']) and not wrong and named,
+      f'every tab opens ({len(tabs)}), a menu named by the one of its open: {wrong or "all"}'
+  )
+  p0, p1, top = r['played']
+  check(
+      p1 > p0 + 3 and top is True,
+      f'the play button plays the movie ({p0} -> {p1} frames drawn) and lies over the page'
+  )
+  check(
+      r['ring'] == (True, True) or r['ring'] == [True, True],
+      f'another space-time surface ({rings[1]!r}): the address says it, the same movie ({r["ring"]})'
   )
   chosen, rebuilt = r.get('chosen') or {}, r.get('rebuilt') or {}
   check(
       chosen.get('fps') == '30'
       and rebuilt.get('render') != chosen.get('render')
       and {k: rebuilt.get(k)
-           for k in ('fps', 'loop', 'interp', 'ring')} == {
+           for k in ('fps', 'loop', 'interp')} == {
                'fps': '30',
                'loop': True,
-               'interp': True,
-               'ring': '2'
+               'interp': True
            },
-      f'the player\'s options outlive the movie: 30 frames/s, loop, interpolate and the third space-time surface '
-      f'chosen ({chosen}), the sidebar\'s show changed: the new movie starts with them ({rebuilt})'
+      f'the player\'s options outlive the movie: 30 frames/s, loop and interpolate chosen ({chosen}), show changed: '
+      f'the new movie starts with them ({rebuilt})')
+  full, folded, nxt = r['cmd']
+  check(
+      full['on'] and not full['folded'] and folded['on'] and folded['folded']
+      and folded['h'] < 0.4 * full['h'] and nxt['on'] and nxt['folded'],
+      f'a cell\'s pgkyl commands ({full["h"]:.0f} px high) fold to a line ({folded["h"]:.0f} px), the next cell\'s too'
   )
 
 
@@ -4404,8 +4447,8 @@ def _drift_run():
   return (with_drifts or runs)[0] if runs else (None, None)
 
 
-DRIFTS_DROPDOWN = 'drifts drawn as arrows (their sum)'  # the sidebar's choice of the drifts (12-01)
-DRIFT_SPECIES = 'species of the ∇B, curvature, diamagnetic drifts'
+DRIFTS_DROPDOWN = 'drift arrows'  # the toolbar's choice of the drifts (12-01)
+DRIFT_SPECIES = 'species of the ∇B, curvature and diamagnetic arrows'
 
 
 async def _drive_drifts(url, dbg, shots):
@@ -4619,7 +4662,7 @@ def part_drifts(chrome=None, shots=None):
     r = asyncio.run(_drive_drifts(url, dbg, shots))
   exb, both = r.get('exb') or [0, '', None], r.get('sum') or [0, '', None]
   check(
-      exb[0] > 20 and exb[1] == 'drifts: E×B' and exb[2] is False,
+      exb[0] > 20 and exb[1].split(';')[0] == 'drifts: E×B' and exb[2] is False,
       f'the page draws the E x B arrows on the poloidal plane ({exb[0]} arrows, {exb[1]!r}), no species to choose'
   )
   views = r.get('views') or {}
@@ -4687,13 +4730,10 @@ async def _clicks(c, p, n, mod=0):
   await asyncio.sleep(0.8)
 
 
-# the Static figure tab, and its note of the box the movie's poloidal plane is zoomed into (viewer_plots.zoom_note:
-# R0 R1 Z0 Z1 as written there, else null), the tab scrolled into view first (a lazy tab's content is drawn again
-# only there: elsewhere it keeps what it showed)
-STATIC_TAB = "__deep('[role=tab]').find(b => (b.textContent || '').trim() === 'Static figure')"
+# the Static figure tab's note of the box the movie's poloidal plane is zoomed into (viewer_plots.zoom_note: R0 R1 Z0
+# Z1 as written there, else null)
 ZOOM_NOTE = (
-    f"((() => {{ const t = {STATIC_TAB}; if (t) t.scrollIntoView({{block: 'start'}}); return null; }})() || "
-    "(() => { const m = (document.body.innerText + ' ' + __deep('*').filter(e => e.shadowRoot).map(e => "
+    "((() => { const m = (document.body.innerText + ' ' + __deep('*').filter(e => e.shadowRoot).map(e => "
     "e.shadowRoot.textContent).join(' ')).match(/Zoomed as the movie's poloidal plane: R (\\S+) to (\\S+) m, Z "
     "(\\S+) to (\\S+) m/); return m ? m.slice(1).join(' ') : null; })())")
 
@@ -4810,7 +4850,7 @@ async def _drive_zoom(url, dbg, cell, shots):
     x, y, _ = await page(R, Z)
     await _drag(c, (x - 30, y - 20), (x + 30, y + 20))
     out['zoom3'] = await state()
-    await c.press(STATIC_TAB)
+    await c.tab('Static figure')
     out['note'] = await c.until(ZOOM_NOTE, 120)
     views = await c.strict(
         "[...__deep('select').find(e => [...e.options].some(x => x.textContent.trim() === 'whole domain'))"
@@ -4992,7 +5032,7 @@ def part_zoom(chrome=None, shots=None):
 
 
 # ------------------------------------------------------------------------------- the box of cells (2026-12-09)
-BOX_FIELD = 'cell box'  # the sidebar's text field of the box (gk_viewer.py)
+BOX_FIELD = 'cell box'  # the settings' text field of the box (gk_viewer.py)
 # all the page's text, shadow roots too (the charts' panel titles)
 PAGE_TEXT = (
     "(document.body.innerText + ' ' + __deep('*').filter(e => e.shadowRoot).map(e => "
@@ -5009,7 +5049,7 @@ def _box_cells(run):
   i, j = nr // 2 - 1, nt // 2 - 1
   off, centres = gv.cell_offsets(run)[b], gv.cell_centres(run.nodes[b])
   return b, [(off + ii * nt + jj, [float(v) for v in centres[ii, jj]])
-             for ii, jj in ((i, j), (i + 3, j + 2))]
+             for ii, jj in ((i, j), (min(i + 3, nr - 1), min(j + 2, nt - 1)))]
 
 
 async def _plane_px(c, movie, R, Z):
@@ -5088,9 +5128,7 @@ async def _drive_box(url, dbg, cells, want, shots):
         png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
         with open(os.path.join(shots, f'box_{name}.png'), 'wb') as f:
           f.write(base64.b64decode(png.split(',', 1)[1]))
-      # the Probe tab's panel titles once they are this box's (the tab scrolled into view: a lazy tab draws there)
-      await c.js(
-          f"(t => t && t.scrollIntoView({{block: 'start'}}))({PROBE_TAB})")
+      # the Probe tab's panel titles once they are this box's
       titles = (
           f"[...new Set({PAGE_TEXT}.match(/along [ψθ]: (each row, the mean of its \\d+ θ cells|each θ cell, "
           f"the mean of its \\d+ rows|its cells)/g) || [])]")
@@ -5127,9 +5165,6 @@ async def _drive_box(url, dbg, cells, want, shots):
                    windowsVirtualKeyCode=27)
     out['esc'] = await state('esc', '', 0, [])
   return out
-
-
-PROBE_TAB = "__deep('[role=tab]').find(b => (b.textContent || '').trim() === 'Probe')"
 
 
 def part_box(chrome=None, shots=None):
@@ -5682,18 +5717,9 @@ CHOOSE_OPTION = (
 
 
 async def _tab(c, tab):
-  """The tab named tab opened with real clicks, its lazy parts loaded (the page scrolled down through it)."""
-  expr = f"__deep('[role=tab]').find(b => (b.textContent || '').trim() === {json.dumps(tab)})"
-  for _ in range(10):
-    await c.press(expr)
-    await asyncio.sleep(1.5)
-    if await c.js(
-        f"(b => !!b && b.getAttribute('aria-selected') === 'true')({expr})"):
-      break
-  for _ in range(15):
-    await c.js("document.getElementById('App').scrollBy(0, 400)")
-    await asyncio.sleep(0.3)
-  await asyncio.sleep(4)
+  """The tab named tab opened with real clicks, its charts drawn."""
+  await c.tab(tab)
+  await asyncio.sleep(6)
 
 
 async def _drive_charts(url, dbg):
@@ -5710,7 +5736,7 @@ async def _drive_charts(url, dbg):
         "__deep('.gkv-movie')[0] && +(__deep('.gkv-movie')[0].dataset.draws || 0) > 0",
         600)
     await c.js(TEXT_AUDIT)
-    await _tab(c, 'Midplane profiles')  # (a lazy tab: drawn once scrolled to)
+    await _tab(c, 'Midplane profiles')
     if not await c.until(f"{el} && {el}.dataset.zoomed !== undefined", 300):
       return dict(out, error='no midplane profiles chart on the page')
 
@@ -5718,8 +5744,7 @@ async def _drive_charts(url, dbg):
       return json.loads(await c.strict(f"{el}.dataset.zoomed || '{{}}'"))
 
     async def rebuilt(n, has, take):
-      # a sidebar choice: the chart drawn again (kept in view: a lazy tab's content is drawn only there), its zoom
-      # restored
+      # a choice on the page: the chart drawn again, its zoom restored
       await c.strict(f"{CHOOSE_OPTION}({json.dumps(has)}, {json.dumps(take)})")
       await c.until(
           f"(e => {{ if (e) e.scrollIntoView({{block: 'center'}}); return !!e && +e.dataset.render > {n} && "
@@ -5965,7 +5990,11 @@ window.__switch = t => __deep('button[role=switch]').find(s => { let n = s; for 
   n = n.parentElement || (n.getRootNode() && n.getRootNode().host); if (n && (n.textContent || '').includes(t))
   return true; } return false; });
 window.__button = t => __deep('button').find(b => (b.textContent || '').trim() === t);
-window.__tab = t => __deep('[role=tab]').find(b => (b.textContent || '').trim() === t);
+window.__tab = t => __deep('[data-tab]').find(b => b.dataset.tab === t);
+// the settings drawer open (its folds too), or shut; whether it was
+window.__settings = on => { const d = document.documentElement.dataset, was = d.gkvSettings === 'open';
+  if (on) { d.gkvSettings = 'open'; for (const f of document.querySelectorAll('details.gkv-sec')) f.open = true; }
+  else delete d.gkvSettings; return was; };
 'ok'"""
 
 # every live chart's drawn curves (vertices), markers and shape lines; NEW: only charts drawn since MARK_OLD (null
@@ -6033,7 +6062,6 @@ class CDP:
 
   def __init__(self, ws):
     self.ws, self.i = ws, 0
-    self.frames = None  # a screencast's frames (cast), else None
 
   async def call(self, method, **params):
     self.i += 1
@@ -6050,19 +6078,6 @@ class CDP:
         msg = json.loads(await self.ws.recv())
         if msg.get('id') == mid:
           return msg.get('result', msg)
-        if msg.get(
-            'method') == 'Page.screencastFrame' and self.frames is not None:
-          # kept, and acknowledged (Chrome sends the next frame once it is): its answer is passed over like this
-          self.frames.append(base64.b64decode(msg['params']['data']))
-          self.i += 1
-          await self.ws.send(
-              json.dumps({
-                  'id': self.i,
-                  'method': 'Page.screencastFrameAck',
-                  'params': {
-                      'sessionId': msg['params']['sessionId']
-                  }
-              }))
 
     try:
       return await asyncio.wait_for(wait(), 30)
@@ -6098,10 +6113,44 @@ class CDP:
       await asyncio.sleep(0.5)
     return None
 
+  async def settings(self, on=True):
+    """The settings drawer open, or shut; whether it was open."""
+    was = await self.js(f'__settings({json.dumps(on)})')
+    await asyncio.sleep(0.4)  # (it slides)
+    return was
+
+  async def tab(self, name):
+    """The charts' tab named name (one of a menu's too: the menu dropped down first) opened with real clicks."""
+    tab = f'__tab({json.dumps(name)})'
+    for _ in range(20):
+      if await self.js(
+          f"(b => !!b && b.getAttribute('aria-selected') === 'true')({tab})"):
+        return True
+      if await self.js(f"(b => !!b && !b.getBoundingClientRect().height)({tab})"
+                       ):
+        await self.press(f"{tab}.closest('.menu').querySelector('button')")
+      await self.press(tab)
+      await asyncio.sleep(1)
+    return False
+
   async def choose(self, dropdown, option):
     """Takes option of the marimo multiselect whose text holds dropdown on or off: a real click on its trigger,
-        then on the option, the list closed again with Escape. False when either is not on the page."""
-    if not await self.press(DROPDOWN_TRIGGER % json.dumps(dropdown)):
+        then on the option, the list closed again with Escape (one in the settings: the drawer opened for it). False
+        when either is not on the page."""
+    trigger = DROPDOWN_TRIGGER % json.dumps(dropdown)
+    inside = await self.js(
+        "(e => { for (; e; e = e.parentNode || e.host) if (e.dataset && e.dataset.cellName === 'at_settings') "
+        f"return true; return false; }})({trigger})")
+    if inside:
+      await self.settings()
+    try:
+      return await self._choose(trigger, option)
+    finally:
+      if inside:
+        await self.settings(False)
+
+  async def _choose(self, trigger, option):
+    if not await self.press(trigger):
       return False
     opt = DROPDOWN_OPTION % json.dumps(option)
     if not await self.until(f'!!({opt})', 20) or await self.press(opt) is False:
@@ -6120,8 +6169,15 @@ class CDP:
       raise RuntimeError(f'no {option!r} in the dropdown {dropdown!r}')
 
   async def type_into(self, label, text):
-    """Types text into the sidebar's text field whose surroundings say label (its value replaced: select all,
-        then the text), then Enter. False when there is no such field."""
+    """Types text into the settings' text field whose surroundings say label (its value replaced: select all,
+        then the text), then Enter; the drawer opened for it. False when there is no such field."""
+    await self.settings()
+    try:
+      return await self._type_into(label, text)
+    finally:
+      await self.settings(False)
+
+  async def _type_into(self, label, text):
     field = (
         "__deep('input').find(i => { let n = i; for (let k = 0; k < 6 && n; k++) { n = n.parentElement || "
         f"(n.getRootNode() && n.getRootNode().host); if (n && (n.textContent || '').includes({json.dumps(label)})) "
@@ -6140,7 +6196,7 @@ class CDP:
     return True
 
   async def press(self, expr):
-    """A real mouse click (press + release) at the centre of the element expr finds: Radix tabs activate on the
+    """A real mouse click (press + release) at the centre of the element expr finds: marimo's controls answer the
         pointer press, which a scripted element.click() does not send. False when there is no such element."""
     if not await self.js(
         f"(e => {{ if (!e) return false; e.scrollIntoView({{block: 'center'}}); return true; }})({expr})"
@@ -6165,26 +6221,6 @@ class CDP:
     r = await self.call('Page.captureScreenshot', format='png')
     if 'data' in r:
       open(path, 'wb').write(base64.b64decode(r['data']))
-
-  async def cast(self, wheel, x=1100, y=600, pause=0.03):
-    """The page's frames as the compositor paints them (PNG bytes, CDP's screencast; a screenshot waits for a
-        settled page) while the mouse wheel turns at (x, y) by each of wheel (px, down positive), pause s apart."""
-    self.frames = []
-    try:
-      await self.call('Page.startScreencast', format='png', everyNthFrame=1)
-      for d in wheel:
-        await self.call('Input.dispatchMouseEvent',
-                        type='mouseWheel',
-                        x=x,
-                        y=y,
-                        deltaX=0,
-                        deltaY=d)
-        await asyncio.sleep(pause)
-      await asyncio.sleep(0.5)
-      await self.call('Page.stopScreencast')
-      return self.frames
-    finally:
-      self.frames = None
 
 
 @contextlib.asynccontextmanager
@@ -6240,10 +6276,6 @@ async def drive(url, dbg, shots):
     W = "__deep('.gkv-movie')[0]"
     await c.js(
         f"(s => {{ s.value = '30'; s.dispatchEvent(new Event('change')); }})({W}.querySelector('.fps'))"
-    )
-    # the tab's charts render once scrolled into view (marimo); the movie keeps playing off screen
-    await c.js(
-        "(__deep('[role=tablist]')[0] || document.body).scrollIntoView({block: 'start'})"
     )
     await c.until(
         "!!window.Plotly && __deep('.gkv-live svg.main-svg').length > 0", 120)
@@ -6375,19 +6407,14 @@ async def drive(url, dbg, shots):
         f'the probed cell lets go on a second click and on Esc, and comes back on a third click (second click: '
         f'{bool(again)}, Esc: {bool(esc)}, third click: {back} for {probe}; the strips at {box[:2]}, then {boxes})'
     )
-    # an option changed re-runs the tabs' cell (the look: dark mode on, then off): the open tab stays. It used to
-    # fall back to the first: the tabs element had no name, marimo dropped it, and a click never reached the
-    # notebook. The tab: Balance & power, whose live charts each re-run draws anew (proof that one happened); the
-    # conservation chart among them (its log y axis)
-    BAR = "__deep('[role=tablist]').filter(b => b.textContent.includes('Midplane profiles'))"
-    OPEN = (
-        f"(t => t ? t.textContent.trim() : null)({BAR}.flatMap(b => [...b.querySelectorAll('[role=tab]')])"
-        ".find(t => t.getAttribute('aria-selected') === 'true' || t.dataset.state === 'active'))"
-    )
+    # an option changed draws the open tab's charts again (the look: dark mode on, then off): the open tab stays. The
+    # tab: Balance & power, whose live charts each change draws anew (proof that one happened); the conservation chart
+    # among them (its log y axis)
+    OPEN = "(t => t ? t.dataset.open : null)(__deep('.gkv-tabs')[0])"
     FRESH = (
         "(p => p.length >= 2 && p.every(d => !d.__old && d.querySelector('svg.main-svg')))"
         "(__deep('.gkv-live .js-plotly-plot'))")
-    await c.press("__tab('Balance & power')")
+    await c.tab('Balance & power')
     await c.until(f"{OPEN} === 'Balance & power' && {FRESH}", 120)
     kept = []
     for _ in range(2):
@@ -6408,7 +6435,7 @@ async def drive(url, dbg, shots):
     # Save figure from the Save & export tab writes its file
     import gkview as gv
     before = set(glob.glob(os.path.join(gv.RUNS, 'exports', '*.png')))
-    await c.press("__tab('Save & export')")
+    await c.tab('Save & export')
     await c.until("!!__button('Save figure')", 30)
     await c.press("__button('Save figure')")
     new = None
@@ -6807,10 +6834,7 @@ async def _drive_picks_served(url, dbg):
     await asyncio.sleep(3)
     await c.js(DEEP)
     name = None
-    for _ in range(90):  # the tab's charts are drawn once scrolled into view
-      await c.js(
-          "(__deep('.gkv-live')[0] || __deep('[role=tablist]')[0] || document.body).scrollIntoView({block: 'start'})"
-      )
+    for _ in range(90):
       name = await c.js(find)
       if name:
         break
@@ -6962,7 +6986,7 @@ if __name__ == '__main__':
       'fluxsheath': part_fluxsheath,
       'path': lambda: part_path(a.browser),
       'discover': part_discover,
-      'sidebar': lambda: part_sidebar(a.browser, a.shots),
+      'screen': lambda: part_screen(a.browser, a.shots),
       'drifts': lambda: part_drifts(a.browser, a.shots),
       'zoom': lambda: part_zoom(a.browser, a.shots),
       'box': lambda: part_box(a.browser, a.shots),

@@ -61,6 +61,9 @@ KEYS = {
     ('the measured and analysis profiles on the line charts (Thomson, CHERS, TRANSP)',
      'false'),
     'x': ('profile x axis: distance | R', 'distance'),
+    'ring':
+    ("the flux surface of the movie's space-time panels ('SOL, next to the separatrix', 'SOL, middle', ...)",
+     "'SOL, middle'"),
     'theme':
     ("the look: a theme of the sidebar's (NSTX-U, PPPL, ...); left out, the shown simulation's device's",
      'PPPL'),
@@ -162,6 +165,7 @@ DEFAULTS = {
     'simulation': True,
     'experiment': True,
     'x': 'distance',
+    'ring': 'SOL, next to the separatrix',
     'theme':
     '',  # the shown simulation's device's theme (viewer_plots.device_theme)
     'dark': False,

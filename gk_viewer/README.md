@@ -41,7 +41,7 @@ below).
     wall where a run's own geqdsk gives none (no geqdsk, or a limiter of fewer than 3 points: STEP's `step.geqdsk`
     has 1); the wall only, never the shot and time (`gkview.wall`). Paths relative to `base` like every other
     (`../pictures/...` reaches beside it);
-  - `cluster` (optional): the cluster this viewer serves from, as the header's top-right badge and the browser tab
+  - `cluster` (optional): the cluster this viewer serves from, as the header's badge and the browser tab
     name it: a name, or `{"name": ..., "logo": <image file>}` (else it is recognised: The cluster badge, below);
   - `pgkyl` (optional): the pgkyl executable the commands name (else `pgkyl` from PATH);
   - `thomson_fallback` (optional): a directory of slim HDF5 shot files (the sim-init workflow's `data/h5_slim`);
@@ -49,8 +49,8 @@ below).
     with: PowerPoint files (NSTX-U, PPPL, DIII-D), or for a theme without a public template (TCV, ASDEX Upgrade,
     STEP) the JSON of its brand colours, each with its source (Device themes, below);
   - `device_image` (optional): a picture of the default device's poloidal cross-section (the top-level `device`'s:
-    runs of another device get only their own, from `devices`), drawn behind the poloidal plane when the sidebar's
-    **include device background** is on: `{"file": <relative to base>, "extent": [R_left, R_right, Z_bottom,
+    runs of another device get only their own, from `devices`), drawn behind the poloidal plane when the settings'
+    **drawn on it** has the device background: `{"file": <relative to base>, "extent": [R_left, R_right, Z_bottom,
     Z_top], "opacity": 0.0-1.0}`; extent = where the picture's edges lie in metres (Device background, below);
   - `remote` (optional): `{"host": <ssh host name>, "base": <the path there of base>, "data": <the viewer's data
     directory there>}`, the machine that holds the runs, for a mirror here (Run it anywhere, below).
@@ -80,7 +80,7 @@ device's), `tab`, `frames` (the movie's frames, `pgkyl load --frame` syntax), `p
 compared: `;` between), `box` (a box of cells, below; several: `;` between), `blocks` (the blocks drawn: `1-3,10`),
 `cmp` (a run drawn over this one: `<simulation>/<run>` or a directory), `path` (a run directory to open),
 `background`, `opacity` (the device picture), `mirror` (a half domain shown whole), `quantity`, `grid`, `separatrix`,
-`wall`, `outlines` (what the poloidal plane draws), `electrons`, `ions`, `simulation`, `experiment` (the curves on the
+`wall`, `outlines` (what the poloidal plane draws), `ring` (the space-time panels' flux surface), `electrons`, `ions`, `simulation`, `experiment` (the curves on the
 line charts). A view opens from
 the defaults, then a saved view, then the command line, then the page's address, each overriding the one before; the
 page writes the current view into its address, so a reload or a bookmark comes back to it (the address carries the
@@ -123,8 +123,8 @@ h5py 3.16.0, numpy 2.5.4, matplotlib 3.11.0, and postgkyl's scipy 1.17.1, tables
 
 ## A blank start (2026-11-16)
 With nothing to show (no `viewer.json`, `"sims": []`, or simulations whose directories are missing or hold no run
-that can be read) the page opens whole: the sidebar (simulation and run lists empty and idle, the frame slider idle,
-every other control there), the header (its tiles '—'), the movie (its canvases, titles, axis titles and colour bar,
+that can be read) the page opens whole: the settings (simulation and run lists empty and idle, the frame slider idle,
+every other control there), the header, the movie (its canvases, titles, axis titles and colour bar,
 its controls idle, "no frames (no run)") and every tab, each chart with its panels, axis titles and legend and no data
 in it; the tabs that describe a run's files (Options, Run) say what they show. A note at the top says that there is
 no data yet and how to add some (`viewer.example.json`, or `./view.sh --path DIR`), and why each simulation named
@@ -241,7 +241,7 @@ tried fail it: the map's grid drawn along the chords (ASDEX: 40 of 48 chord poin
 cells whatever the quantity's switch (TCV and DIII-D: 0 of the cell insides changed).
 
 ## The curves shown (2026-11-17; a dropdown since 2026-11-19)
-The sidebar's **curves on the line charts** is one dropdown of four choices, all chosen by default: **Electrons**,
+A tab's **curves** (until 2026-12-10 the sidebar's) is one dropdown of four choices, all chosen by default: **Electrons**,
 **Ions**, **Simulation** and **Experiment** (until 2026-11-19 four switches; the launch keys and the view are the same:
 `--electrons false`, `--ions false`, `--simulation false`, `--experiment false`; the view keeps them: a saved view, the
 `./view.sh` line, the page's address). Below, a "switch" is one of these choices. A curve is drawn when every switch it
@@ -262,8 +262,7 @@ page's curves): Midplane profiles, Targets, Time traces, Probe, both charts of B
 overlay's curves in each. A label goes with its curves (the time traces' region names); a legend entry whose curve
 goes moves to the next curve of its group. A panel left with no curve says which choices emptied it ('ions not
 chosen'); a chart left with none is a note in its place ('Nothing to draw here: simulation not chosen among the
-sidebar curves.'). Unchanged: the maps, each showing one chosen quantity (the movie's poloidal plane, strips and midplane
-profiles; the midplane over time; the diffusivity map; the Static figure and Save figure), the shot's timeline (beam
+curves.'). Unchanged: the maps, each showing one chosen quantity (the movie's poloidal plane and strips; the midplane over time; the diffusivity map; the Static figure and Save figure), the shot's timeline (beam
 power and Thomson line density, where the averaging window is chosen), and the notes under the charts.
 
 Checked (`check_viewer.py` part_species): the 21 line charts of the three NSTX-U simulations, each with another drawn
@@ -289,7 +288,7 @@ environment, `viewer.json` and `runs/` are the checkout's: `ln -s "$PWD/view.sh"
 may be a run directory (its siblings offered beside it), a directory of runs (its last opened), or a simulation's
 directory with `runs/` in it (`gkview.path_simulation`); it opens as a simulation of its own, first in the shot list,
 named after the simulation (`sim2_dense_rho09 (--path)`, past a `runs/` directory); `viewer.json`'s simulations stay
-offered. The sidebar's **directory (--path)** field, under the shot list, holds it: another directory typed there
+offered. The settings' **directory (--path)** field, under the run, holds it: another directory typed there
 (Enter, or leaving the field) replaces it and opens it; emptied, there is none. A path that is none of these says why
 beside the field and leaves the page as it is, unless the page was on the directory before's simulation: that one
 goes (as when the field is emptied), and the default simulation opens. The view keeps the path (the address, a saved view, the
@@ -317,7 +316,7 @@ again only when something is added, with each `sims` entry on one line. Checked:
 data).
 
 ## What the poloidal plane draws: one dropdown (2026-11-19)
-Six sidebar switches of what the poloidal plane draws are one dropdown, **drawn on the poloidal plane**, its choices
+Six sidebar switches of what the poloidal plane draws are one dropdown, **drawn on it** (the settings' Poloidal plane section), its choices
 those of the switches, by the same view keys and launch keys: **the plotted quantity** (`quantity`, on by default; was
 "show the plotted quantity"), **the grid (every cell edge)** (`grid`, off), **the separatrix** (`separatrix`, on),
 **the wall (limiter)** (`wall`, on), **the block boundaries** (`outlines`, on) and **the device background**
@@ -483,62 +482,44 @@ theme chosen). What changed:
   2026-11-29: the simulation whose newest run began last, on that run (New simulations at each launch; The sidebar,
   below).
 
-## The sidebar, the title, the floating bar (2026-11-29)
-- **Dropdowns.** Every choice of one of a few is a dropdown: show (value / change since the first frame / change
-  since the previous frame), profile x axis, theme, and the colour scale of the map figures. They were radio lists;
-  the theme's six names took six lines.
-- **The overlay under the run.** **Draw another run over it** sits under the run (and its reload and sync buttons),
-  before the frame: what is shown, then where in it.
-- **The title.** The sidebar's title is the Gkeyll logo (`logo/`: the project's black and white versions, cropped and
-  600 px wide), then "run viewer". The logo is black on a light page and white on a dark one. Both are in every
-  theme's page CSS (`viewer_plots.logo`, `page_css`), and `body.dark` (marimo's) picks one, so the dark mode switch
-  changes it at once.
-- **The default simulation.** At launch, with no `sim` asked, the page opens the simulation whose newest run began
-  last, on that run. A run begins when its first frame's field file is written (`gkview.run_started`, its mtime;
-  later frames leave it). Picking a simulation in the sidebar still opens its viewer.json default run.
-- **The floating bar.** The movie's bar (play, step, the frame scrubber, the time, speed, loop, interpolate) floats
-  once its place in the movie is off screen: a tile at the bottom of the window, over the movie's column. Its controls
-  work there, so the movie plays while the tabs below are read, and the charts follow it. It goes back to its place
-  when the page scrolls up to it. The space-time choice stays in the movie (it is about one of its panels).
-  `movie_widget.Movie`: an IntersectionObserver on the bar's place; its height is kept while the bar floats, so the
-  page does not jump. (Since 2026-12-04 the compositor places it: below.)
-- **Never cut off (later on 2026-11-29).** The bar floated only once its place was wholly off screen. While the place
-  crossed the window's top or bottom edge (63 px of scrolling each way), the bar stayed in it, cut off down to 5 % of
-  its height: it seemed to vanish for a moment as the page scrolled past the movie's top. It now floats unless its
-  whole place is in view (the observer's 99 % threshold: a place in view up to a sub-pixel), so it is always wholly in
-  the window, in its place or as the tile.
-- **The player's options are kept.** Speed, loop, interpolate and the space-time surface outlive the movie: a change
-  in the sidebar makes a new movie (the movie cell runs again), which starts with the options of the one before
-  instead of 10 frames/s, no loop. They are kept in the tab's `sessionStorage` (`gkv-movie-options`), so a reload of
-  the tab keeps them too; another tab, or a new launch, starts from the defaults.
+## The page on one screen (2026-12-10)
+The movie, the charts and the play bar are in view at once: nothing to scroll to between them. (Sections below that
+say *sidebar* mean a control now in one of the places named here; the launch keys and the saved views are the same.)
+- **Where things are.** Top to bottom: the header (one line: the Settings button, the run, the time step, the highest
+  peak heat flux, the cells with n ≤ 0, Details, Compare a run, Copy link, the cluster); the toolbar (quantity, show,
+  log, view, drift arrows, space-time; at its right, all frames at once); the movie at the left beside the tabs and
+  their charts at the right; the play bar along the bottom of the window.
+- **Settings** (the header's ☰ button, or the run's name; again, or Esc, shuts it): a drawer at the left with the run,
+  the movie's frames, what the poloidal plane draws, the cells picked and the look, in sections that fold.
+- **Details**: the run's description, every target's λq and peak heat flux, where the output is. **Compare a run**:
+  the run drawn over this one.
+- **The tabs.** The six of charts, then two menus: **Run** (Options, Cells, Run) and **Export** (Static figure, Save
+  & export). A tab's own controls (measured, curves, x) are the line over its charts; *about* says what the chart is.
+- **Sizes.** The poloidal plane, the strips and the space-time panels take the height of the window
+  (`movie_widget.Movie`, `layout`). A chart taller than its column is drawn to fit it, down to 45 % of its height
+  (`LivePlot`, `FIT_MIN`), its rows keeping the room their texts take (`rowFit`); under that, the column scrolls by
+  itself, the movie staying. An axis title longer than its axis, or a panel's title wider than its column, is written
+  smaller (`TITLE_MIN`). In a window under 1180 × 680 px (`viewer_plots.ONE_SCREEN`) the page is one column that scrolls, the header and the play bar staying.
+- **The play bar** keeps its place. Its **?** says what the mouse and the keys do. A cell's pgkyl commands open over
+  the movie, above the bar; *fold* leaves their title line only, for the next cells too.
+- **Gone:** the midplane profiles inside the movie (the Midplane profiles tab, now beside it, follows the movie too).
 
-Checked: `check_viewer.py --parts sidebar --browser <chrome-headless-shell>` (new, on this data directory's own
-simulations), 6 of 6:
-- a fresh launch opens Sim 2 (drifts, run E) on prod_drifts_m4_cfl34, the newest run;
-- the four choices are dropdowns;
-- every theme's page CSS has the black logo, and the white one under `body.dark`;
-- in the page, the title, shot, run, the overlay and the frame come in that order;
-- the bar stays in its place at first; scrolled 1500 px, it is a tile at the bottom of the window, and its play button
-  drew 51 frames there; it is back in its place when the page scrolls up.
+How: `gk_viewer.py`'s cells named `at_...` are placed by `viewer_plots.LAYOUT_CSS` (a grid; marimo writes a cell's
+name on the page, `data-cell-name`), in the page CSS of every theme. `movie_widget.PageShell` works the header's
+buttons, `movie_widget.TabBar` is the tabs. A tab's contents are built when it is first opened (`tab_page`).
 
-Later on 2026-11-29 the part has 8 checks, and passed 8 of 8 three times in a row:
-- 24 scroll positions 8 px apart across the window's top edge: the bar is wholly in the window at every one. Before the
-  fix, 8 of them showed it cut off, as did a 670 px window at the bottom edge.
-- 30 frames/s, loop, interpolate and the third surface chosen, then the sidebar's show changed: the new movie starts
-  with them. A reload kept them too (checked by hand).
+Kept from 2026-11-29: every choice of one of a few is a dropdown; the Gkeyll logo is black on a light page and white
+on a dark one (`viewer_plots.logo`); with no `sim` asked, the page opens the simulation whose newest run began last, on
+that run (a run begins when its first frame's field file is written, `gkview.run_started`); speed, loop and interpolate
+outlive the movie (a change that makes a new one starts it with them: the tab's `sessionStorage`, `gkv-movie-options`).
 
-The tabs below the movie load lazily, once scrolled to, so the part now scrolls to the bottom until the page is tall
-enough before scrolling 1500 px. Before, a page that had not loaded them yet stopped at 412 px, and the bar, rightly,
-did not float. Also checked by hand, with nothing failing: the bar on top at 22 positions down the whole page; while
-playing, after a pause (the kernel re-runs the frame's cells), with the Time traces tab opened, and after the movie was
-rebuilt while scrolled down.
-
-`part_devices` now reads and picks the theme in its dropdown, and expects a fresh launch on the newest run's
-simulation; it needs the device runs, which are not on Stellar-AI. `--parts themes,fonts,discover` pass. Screenshots,
-light and dark, looked right.
+Checked: `check_viewer.py --parts screen,charts,drifts,picks,labels,fonts --browser <chrome>` (`screen` in place of
+`sidebar`): the page fits 1680 × 1000, 1440 × 800 and 1200 × 690 windows with nothing to scroll to; the settings, the
+panels and the eleven tabs open; the play button plays; the charts' texts are clear of one another at 1680 and 1280 px
+wide. One failure, older than the layout: the static figure's arrow spacing against its key (`drifts`).
 
 ## Drift arrows (2026-12-01)
-**Drifts drawn as arrows (their sum)**, under *drawn on the poloidal plane*: none at first. Each drift picked is added
+**Drift arrows**, in the toolbar (until 2026-12-10 in the sidebar): none at first. Each drift picked is added
 to the sum, and the poloidal plane draws one arrow per cell, from its centre. The drifts are:
 - **E×B** (`ExB_vel`), the same for every species;
 - **∇B** (`gradB_vel`), **curvature** (`curv_vel`) and **diamagnetic** (`diamag_vel`), each of a species: a dropdown
@@ -653,7 +634,7 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
   (`Movie.rz_zoom`). The static figure, the figure export, the MP4 and the diffusivity maps then draw that box,
   titled *zoomed*, with the arrows' key for the box. The static figure and the movie export also state the box
   (`viewer_plots.zoom_note`).
-- **The bar, placed by the compositor.** A CSS scroll-driven animation (`view-timeline` on the bar's place) now puts
+- **The bar, placed by the compositor** (until 2026-12-10: it now stays at the window's bottom). A CSS scroll-driven animation (`view-timeline` on the bar's place) now puts
   the bar in its place or as the tile at the bottom, in the same frame as the scroll. The IntersectionObserver
   placed it one frame after the scroll. In a screencast of a wheel scroll past the movie, the bar was cut off or gone
   in 2 frames each way; now in none, playing or not. A browser without scroll-driven animations keeps the observer.
@@ -686,7 +667,7 @@ Checked: `check_viewer.py --parts zoom --browser <chrome-headless-shell>`, 11 of
   movie, over the cells or the wall; the halos keep them readable.
 
 Checked with `check_viewer.py --browser <chrome-headless-shell>`:
-- `sidebar`, 9 of 9. New: a screencast (CDP's, every frame the compositor paints) while the mouse wheel scrolls
+- `sidebar` (since 2026-12-10 `screen`), 9 of 9. New: a screencast (CDP's, every frame the compositor paints) while the mouse wheel scrolls
   20 × 80 px past the bar's place and back. The play button was whole in all 104 frames paused and all 109 playing.
   The same measurement on the old bar found it cut off or gone in 2 frames each way.
 - `zoom`, 15 of 15. New: a map drawn in a box shows that box, titled zoomed, with the box's key; maps with drift
@@ -706,7 +687,7 @@ yapf 0.43.0 and ruff 0.12.11 are clean.
 
 ## The cluster badge (2026-12-08)
 With two viewers open at once (on Perlmutter and on Stellar-AI, say), each names the cluster it serves from: a
-badge in the header's top-right corner (the cluster's logo, else its name as text, and the host under it) and the
+badge at the header's right end (the cluster's logo, else its name as text; the host on hover) and the
 browser tab's title (`Gkeyll run viewer · Perlmutter`). `gkview.this_cluster` decides, once per launch:
 - viewer.json's `cluster` wins: a name, or `{"name": ..., "logo": <image file, relative to base>}`;
 - else a cluster of `gkview.KNOWN_CLUSTERS` any of whose marks matches: an environment variable (Perlmutter:
@@ -750,7 +731,7 @@ blocks around an X-point at 16 pt), the label moves to the nearest clear point (
 leader line back to its block. Every label lies inside the box with its whole text.
 
 ## Static: every movie frame on one plot (2026-12-08)
-A switch in the sidebar, above the frame slider: on (static), the Midplane profiles and Targets tabs draw every movie
+A switch in the toolbar, **all frames at once**: on (static), the Midplane profiles and Targets tabs draw every movie
 frame at once, one curve per frame coloured by its time (viridis from dark blue, cut at 0.82 before its yellow, so the
 latest frame is neon green), with a colour bar of the times; off (dynamic), the shown frame and the playback, as
 before. The movie keeps playing the map either way. In static mode time takes the colour, so the species are told
@@ -783,7 +764,7 @@ The Probe tab shows postgkyl's profiles of the sidebar's quantity across a box o
 from one cell to another for the box between them (across blocks too, as far as their cells line up: psi neighbours,
 theta chains, the short way round the core); **Alt-click** a cell for its whole psi line (every row, inside out, at
 that theta cell, through each block's psi neighbour); **Alt-Shift-click** for its theta line (the whole ring or chain at
-that row); **Esc** for none. Or type it in the sidebar's **cell box** field: `b,i,j to b,i,j` (corners), `b,:,j` (a psi
+that row); **Esc** for none. Or type it in the settings' **cell boxes** field: `b,i,j to b,i,j` (corners), `b,:,j` (a psi
 line), `b,i,:` (a theta line); i is the file's row, as the probe's. The view keeps it (`--box`, the page's address).
 
 The box's cells are shaded on the movie. A box one cell wide shows one panel (along psi or along theta), its cells'
@@ -867,42 +848,45 @@ on exit. Not yet run against a real second machine (and not on macOS: its rsync,
 Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetch_flux.sh`), not the mirror.
 
 ## What it shows
-- **Sidebar:** the Gkeyll logo and "run viewer" (black on a light page, white on a dark one), shot (searchable: type
-  `203899`), the directory field, run (every run directory of that simulation with a topology file and at least one
-  frame; viewer.json's default run, or at launch the newest run), **draw another run over it** (the overlay, see
-  below), frame (slider + number box; it moves the movie too),
-  movie frames (the frames the movie and the exported movie play: blank = all frames, `12`, `3,7,12`, `0:20` =
-  frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; the ⓘ beside the field says on hover what the
-  entry selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)", and how to write one; an entry
-  that selects nothing says why under the field), probe cells (block,i,j, or a click on the movie; several: `;`
-  between, or Ctrl-click / ⌘-click), **cell boxes** (the Probe tab's profiles across boxes of cells, below), quantity, value / change since the first frame / change since the previous
-  frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,
-  outboard/inboard midplane), **drawn on the poloidal plane** (one dropdown since 2026-11-19, below: the plotted
-  quantity, the grid, the separatrix, the wall, the block boundaries, the device background, the full domain of a
-  half domain), **background opacity** (when `viewer.json` names a picture of the shown run's device: behind the
-  poloidal plane, in the movie and every map figure), **blocks drawn** (none chosen:
-  every block; see below), **curves on the line charts** (a dropdown of four choices, Electrons, Ions, Simulation
-  and Experiment, all chosen by default; The curves shown, below), profile x axis (distance from the separatrix or R),
-  **theme** (NSTX-U, PPPL, DIII-D, TCV, ASDEX Upgrade or STEP: the shown simulation's device's until one is
-  clicked; see Look and Device themes) and **dark mode** (off by default since 2026-11-17; on = the theme's dark look,
-  page and figures together, no reload).
-- **Header:** run, domain, cell count, frame span, key options; the full path of the simulation output (and the
-  overlay's) with its file names; tiles for t, time step, λq and peak heat flux at each target, cells with n ≤ 0.
+- **Header** (The page on one screen, above): the Settings button, the run's name, the time step, the highest peak heat
+  flux of the targets, the cells with n ≤ 0; **Details** (the run's domain, cell count, frame span, key options, every
+  target's λq and peak heat flux, the full path of the simulation output and the overlay's with its file names);
+  **Compare a run** (the overlay, see below); **Copy link** (the page's address, which reopens this view, without
+  the access token); the cluster.
+- **Toolbar:** quantity, **show** (value / change since the first frame / change since the previous frame: the last
+  shows fronts moving), log scale, **view** (whole domain, whole machine, lower/upper divertor, outboard/inboard
+  midplane), **drift arrows** (below), **space-time** (the flux surface of the movie's space-time panels), **all
+  frames at once** (Static, below).
+- **Settings:** shot (searchable: type `203899`), run (every run directory of that simulation with a topology file and
+  at least one frame; viewer.json's default run, or at launch the newest run), the directory field; frame (slider +
+  number box; it moves the movie too), frames played (the frames the movie and the exported movie play: blank = all
+  frames, `12`, `3,7,12`, `0:20` = frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; the ? beside the
+  field says on hover what the entry selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)",
+  and how to write one; an entry that selects nothing says why under the field); **drawn on it** (what the poloidal
+  plane draws, one dropdown, below: the plotted quantity, the grid, the separatrix, the wall, the block boundaries,
+  the device background), the full domain of a half domain, **blocks** (none chosen: every block; see below),
+  **background opacity** (when `viewer.json` names a picture of the shown run's device: behind the poloidal plane, in
+  the movie and every map figure); probe cells (block,i,j, or a click on the movie; several: `;` between, or
+  Ctrl-click / ⌘-click) and **cell boxes** (the Probe tab's profiles across boxes of cells, below); **theme** (NSTX-U,
+  PPPL, DIII-D, TCV, ASDEX Upgrade or STEP: the shown simulation's device's until one is chosen; see Look and Device
+  themes) and **dark mode** (off by default since 2026-11-17; on = the theme's dark look, page and figures together,
+  no reload).
 - **Movie** (`movie_widget.py`): poloidal plane (wall, separatrix dashed), every cell unrolled (the
   posters' strips), one flux surface of each strip against time (space-time: a disturbance running along the field
-  is a slanted streak; the surface is outlined in the strips and chosen in the movie's bar), and the outboard /
-  inboard midplane profiles. Cells with no usable value are hatched (below). It plays in the browser: every frame it plays is sent to the page once (8-bit colour
-  indices, 0.1-0.6 MB for these runs) and drawn on canvases at 2-60 frames/s, with no kernel round trips and so no
+  is a slanted streak; the surface is outlined in the strips and chosen in the toolbar). Cells with no usable value are
+  hatched (below). It plays in the browser: every frame it plays is sent to the page once (8-bit colour indices, 0.1-0.6 MB for these runs) and drawn on canvases at 2-60 frames/s, with no kernel round trips and so no
   fading. One colour scale over the frames it plays. Space: play / pause; arrows: step; loop; "interpolate" blends
   neighbouring frames for display only (labelled on the page). A click on a cell probes it (outlined in every
   panel), a Ctrl-click (⌘-click) adds one to compare (Comparing cells and boxes, above); a click on the space-time
   strip probes that cell and moves to that time. A box dragged on the poloidal plane
   zooms into it (Zooming the poloidal plane, above). The open tab's charts follow it
-  as it plays (below); the notebook (tiles, slider, every tab redrawn) follows when playback pauses or on a scrub,
+  as it plays (below); the notebook (header, slider, every tab redrawn) follows when playback pauses or on a scrub,
   step or click.
   Quantities: n, T, T_par, T_perp, u_par per species, ion Mach number, φ, q_par (total) and q_perp, the part of
   q_par carried by perpendicular energy.
-- **Tabs:**
+- **Tabs**, each line chart's with **curves** (a dropdown of four choices, Electrons, Ions, Simulation and
+  Experiment, all chosen by default; The curves shown, above) and the profiles' with **x** (distance from the
+  separatrix or R); the last five in the Run and Export menus:
   - *Midplane profiles*: outboard and inboard (n, T, u_par, Mach, φ; shown frame against the first), the shot's
     measured profiles over them (Thomson n_e and T_e, CHERS T_i, TRANSP T_i and n_D; below), and the selected
     quantity at the midplane over (radius, time).
@@ -945,8 +929,7 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   SVG is not laid out as expected (a plotly upgrade) it uses plotly's own updates instead, at most a third of the
   time. A line in pieces (a box's edge values: NaN between them, which plotly draws as one path per piece) is drawn
   whole into plotly's first path, its others emptied (before 2026-12-09 the others kept the frame plotly last drew: a
-  stale line behind the playing one). *Cells* and *Static figure* change when playback pauses. A tab's charts are
-  drawn once scrolled into view.
+  stale line behind the playing one). *Cells* and *Static figure* change when playback pauses.
 
   A step, a pause or a sidebar change re-runs the notebook's tabs, and marimo renders each chart again into its
   element, emptying it first. The chart shown is put back at once, held at its frame, while the new one is drawn
@@ -1492,6 +1475,6 @@ profiles carry Thomson points on both sides. 11-03 run without --browser: 14/14 
 ## Cost
 One frame ~0.05 s (all blocks, 15 files each). The movie and the time traces need every frame once: Sim 1 357
 frames 31 s, the 2025 run 401 frames 25 s, Sim 2 31 frames 5 s; later loads read only new or rewritten frames
-(`reload frames` in the sidebar for a live run). The cache keeps every cell of every quantity (float32): 11.6 MB
+(`reload frames` in the settings for a live run). The cache keeps every cell of every quantity (float32): 11.6 MB
 for Sim 1, 8.4 MB for Sim 2, 7.0 MB for the 2025 run (`runs/cache`). Bump `gkview.CACHE_VERSION` when a summary
 definition changes. A movie export renders ~0.3 s a frame (Sim 1's 357 frames: ~2 min).

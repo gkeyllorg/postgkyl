@@ -4,12 +4,15 @@ round trips. (Stepping the notebook's own frame re-runs its cells, a PNG every ~
 outputs meanwhile: the fade between frames.)
 
 Panels: the poloidal plane; every cell unrolled (the posters' strips); one flux surface of each strip against time
-(space-time: a disturbance running along the field is a slanted streak, its slope the speed); the outboard and
-inboard midplane profiles. The page writes its frame back to the notebook when playback pauses or the frame is
-scrubbed or stepped, so the tiles and tabs follow; the notebook's frame slider moves the movie too.
+(space-time: a disturbance running along the field is a slanted streak, its slope the speed). The page writes its
+frame back to the notebook when playback pauses or the frame is scrubbed or stepped, so the header and the charts
+follow; the notebook's frame slider moves the movie too.
 
-The data: the per-frame cache (gkview.summary, 'fld|<qty>' = every cell's cell average, 'mid|<side>|<qty>' = the
-midplane profiles). 'Interpolate' blends neighbouring frames for display only (it is labelled on the page).
+The data: the per-frame cache (gkview.summary, 'fld|<qty>' = every cell's cell average). 'Interpolate' blends
+neighbouring frames for display only (it is labelled on the page).
+
+Also the page's other parts drawn in the browser: the charts (LivePlot), the tabs' bar (TabBar), the header's buttons
+(PageShell) and what the page loads once (PlotlyLoader, FontLoader, BackgroundLoader).
 """
 import base64
 import hashlib
@@ -46,16 +49,23 @@ CMD_CSS = """
 .gkv-cmd.on { display: block; }
 .gkv-cmd .hd { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .gkv-cmd .hd .what { flex: 1; opacity: 0.85; }
+.gkv-cmd.folded > :not(:first-child) { display: none; }
 .gkv-cmd button { cursor: pointer; border-radius: 4px; border: 1px solid var(--border, #8888); padding: 1px 8px;
   background: transparent; color: inherit; font: inherit; font-size: 11px; }
 .gkv-cmd pre { margin: 3px 0 2px; padding: 6px 8px; overflow-x: auto; white-space: pre; font-size: 11.5px;
   line-height: 1.35; border-radius: 4px; background: var(--muted, #8881); user-select: all; }
 """
 CMD_JS = r"""
-function cmdBox(parent) {
+// folds: with a button that folds it to its one title line (the movie's, which lies over the page: kept folded or not
+// for the next ones, in this tab's sessionStorage)
+function cmdBox(parent, folds) {
   const box = document.createElement('div');
   box.className = 'gkv-cmd';
   parent.append(box);
+  const FOLD = 'gkv-cmd-folded';
+  const fold = on => { box.classList.toggle('folded', on);
+    try { sessionStorage.setItem(FOLD, on ? '1' : ''); } catch (e) { /* no storage here: open on a reload */ } };
+  try { if (folds) box.classList.toggle('folded', sessionStorage.getItem(FOLD) === '1'); } catch (e) { /* none */ }
   async function copy(text, btn) {
     try { await navigator.clipboard.writeText(text); }
     catch (e) {   // no clipboard API (an http page that is not localhost): select and copy
@@ -72,7 +82,11 @@ function cmdBox(parent) {
         if (m) { if (!m.names.includes(it.name)) m.names.push(it.name); } else merged.push({ names: [it.name], text: it.text }); }
       box.innerHTML = '';
       const top = document.createElement('div'); top.className = 'hd';
-      top.innerHTML = `<span class="what"><b>pgkyl</b> ${title || ''}</span><button class="x" title="close">close</button>`;
+      top.innerHTML = `<span class="what"><b>pgkyl</b> ${title || ''}</span>${folds ? '<button class="f"></button>' : ''}` +
+        '<button class="x" title="close">close</button>';
+      const f = top.querySelector('.f');
+      if (f) { const name = () => { f.textContent = box.classList.contains('folded') ? 'show' : 'fold'; };
+        f.onclick = () => { fold(!box.classList.contains('folded')); name(); }; name(); }
       top.querySelector('.x').onclick = () => box.classList.remove('on');
       box.append(top);
       for (const m of merged) {
@@ -89,6 +103,11 @@ function cmdBox(parent) {
     el: box,
   };
 }
+"""
+
+# the page fits the window here (viewer_plots.page_css): no scrolling but inside its columns
+ONE_JS = r"""
+const onePage = () => getComputedStyle(document.documentElement).getPropertyValue('--gkv-one').trim() === '1';
 """
 
 
@@ -124,7 +143,6 @@ def movie_data(run,
                qty,
                mode='value',
                log=False,
-               x_mode='distance',
                frames=None,
                blocks=None,
                mirror=False):
@@ -132,9 +150,7 @@ def movie_data(run,
     numbers to play (default: all); changes stay relative to the run's first / the previous written frame. blocks:
     draw only these (None: all): the colour scale, the poloidal view and the strips are theirs. mirror: a half domain
     shown whole on the poloidal plane (viewer_plots.z_signs: the page draws each cell's mirror image too)."""
-  label, sym, unit, scale, kind = gv.quantities(run)[qty]
-  sym, u = tl.plain(f'${sym}$'), tl.plain(
-      f' (${unit}$)') if unit else ''  # the canvas draws plain text
+  label, _, _, scale, kind = gv.quantities(run)[qty]
   allf = [int(k) for k in summ['frames']]
   have = set(allf)
   frames = allf if frames is None else [
@@ -156,8 +172,8 @@ def movie_data(run,
                       mode,
                       log,
                       step_first=(mode == 'step' and rows[0] == 0))
-  norm, ticks, fmt, cblabel, cmap, rel = sc['norm'], sc['ticks'], sc['fmt'], sc[
-      'label'], sc['cmap'], sc['rel']
+  norm, ticks, fmt, cblabel, cmap = (sc[x] for x in ('norm', 'ticks', 'fmt',
+                                                     'label', 'cmap'))
   with np.errstate(invalid='ignore'):
     tt = np.ma.filled(norm(np.ma.masked_invalid(V)), np.nan)
   none = gv.unusable(qty, summ[f'fld|{qty}'][rows])
@@ -238,33 +254,6 @@ def movie_data(run,
     for r in range(len(RINGS)):
       rings[r]['strips'].append(cols[r].tolist())
 
-  # midplane profiles of the same quantity and mode, from the cache
-  sides = []
-  for side in vp.midplane_sides(run, sel):
-    R, rsep = gv.midplane_radii(run, side)
-    x, xsep, xlab = vp.side_coordinate(R, rsep, side, x_mode)
-    P = vp.mode_values(summ[f'mid|{side}|{qty}'].astype(np.float64), rows, mode,
-                       kind, scale) * (100 if rel else 1)
-    o = np.argsort(x)
-    o = o[gv.stack_rows(run, side, sel)[o]]  # the chosen blocks' rows
-    pg = pc.midplane(run, side, qty, '{frame}', sel)
-    sides.append(
-        dict(name=f'{side} midplane',
-             x=rnd(x[o]),
-             sep=float(xsep) if np.isfinite(xsep) else None,
-             xlabel=tl.plain(xlab),
-             v=_b64(P[:, o].astype(np.float32)),
-             pg=pg if mode == 'value' else
-             '# the chart shows the change; this, the values\n' + pg))
-  pv = np.concatenate(
-      [np.frombuffer(base64.b64decode(s['v']), np.float32)
-       for s in sides]) if sides else np.zeros(1)
-  pv = pv[np.isfinite(pv)]
-  plo, phi = (float(pv.min()), float(pv.max())) if len(pv) else (0.0, 1.0)
-  pad = 0.06 * (phi - plo or abs(phi) or 1.0)
-  ylab = (f'{sym} change (%)' if rel else
-          (f'{sym}' + (' change' if mode != 'value' else '') + u))
-
   # cells with n <= 0 (any species) or no usable value, per frame: hatched
   bad = none.copy()
   for s in run.species:
@@ -274,8 +263,6 @@ def movie_data(run,
     drawn[keep] = True
     bad &= drawn
   ts, tu = vp.time_unit(summ['t'])
-  species = next((s for s in run.species if qty.endswith(f'_{s}')),
-                 'ion' if qty == 'mach' else None)
   # pgkyl commands (pgkyl_cmd) for a click on a cell: the page fills in the block, the file's indices, the frame
   # and the frame a change is taken from ({ref}: the run's first frame, or the previous written one)
   pg = dict(blocks=[[
@@ -323,12 +310,6 @@ def movie_data(run,
       rings=rings,
       bad=[np.nonzero(r)[0].tolist() for r in bad],
       bad_note=vp.hatch_note(qty),
-      prof=dict(sides=sides,
-                ylim=[plo - pad, phi + pad],
-                ylabel=ylab,
-                first=mode == 'value',
-                zero=mode != 'value' or kind != 'pos'),
-      species=species,
       title=f'{label}' +
       ('' if mode == 'value' else f', change since {vp.SINCE[mode]}'),
       pg=pg)
@@ -403,7 +384,8 @@ def drift_key(layer, box):
 
 
 class Movie(anywidget.AnyWidget):
-  """The page-side player: data (movie_data), look (movie_look), zoom (a key of data['boxes']), frame (the frame
+  """The page-side player: data (movie_data), look (movie_look), zoom (a key of data['boxes']), ring (which of RINGS the
+    space-time panel draws), frame (the frame
     number shown; the page sets it on pause / scrub / step, the notebook sets it from its slider), probes (the cells
     clicks picked, Ctrl or Cmd adding one; a click on the space-time strip also moves to that time), box_pick and
     box_cells (boxes of cells: the page's gesture, the notebook's boxes; several of either: each in its colour,
@@ -417,6 +399,8 @@ class Movie(anywidget.AnyWidget):
   data = traitlets.Dict().tag(sync=True)
   look = traitlets.Dict().tag(sync=True)
   zoom = traitlets.Unicode('whole domain').tag(sync=True)
+  ring = traitlets.Int(0).tag(
+      sync=True)  # the space-time panel's surface (RINGS)
   background = traitlets.Dict({}).tag(sync=True)
   layers = traitlets.List(layer_kinds(vp.Layers())).tag(sync=True)
   drifts = traitlets.Dict({}).tag(sync=True)
@@ -476,43 +460,24 @@ class Movie(anywidget.AnyWidget):
       self.send(drift_key(self._layer, [float(v) for v in content['box']]))
 
   _css = CMD_CSS + """
-.gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 10px 12px 12px;
-  border-radius: 8px; outline: none; box-sizing: border-box; width: 100%; }
-.gkv-movie .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; z-index: 40; }
-/* (the z-index: the bar's wherever it is fixed, floating or moved by the scrolling; the script raises the movie's
-   marimo cell to it) */
-.gkv-movie .bar-slot { margin-bottom: 10px; }
-/* the bar while its place is not wholly in view: a tile at the bottom of the window, over the movie's column. Where
-   the browser has scroll-driven animations, the bar is always fixed and the scrolling itself moves it (no script:
-   the compositor draws it in its place or as the tile in the same frame as the page it scrolls); elsewhere a script
-   moves it (the class floating), a frame or more after the page has scrolled */
-.gkv-movie .bar.floating { position: fixed; bottom: 14px; box-sizing: border-box; padding: 8px 12px;
-  border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
+.gkv-movie { font-family: var(--nm-font); color: var(--nm-ink); background: var(--nm-surf); padding: 4px 0 0;
+  outline: none; box-sizing: border-box; width: 100%; }
+.gkv-movie .bar { display: flex; align-items: center; gap: 10px; font-size: 13px; z-index: 40; white-space: nowrap;
+  position: fixed; left: 0; right: 0; bottom: 0; height: var(--gkv-bar, 52px); box-sizing: border-box; padding: 0 16px;
+  background: var(--nm-surf); border-top: 1px solid var(--nm-axis); }
+/* (the z-index: over the cells marimo raises; the script raises the movie's marimo cell to it) */
+.gkv-movie .help { display: none; position: fixed; right: 16px; bottom: calc(var(--gkv-bar, 52px) + 10px); z-index: 41;
+  width: min(34rem, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto; box-sizing: border-box; padding: 10px 16px;
+  font-size: 13px; line-height: 1.45; border: 1px solid var(--nm-axis); border-radius: 8px; background: var(--nm-surf);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
-@supports (animation-timeline: view()) {
-  /* the slot (as tall as the bar, set by the script) is the timeline: 'entry 100%' to 'exit 0%' is the range where all
-     of it is in view (contain), where the bar lies on it; anywhere else, the tile (--gkv-tile, -in0, -in1: the
-     script's, from the window and the scroller) */
-  .gkv-movie .bar-slot { view-timeline: --gkv-slot block; }
-  .gkv-movie .bar { position: fixed; top: 0; box-sizing: border-box; animation: gkv-bar-at linear both;
-    animation-timeline: --gkv-slot; }
-  .gkv-movie .bar::before { content: ''; position: absolute; inset: -8px -12px; z-index: -1; pointer-events: none;
-    border-radius: 10px; border: 1px solid var(--nm-axis); background: var(--nm-surf);
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); animation: gkv-bar-tile linear both; animation-timeline: --gkv-slot; }
-}
-@keyframes gkv-bar-at {
-  entry 0%, entry 99.9% { transform: translateY(var(--gkv-tile)); }
-  entry 100% { transform: translateY(var(--gkv-in0)); }
-  exit 0% { transform: translateY(var(--gkv-in1)); }
-  exit 0.1%, exit 100% { transform: translateY(var(--gkv-tile)); }
-}
-@keyframes gkv-bar-tile {
-  entry 0%, entry 99.9% { opacity: 1; }
-  entry 100%, exit 0% { opacity: 0; }
-  exit 0.1%, exit 100% { opacity: 1; }
-}
-/* the space-time surface: over its panel (it was in the bar) */
-.gkv-movie .ring-pick { display: flex; height: 24px; margin: 0 0 6px; font-size: 13px; }
+.gkv-movie .help.on { display: block; }
+.gkv-movie .help dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
+.gkv-movie .help dt { color: var(--nm-ink2); }
+.gkv-movie .help dd { margin: 0; }
+/* a click's pgkyl commands: over the movie, above the bar */
+.gkv-movie .gkv-cmd { position: fixed; left: 16px; bottom: calc(var(--gkv-bar, 52px) + 10px); z-index: 41; margin: 0;
+  width: min(54rem, calc(100vw - 32px)); max-height: max(12rem, 32vh); overflow: auto; box-sizing: border-box;
+  background: var(--nm-surf); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
 .gkv-movie button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px;
   border-radius: 6px; border: 1px solid var(--nm-axis); background: var(--nm-grid); color: var(--nm-ink); cursor: pointer;
   padding: 0; }
@@ -522,18 +487,17 @@ class Movie(anywidget.AnyWidget):
   border-radius: 6px; padding: 3px 6px; font: inherit; }
 .gkv-movie .time { font-variant-numeric: tabular-nums; min-width: 17em; color: var(--nm-ink); }
 .gkv-movie label { display: inline-flex; gap: 4px; align-items: center; color: var(--nm-ink2); }
-.gkv-movie .grid { display: flex; gap: 12px; align-items: flex-start; }
+.gkv-movie .grid { display: flex; gap: 16px; align-items: flex-start; }
 .gkv-movie canvas { display: block; cursor: crosshair; }
 .gkv-movie canvas.rz { touch-action: none; }
 .gkv-movie .left { position: relative; }
-/* back to the sidebar's view, at the right end of the poloidal plane's title while it is zoomed */
+/* back to the toolbar's view, at the right end of the poloidal plane's title while it is zoomed */
 .gkv-movie button.unzoom { position: absolute; top: 2px; transform: translateX(-100%); width: auto; height: 20px;
   padding: 0 8px; font-size: 12px; white-space: nowrap; }
 .gkv-movie button.unzoom[hidden] { display: none; }
-.gkv-movie .hint { color: var(--nm-ink2); font-size: 12px; margin-top: 6px; }
 """
 
-  _esm = CMD_JS + r"""
+  _esm = ONE_JS + CMD_JS + r"""
 const ICON = {
   play: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>',
   pause: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg>',
@@ -566,10 +530,10 @@ function render({ model, el }) {
     cells.forEach((c, r) => { where[c] = r; });
     return { ...s, rects, cells, where };
   });
-  const sides = D.prof.sides.map(p => ({ ...p, v: f32(p.v), nrow: p.x.length }));
   let L = model.get('look'), lut = [], lutRGB = [];
   let pos = Math.max(0, D.frames.indexOf(model.get('frame'))); if (D.frames.indexOf(model.get('frame')) < 0) pos = n - 1;
-  let playing = false, raf = 0, last = 0, ring = 0, lastSent = null;
+  let playing = false, raf = 0, last = 0, lastSent = null;
+  const ring = () => Math.min(Math.max(model.get('ring') || 0, 0), D.rings.length - 1);   // the space-time surface
   // the poloidal plane zoomed on the page (a box dragged on it, then panned): zbox, its [R0, R1, Z0, Z1] in metres; null:
   // the box of the view chosen in the sidebar. Each view keeps its own zoom until it is reset (a double-click, the
   // reset button): it outlives the player as the options do (a sidebar change makes a new movie: another quantity,
@@ -646,7 +610,7 @@ function render({ model, el }) {
   readDrifts(); askKey(); tellZoom();
 
   el.classList.add('gkv-movie'); el.tabIndex = 0;
-  el.innerHTML = `<div class="bar-slot"><div class="bar">
+  el.innerHTML = `<div class="bar">
       <button class="play" title="play / pause (space)"></button>
       <button class="prev" title="previous frame (left arrow)">${ICON.prev}</button>
       <button class="next" title="next frame (right arrow)">${ICON.next}</button>
@@ -655,15 +619,15 @@ function render({ model, el }) {
       <label>speed <select class="fps">${[2, 5, 10, 20, 30, 60].map(f => `<option value="${f}"${f === 10 ? ' selected' : ''}>${f} frames/s</option>`).join('')}</select></label>
       <label><input type="checkbox" class="loop"> loop</label>
       <label title="blend neighbouring frames for display: smoother motion, but the in-between images are not simulation output"><input type="checkbox" class="interp"> interpolate</label>
-    </div></div>
-    <div class="grid"><div class="left"><canvas class="rz"></canvas><canvas class="prof"></canvas>
-      <button class="unzoom" hidden title="back to the view chosen in the sidebar (or double-click the plane)">reset zoom</button></div>
+      <button class="ask" title="what the mouse and the keys do here">?</button>
+    </div>
+    <div class="grid"><div class="left"><canvas class="rz"></canvas>
+      <button class="unzoom" hidden title="back to the view chosen in the toolbar (or double-click the plane)">reset zoom</button></div>
       <div class="right"><canvas class="strips"></canvas>
-        <label class="ring-pick">space-time along <select class="ring">${D.rings.map((r, i) => `<option value="${i}">${r.label}</option>`).join('')}</select></label>
         <canvas class="st"></canvas></div></div>
-    <div class="hint"></div>`;
+    <div class="help"></div>`;
   const $ = s => el.querySelector(s);
-  const cmd = cmdBox(el);
+  const cmd = cmdBox(el, true);
   // the click's pgkyl commands: a cell (its value, its block's map at the frame, its history), a midplane profile
   const fillT = (t, vals) => t.replace(/\{(\w+)\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
   function cellOf(c) {
@@ -682,21 +646,11 @@ function render({ model, el }) {
                .concat(DR ? [{ name: `the drift arrows at frame ${v.frame}`, text: fillT(DR.cmd, v) }] : []),
              `· block ${b}, cell i = ${i} (psi, the file's), j = ${j} (theta)`);
   }
-  // the bar floats unless all of its place is in view (the page scrolled past the movie's top, not down to it, or the
-  // place across the window's edge, where the bar would be cut off): a tile at the bottom of the window over the
-  // movie's column, back in its place once that is wholly in view; its place keeps the bar's height meanwhile, so the
-  // page does not jump. With scroll-driven animations (CSS: gkv-bar-at), the scrolling moves it, in the frame it is
-  // drawn: here only the sizes it is moved by (the place's height, where the window and the scroller are). Without
-  // them an IntersectionObserver floats it once told, a frame or more after the scroll (more while the page is busy,
-  // the movie playing: the bar was seen scrolled off the top meanwhile)
-  const bar = $('.bar'), slot = $('.bar-slot'), SDA = CSS.supports('animation-timeline', 'view()');
+  const bar = $('.bar');
   function ancestors() {   // the movie's elements in the page, innermost first, across the shadow root
     const out = [];
     for (let n = el.parentNode || el.host; n && n !== document; n = n.parentNode || n.host) if (n.nodeType === 1) out.push(n);
     return out;
-  }
-  function scroller() {   // the nearest scrolling ancestor (marimo's #App); null: the window
-    return ancestors().find(n => /(auto|scroll)/.test(getComputedStyle(n).overflowY)) || null;
   }
   // the bar's z-index holds only inside its nearest stacking context. marimo raises a cell to z-index 30 under the
   // pointer and to 20 with the focus in it (a click on the bar or the movie puts it there), each then a stacking
@@ -705,67 +659,23 @@ function render({ model, el }) {
   // over every cell marimo raises (inline: over marimo's rules); the render that set it clears it
   const me = el.dataset.render, cell = ancestors().find(n => n.classList.contains('marimo-cell'));
   if (cell) { cell.style.setProperty('z-index', getComputedStyle(bar).zIndex); cell.dataset.gkvBar = me; }
-  const px = v => (parseFloat(v) || 0);   // a scroll-padding ('auto': 0)
-  function placeBar() {
-    const s = slot.getBoundingClientRect();
-    if (SDA) {
-      // the bar's height reserved in its place; where the place is wholly in view the bar lies on it: its top runs from
-      // the scrollport's bottom less that height (entry 100%) to the scrollport's top (exit 0%); else the tile, its
-      // backdrop (8 px round the bar) 14 px off the window's bottom
-      const h = bar.offsetHeight, sc = scroller(), cs = sc && getComputedStyle(sc);
-      const top = sc ? sc.getBoundingClientRect().top + sc.clientTop + px(cs.scrollPaddingTop) : 0;
-      const bottom = sc ? sc.getBoundingClientRect().top + sc.clientTop + sc.clientHeight - px(cs.scrollPaddingBottom)
-                        : document.documentElement.clientHeight;
-      // (set only when changed: on every scroll event the same values would re-resolve the animation for nothing)
-      const set = (e, k, v) => { if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v); };
-      set(slot, 'height', `${h}px`);
-      set(bar, '--gkv-in0', `${bottom - h}px`);
-      set(bar, '--gkv-in1', `${top}px`);
-      set(bar, '--gkv-tile', `${document.documentElement.clientHeight - 14 - 8 - h}px`);
-      set(bar, 'left', `${s.left}px`); set(bar, 'width', `${s.width}px`);
-      return;
-    }
-    if (!bar.classList.contains('floating')) return;
-    const r = el.getBoundingClientRect(), left = Math.max(r.left, 0);
-    bar.style.left = `${left + 8}px`;
-    bar.style.width = `${Math.min(r.right, innerWidth) - left - 16}px`;
-  }
-  function floatBar(on) {
-    on = on && el.getClientRects().length > 0;   // a movie not shown (display: none) floats nothing
-    if (on === bar.classList.contains('floating')) return;
-    slot.style.height = on ? `${slot.offsetHeight}px` : '';
-    bar.classList.toggle('floating', on);
-    if (on) placeBar(); else bar.style.left = bar.style.width = '';
-  }
-  // the newest entry: how much of the place is in view (0.99: a place wholly in view, give or take a sub-pixel)
-  const io = SDA ? null : new IntersectionObserver(es => floatBar(es[es.length - 1].intersectionRatio < 0.99),
-                                                   { threshold: [0, 0.99] });
-  if (io) io.observe(slot);
-  // the bar's sizes again when it wraps onto more rows or the movie's column moves (the sidebar opened or closed)
-  const barRO = SDA ? new ResizeObserver(() => placeBar()) : null;
-  if (barRO) { barRO.observe(bar); barRO.observe(el); }
-  window.addEventListener('scroll', placeBar, true);   // capture: the page scrolls inside marimo's own containers
-  window.addEventListener('resize', placeBar);
   const btn = $('.play'), scrub = $('.scrub'), tlab = $('.time'), fpsSel = $('.fps'), loop = $('.loop'),
-        interp = $('.interp'), ringSel = $('.ring'), hint = $('.hint');
+        interp = $('.interp'), help = $('.help');
   // the player's options outlive the player: a change in the sidebar makes a new movie, which starts with the speed,
-  // loop, interpolation and space-time surface of the one before (kept in this tab's sessionStorage, so a reload keeps
-  // them too)
+  // loop and interpolation of the one before (kept in this tab's sessionStorage, so a reload keeps them too)
   const OPTIONS = 'gkv-movie-options';
   try {
     const o = JSON.parse(sessionStorage.getItem(OPTIONS) || '{}');
     if ([...fpsSel.options].some(x => x.value === o.fps)) fpsSel.value = o.fps;
     loop.checked = !!o.loop; interp.checked = !!o.interp;
-    if ([...ringSel.options].some(x => x.value === o.ring)) { ringSel.value = o.ring; ring = +o.ring; }
   } catch (e) { /* none kept, or no storage here: the defaults */ }
   const keepOptions = () => {
     try {
-      sessionStorage.setItem(OPTIONS, JSON.stringify({ fps: fpsSel.value, loop: loop.checked, interp: interp.checked,
-                                                       ring: ringSel.value }));
+      sessionStorage.setItem(OPTIONS, JSON.stringify({ fps: fpsSel.value, loop: loop.checked, interp: interp.checked }));
     } catch (e) { /* no storage here: the next movie starts with the defaults */ }
   };
-  for (const c of [fpsSel, loop, interp, ringSel]) c.addEventListener('change', keepOptions);
-  const cv = { rz: $('.rz'), prof: $('.prof'), strips: $('.strips'), st: $('.st') }, unzoom = $('.unzoom');
+  for (const c of [fpsSel, loop, interp]) c.addEventListener('change', keepOptions);
+  const cv = { rz: $('.rz'), strips: $('.strips'), st: $('.st') }, unzoom = $('.unzoom');
   btn.innerHTML = ICON.play;
   let ctx = {}, geo = {};
 
@@ -785,29 +695,35 @@ function render({ model, el }) {
 
   // ------------------------------------------------------------------------------------------------- layout
   function layout() {
-    // two columns (poloidal plane + profiles | strips + space-time); under 900 px one column, never wider than the page
-    const W = Math.max(320, Math.floor(el.clientWidth - 24)), stack = W < 900;
-    $('.grid').style.flexDirection = stack ? 'column' : 'row';
-    const LW = stack ? W : Math.round(W * 0.28), RW = stack ? W : W - LW - 12, ns = strips.length;
-    // ST_UNDER: under a strip, its lower band's regions (s.under)
-    const SH = ns === 1 ? 170 : ns === 2 ? 128 : 100, ST_TOP = 42, ST_UNDER = 18, ST_GAP = 10, CB = 58;
-    const TH = ns === 1 ? 150 : ns === 2 ? 104 : 80, T_TOP = 34;
+    // two columns, the poloidal plane | the strips over the space-time panels. Where the page fits the window (its CSS:
+    // --gkv-one), both as tall as the movie's cell, the plane's column as wide as the whole domain takes at that height;
+    // else the sizes below, one column under 900 px. Never wider than the page
+    const one = cell && onePage();
+    const W = Math.max(320, Math.floor(el.clientWidth)), stack = !one && W < 900, GAP = 16, ns = strips.length;
+    const room = one ? Math.max(360, cell.clientHeight - 12) : 0;
+    // ST_UNDER: under a strip, its lower band's regions (s.under); the plane's margins (its axes and title): RZ
+    const ST_TOP = 42, ST_UNDER = 18, ST_GAP = 10, CB = 58, T_TOP = 34, ST_END = 30, RZ = { ml: 42, mr: 8, mt: 24, mb: 34 };
+    let LW = stack ? W : Math.round(W * 0.28), SH = ns === 1 ? 170 : ns === 2 ? 128 : 100, TH = ns === 1 ? 150 : ns === 2 ? 104 : 80;
+    if (one) {
+      const b = D.boxes['whole domain'], wide = b ? (room - RZ.mt - RZ.mb) * (b[1] - b[0]) / (b[3] - b[2]) + RZ.ml + RZ.mr : 0;
+      LW = Math.round(Math.min(Math.max(wide, 0.25 * W), 0.5 * W));
+      const left = room - ns * (ST_TOP + ST_UNDER + T_TOP) - (ns - 1) * (ST_GAP + 10) - CB - ST_END;
+      SH = Math.max(56, Math.floor(left / ns * 0.55)); TH = Math.max(44, Math.floor(left / ns * 0.45));
+    }
+    const RW = stack ? W : W - LW - GAP;
     const stripsH = ns * (ST_TOP + SH + ST_UNDER) + (ns - 1) * ST_GAP + CB;
-    const stH = ns * (T_TOP + TH) + (ns - 1) * 10 + 30;
-    const PH = sides.length ? 146 : 0, profH = sides.length * PH + (sides.length ? 24 : 0);
-    // the right column: the strips, the space-time surface's choice (its label's box and margin), the space-time panels
-    const pick = $('.ring-pick'), pickH = pick.offsetHeight + parseFloat(getComputedStyle(pick).marginBottom || 0);
-    const rzH = stack ? Math.max(300, Math.min(560, Math.round(0.8 * W))) : Math.max(300, stripsH + pickH + stH - profH);
+    const stH = ns * (T_TOP + TH) + (ns - 1) * 10 + ST_END;
+    const rzH = one ? Math.max(room, 300) : stack ? Math.max(300, Math.min(560, Math.round(0.8 * W))) : Math.max(300, stripsH + stH);
     ctx.strips = setup(cv.strips, RW, stripsH); ctx.st = setup(cv.st, RW, stH);
-    ctx.rz = setup(cv.rz, LW, rzH); ctx.prof = setup(cv.prof, LW, Math.max(profH, 1));
-    geo = { W, LW, RW, ns, SH, ST_TOP, ST_UNDER, ST_GAP, CB, TH, T_TOP, PH, rzH, stripsH, stH, ML: 82, MR: 10 };
+    ctx.rz = setup(cv.rz, LW, rzH);
+    geo = { W, LW, RW, ns, SH, ST_TOP, ST_UNDER, ST_GAP, CB, TH, T_TOP, rzH, stripsH, stH, RZ, ML: 82, MR: 10 };
     buildRZ(); buildST();
   }
 
   // the poloidal plane: one Path2D per cell in pixels, for the chosen view (zoomed on the page: zbox)
   function buildRZ() {
     const base = viewBox(), zoomed = !!(zbox && base), b = zoomed ? zbox : base;
-    const ml = 42, mr = 8, mt = 24, mb = 34, pw = geo.LW - ml - mr, ph = geo.rzH - mt - mb;
+    const { ml, mr, mt, mb } = geo.RZ, pw = geo.LW - ml - mr, ph = geo.rzH - mt - mb;
     unzoom.hidden = !zoomed; unzoom.style.left = `${ml + pw}px`;
     if (!b) {   // nothing to frame (the empty run): the plot area with its titles, no cell, no axis values
       geo.rz = { b, paths: [], mpaths: [], lines: [], ml, mt, mb, pw, ph, view: model.get('zoom') }; return; }
@@ -855,7 +771,7 @@ function render({ model, el }) {
 
   // space-time: one offscreen image per strip (x = cell along the strip, y = frame, time upward)
   function buildST() {
-    const r = D.rings[ring];
+    const r = D.rings[ring()];
     geo.st = strips.map((s, k) => {
       const off = document.createElement('canvas'); off.width = s.width; off.height = n;
       const o = off.getContext('2d'), im = o.createImageData(s.width, n), cols = r.strips[k];
@@ -1085,7 +1001,7 @@ function render({ model, el }) {
 
   function drawStrips(i0, i1, a) {
     const x = ctx.strips; x.fillStyle = L.surf; x.fillRect(0, 0, geo.RW, geo.stripsH);
-    const rr = D.rings[ring].rows || {};
+    const rr = D.rings[ring()].rows || {};
     strips.forEach((s, k) => {
       // reflected left-right (the strip's first cell at the right): a quarter turn lays it as the poloidal plane does
       const { top, pw } = stripArea(k), X = v => geo.ML + (1 - v / s.width) * pw, Y = v => top + (8 - v) / 8 * geo.SH;
@@ -1164,9 +1080,9 @@ function render({ model, el }) {
     const pw = geo.RW - geo.ML - geo.MR;
     strips.forEach((s, k) => {
       const top = k * (geo.T_TOP + geo.TH + 10) + geo.T_TOP, X = v => geo.ML + (1 - v / s.width) * pw;   // as the strips
-      const ttl = fitText(x, [`${s.title.replace('every cell, unrolled', 'along the field')}: ${D.rings[ring].label}, ` +
-                                `time upward`, `along the field: ${D.rings[ring].label}, time upward`,
-                                `${D.rings[ring].label}, time upward`], geo.RW - geo.ML - 4, 12);
+      const ttl = fitText(x, [`${s.title.replace('every cell, unrolled', 'along the field')}: ${D.rings[ring()].label}, ` +
+                                `time upward`, `along the field: ${D.rings[ring()].label}, time upward`,
+                                `${D.rings[ring()].label}, time upward`], geo.RW - geo.ML - 4, 12);
       text(x, ttl, geo.ML, top - 10, { size: 12, color: L.ink });
       x.imageSmoothingEnabled = false;   // the image's columns in strip order, drawn reflected as the strips
       x.save(); x.translate(geo.ML + pw, top); x.scale(-1, 1); x.drawImage(geo.st[k], 0, 0, pw, geo.TH); x.restore();
@@ -1176,7 +1092,7 @@ function render({ model, el }) {
         x.lineTo(X(s.mirror_x), top + geo.TH); x.stroke(); }
       const prs = probes();
       prs.forEach((pr, m) => {
-        const pc = D.rings[ring].strips[k].indexOf(pr);
+        const pc = D.rings[ring()].strips[k].indexOf(pr);
         if (pc < 0) return;
         x.fillStyle = prs.length > 1 ? pickCol(m, prs.length) : L.ink; const px = X(pc + 0.5);
         x.beginPath(); x.moveTo(px - 5, top - 2); x.lineTo(px + 5, top - 2); x.lineTo(px, top + 5); x.fill();
@@ -1186,58 +1102,14 @@ function render({ model, el }) {
       text(x, `${fmt(D.tnum[0])} ${D.tunit}`, geo.ML - 8, top + geo.TH, { align: 'right', base: 'bottom' });
       text(x, `${fmt(D.tnum[n - 1])} ${D.tunit}`, geo.ML - 8, top, { align: 'right', base: 'top' });
     });
-    text(x, D.st_caption || 'cell along the strip', geo.ML + pw / 2, geo.stH - 8, { align: 'center' });
-  }
-
-  function drawProf(i0, i1, a) {
-    // per side: the plot box; round y ticks (gridlines) at the left, round x ticks under it (a label that would
-    // touch its neighbour or leave the box is dropped), the x title on its own row below them
-    const x = ctx.prof, H = cv.prof.height / (window.devicePixelRatio || 1);
-    x.fillStyle = L.surf; x.fillRect(0, 0, geo.LW, H);
-    const [ylo, yhi] = D.prof.ylim, col = D.species ? L[D.species] : L.ink2, mr = 12;
-    x.font = `11px ${L.font}`;
-    const yt = ticks(ylo, yhi, 3), ml = Math.max(36, ...yt.map(v => x.measureText(fmt(v)).width)) + 10;
-    const pw = geo.LW - ml - mr;
-    sides.forEach((p, k) => {
-      const top = k * geo.PH + 22, ph = geo.PH - 58, xs = p.x, x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
-      const X = v => ml + (v - x0) / ((x1 - x0) || 1) * pw, Y = v => top + (yhi - v) / ((yhi - ylo) || 1) * ph;
-      text(x, p.name, ml, top - 6, { size: 12, color: L.ink });
-      x.lineWidth = 1;
-      for (const v of yt) {
-        x.strokeStyle = D.prof.zero && v === 0 ? L.muted : L.grid;
-        x.beginPath(); x.moveTo(ml, Y(v)); x.lineTo(ml + pw, Y(v)); x.stroke();
-        text(x, fmt(v), ml - 6, Y(v), { align: 'right', base: 'middle' });
-      }
-      x.strokeStyle = L.axis; x.strokeRect(ml, top, pw, ph);
-      let right = -Infinity;
-      x.font = `11px ${L.font}`;
-      for (const v of ticks(x0, x1, Math.floor(pw / 70))) {
-        const lab = fmt(v), w = x.measureText(lab).width, cx = X(v);
-        x.strokeStyle = L.axis; x.beginPath(); x.moveTo(cx, top + ph); x.lineTo(cx, top + ph + 4); x.stroke();
-        if (cx - w / 2 < right + 8 || cx - w / 2 < 0 || cx + w / 2 > geo.LW) continue;
-        text(x, lab, cx, top + ph + 16, { align: 'center' });
-        right = cx + w / 2;
-      }
-      text(x, p.xlabel, ml + pw / 2, top + ph + 32, { align: 'center' });
-      if (p.sep >= x0 && p.sep <= x1) { x.strokeStyle = L.muted; x.setLineDash([4, 3]); x.beginPath();
-        x.moveTo(X(p.sep), top); x.lineTo(X(p.sep), top + ph); x.stroke(); x.setLineDash([]); }
-      const line = (f0, f1, w, dash, alpha) => {
-        x.strokeStyle = col; x.lineWidth = w; x.setLineDash(dash); x.globalAlpha = alpha; x.beginPath(); let on = false;
-        for (let r = 0; r < p.nrow; r++) { let v = p.v[f0 * p.nrow + r];
-          if (f1 !== null && a) v = v + (p.v[f1 * p.nrow + r] - v) * a;
-          if (!isFinite(v)) { on = false; continue; } const X_ = X(xs[r]), Y_ = Y(Math.max(ylo, Math.min(yhi, v)));
-          on ? x.lineTo(X_, Y_) : x.moveTo(X_, Y_); on = true; }
-        x.stroke(); x.setLineDash([]); x.globalAlpha = 1; };
-      if (D.prof.first) line(0, null, 1.4, [2, 3], 0.65);
-      line(i0, i1, 2, [], 1);
-    });
-    if (sides.length) text(x, D.prof.ylabel + (D.prof.first ? '   (dotted: first frame)' : ''), ml, H - 6, { size: 11 });
+    text(x, fitText(x, [D.st_caption, 'cell along the strip'].filter(Boolean), pw + 2 * geo.MR),
+         geo.ML + pw / 2, geo.stH - 8, { align: 'center' });
   }
 
   function draw() {
     const i0 = Math.min(n - 1, Math.floor(pos + 1e-9)), i1 = Math.min(n - 1, i0 + 1);
     const a = interp.checked && playing ? pos - i0 : 0;
-    drawRZ(i0, i1, a); drawStrips(i0, i1, a); drawST(i0 + a); drawProf(i0, i1, a);
+    drawRZ(i0, i1, a); drawStrips(i0, i1, a); drawST(i0 + a);
     scrub.value = i0;
     if (!n) { tlab.textContent = 'no frames (no run)'; return; }   // the empty run: nothing to play
     if (D.frames[i0] !== lastSent) {   // the tabs' live charts (LivePlot) follow, in the page
@@ -1406,23 +1278,17 @@ function render({ model, el }) {
     if (playing) { playing = false; cancelAnimationFrame(raf); btn.innerHTML = ICON.play; }
     pos = Math.round((1 - (e.offsetY - top) / geo.TH) * (n - 1)); sync();
     // here a click picks a time too: it never lets a probe go (with add, a cell probed already stays)
-    const c = D.rings[ring].strips[k][col], add = adds(e);
+    const c = D.rings[ring()].strips[k][col], add = adds(e);
     if (!(add && probes().includes(c))) setProbe(c, { toggle: false, add });
     showCell(c);
   }); };
-  cv.prof.onclick = e => {   // a midplane panel: its profile's command at the shown frame
-    const k = Math.floor((e.offsetY - 4) / geo.PH), p = sides[k];
-    if (!p || !p.pg || !n) return;
-    const f = Math.min(n - 1, Math.floor(pos + 1e-9));
-    cmd.show([{ name: `${p.name} at frame ${D.frames[f]}`, text: fillT(p.pg, { frame: D.frames[f] }) }], '· ' + p.name);
-  };
   btn.onclick = () => (playing ? pause() : play());
   for (const c of [btn, $('.prev'), $('.next'), scrub]) c.disabled = !n;   // the empty run: the controls, idle
   $('.prev').onclick = () => step(-1); $('.next').onclick = () => step(1);
   scrub.oninput = () => { if (playing) { playing = false; cancelAnimationFrame(raf); btn.innerHTML = ICON.play; }
     pos = +scrub.value; draw(); };
   scrub.onchange = () => sync();
-  ringSel.onchange = () => { ring = +ringSel.value; buildST(); draw(); };
+  model.on('change:ring', () => { buildST(); draw(); });
   el.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
@@ -1442,15 +1308,19 @@ function render({ model, el }) {
   model.on('change:probes', () => { if (!playing) draw(); if (!probes().length) cmd.hide(); });
   model.on('change:box_cells', () => { if (!playing) draw(); });
   model.on('change:look', () => { applyLook(); buildST(); draw(); });
-  hint.textContent = 'Space: play / pause · arrows: step · drag a box on the poloidal plane: zoom in; Shift-drag: pan; ' +
-                     'double-click or reset zoom: the view chosen in the sidebar · click a cell: its time traces (the ' +
-                     'Probe tab) and its pgkyl commands; click it again, the background or Esc: no probe; Alt-drag from a cell to another ' +
-                     '(the plane or the strips): the box of cells between them, its profiles along psi and theta in the Probe tab; ' +
-                     'Alt-click a cell: its whole psi line, Alt-Shift-click: its theta line; Alt-click the background or Esc: no box; ' +
-                     'with Ctrl (Cmd) held as well, a click or an Alt gesture adds a cell or a box to compare (again: takes it away); ' +
-                     'click the space-time strip: that cell ' +
-                     'at that time; click a midplane profile: its pgkyl command · ' +
-                     'one colour scale over the frames played · the notebook follows when playback pauses';
+  // the keys and the mouse, under the bar's ? (until 2026-12-10 a paragraph under the movie)
+  help.innerHTML = '<dl>' + [
+    ['Space, ← →', 'play or pause, step (after a click on the movie)'],
+    ['click a cell', 'probe it: its time traces (the Probe tab) and its pgkyl commands. Again, on the background, or Esc: no probe'],
+    ['Ctrl / ⌘ click', 'one more cell, or box, to compare; again: takes it away'],
+    ['Alt-drag', 'a box of cells: its profiles along ψ and θ (the Probe tab), on the plane or the strips'],
+    ['Alt-click', "the cell's whole ψ line; with Shift, its θ line; on the background: no box"],
+    ['drag the plane', 'zoom into a box; Shift-drag: pan; double-click: back'],
+    ['click the space-time panel', 'that cell at that time'],
+    ['click a curve', 'in any chart: the pgkyl command that gives it. So does a click on a map figure'],
+  ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('') + '</dl><p>One colour scale over the frames played. The charts follow ' +
+    'the movie; the rest of the page when it pauses.</p>';
+  $('.ask').onclick = () => help.classList.toggle('on');
 
   let draws = 0; const _draw = draw;   // data-draws: frames drawn so far (the playback test reads it)
   draw = () => { _draw(); el.dataset.draws = ++draws; };
@@ -1461,19 +1331,149 @@ function render({ model, el }) {
               area: () => [geo.rz.ml, geo.rz.mt, geo.rz.ml + geo.rz.pw, geo.rz.mt + geo.rz.ph].map(v => v * dpr()),
               lines: () => model.get('layers') || [], view: () => geo.rz.view };
   applyLook(); layout(); draw();
-  // re-lay out on a width change, on the next animation frame (not inside the observer's callback)
-  let width = el.clientWidth, pending = 0;
+  // re-laid out on a change of its width or (the page fitted to the window) its cell's height, on the next animation
+  // frame (not inside the observer's callback)
+  const size = () => [el.clientWidth, cell ? cell.clientHeight : 0];
+  let was = size(), pending = 0;
   const ro = new ResizeObserver(() => {
-    if (pending || Math.abs(el.clientWidth - width) <= 4) return;
-    pending = requestAnimationFrame(() => { pending = 0; width = el.clientWidth; layout(); draw(); });
+    const now = size();
+    if (pending || now.every((v, i) => Math.abs(v - was[i]) <= 4)) return;
+    pending = requestAnimationFrame(() => { pending = 0; was = size(); layout(); draw(); });
   });
+  if (cell) ro.observe(cell);
   ro.observe(el);
-  return () => { ro.disconnect(); if (io) io.disconnect(); if (barRO) barRO.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
+  return () => { ro.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(pending); playing = false;
     cancelAnimationFrame(panRaf); clearTimeout(clickTimer);
     model.off('msg:custom', onMsg);
-                 window.removeEventListener('gkv:background', onBackground);
-                 window.removeEventListener('scroll', placeBar, true); window.removeEventListener('resize', placeBar);
-                 if (cell && cell.dataset.gkvBar === me) { cell.style.removeProperty('z-index'); delete cell.dataset.gkvBar; } };
+    window.removeEventListener('gkv:background', onBackground);
+    if (cell && cell.dataset.gkvBar === me) { cell.style.removeProperty('z-index'); delete cell.dataset.gkvBar; } };
+}
+export default { render };
+"""
+
+
+class PageShell(anywidget.AnyWidget):
+  """What the header's buttons do (gk_viewer.py's header, plain HTML; viewer_plots.page_css draws it): once per page,
+    on the document. [data-gkv=settings]: the settings drawer opens or closes (<html data-gkv-settings>, kept in this
+    tab's sessionStorage); [data-gkv=link]: the page's address copied, without its access token. A panel of the header
+    (details.gkv-pop) closes on a click outside it; Esc closes it and the drawer. A fold opened (another details): a
+    resize, for the charts in it. Hidden."""
+  _esm = r"""
+function render({ el }) {
+  el.style.display = 'none';
+  if (window.__gkvShell) return;
+  window.__gkvShell = true;
+  const root = document.documentElement, KEY = 'gkv-settings';
+  const keep = v => { try { sessionStorage.setItem(KEY, v); } catch (e) { /* no storage here: closed on a reload */ } };
+  const settings = on => { if (on) root.dataset.gkvSettings = 'open'; else delete root.dataset.gkvSettings; keep(on ? 'open' : ''); };
+  try { if (sessionStorage.getItem(KEY) === 'open') settings(true); } catch (e) { /* no storage here */ }
+  const pops = () => [...document.querySelectorAll('details.gkv-pop[open]')];
+  const hit = (path, sel) => path.find(n => n.matches && n.matches(sel));
+  async function copyLink(btn) {
+    const u = new URL(location.href);
+    u.searchParams.delete('access_token');
+    let ok = true;
+    try { await navigator.clipboard.writeText(u.href); }
+    catch (e) {   // no clipboard API (an http page that is not localhost): select and copy
+      const ta = document.createElement('textarea'); ta.value = u.href; document.body.append(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+      ta.remove();
+    }
+    btn.dataset.said = ok ? 'copied' : 'not copied';
+    setTimeout(() => { delete btn.dataset.said; }, 1500);
+  }
+  document.addEventListener('click', e => {
+    const path = e.composedPath(), b = hit(path, '[data-gkv]');
+    // a dropdown's list is drawn in the body: a click in it is one in the panel that holds the dropdown
+    if (!hit(path, '[data-radix-popper-content-wrapper], [role=listbox], [role=dialog]'))
+      for (const d of pops()) if (!path.includes(d)) d.open = false;
+    if (!b) return;
+    if (b.dataset.gkv === 'settings') settings(root.dataset.gkvSettings !== 'open');
+    else if (b.dataset.gkv === 'link') copyLink(b);
+  }, true);
+  document.addEventListener('keydown', e => {
+    // (the movie's own Esc: no probe; an open dropdown's: its list shut)
+    if (e.key !== 'Escape' || e.defaultPrevented || hit(e.composedPath(), '.gkv-movie')) return;
+    if (pops().length) pops().forEach(d => { d.open = false; }); else settings(false);
+  });
+  // a panel of the header that would reach past the window's right edge: moved left, to end 16 px from it
+  function place(d) {
+    const panel = d.querySelector('.gkv-panel');
+    if (!panel || d.classList.contains('gkv-right')) return;
+    panel.style.left = '0px';
+    panel.style.left = Math.min(0, innerWidth - 16 - panel.getBoundingClientRect().right) + 'px';
+  }
+  document.addEventListener('toggle', e => {
+    if (!e.target.open) return;
+    if (e.target.matches('.gkv-pop')) place(e.target); else window.dispatchEvent(new Event('resize'));
+  }, true);
+}
+export default { render };
+"""
+
+
+class TabBar(anywidget.AnyWidget):
+  """The charts' tabs: tabs (names, side by side), menus ([label, names]: each a button at the right end that drops its
+    names down), value (the open one; a click sets it, the notebook draws it). The button of the menu that holds the
+    open one names it. [data-tab=<name>]: each one's element, a menu's too."""
+  tabs = traitlets.List().tag(sync=True)
+  menus = traitlets.List().tag(sync=True)
+  value = traitlets.Unicode('').tag(sync=True)
+  _css = """
+.gkv-tabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; padding: 3px; border-radius: 8px;
+  background: var(--gkv-strip, var(--muted)); font-family: var(--marimo-text-font, inherit); font-size: 13px; line-height: 1.2; }
+.gkv-tabs button { border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer;
+  padding: 6px 7px; border-radius: 6px; white-space: nowrap; }
+.gkv-tabs button:hover { color: var(--foreground); }
+.gkv-tabs button:focus-visible { outline: 2px solid var(--ring, currentColor); outline-offset: -2px; }
+.gkv-tabs button.on { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
+.gkv-tabs .gap { flex: 1; }
+.gkv-tabs .menu { position: relative; }
+.gkv-tabs .list { display: none; position: absolute; right: 0; top: calc(100% + 5px); z-index: 60; min-width: 10rem;
+  padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--background);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); }
+.gkv-tabs .menu.open .list { display: block; }
+.gkv-tabs .list button { display: block; width: 100%; text-align: left; }
+.gkv-tabs .list button.on { background: var(--muted); box-shadow: none; }
+"""
+  _esm = r"""
+function render({ model, el }) {
+  el.classList.add('gkv-tabs');
+  el.setAttribute('role', 'tablist');
+  const all = [], menus = [];
+  const close = () => menus.forEach(m => { m.box.classList.remove('open'); m.head.setAttribute('aria-expanded', 'false'); });
+  function pick(name) { close(); if (model.get('value') !== name) { model.set('value', name); model.save_changes(); } show(); }
+  function button(name, to, role) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = name; b.dataset.tab = name; b.setAttribute('role', role);
+    b.onclick = () => pick(name);
+    to.append(b); all.push(b);
+  }
+  for (const name of model.get('tabs')) button(name, el, 'tab');
+  const gap = document.createElement('span'); gap.className = 'gap'; el.append(gap);
+  for (const [label, names] of model.get('menus')) {
+    const box = document.createElement('div'), head = document.createElement('button'), list = document.createElement('div');
+    box.className = 'menu'; list.className = 'list'; list.setAttribute('role', 'menu');
+    head.type = 'button'; head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
+    head.onclick = () => { const open = !box.classList.contains('open'); close();
+      box.classList.toggle('open', open); head.setAttribute('aria-expanded', String(open)); };
+    for (const name of names) button(name, list, 'menuitem');
+    box.append(head, list); el.append(box); menus.push({ box, head, label, names });
+  }
+  function show() {
+    const now = model.get('value');
+    for (const b of all) { const on = b.dataset.tab === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    for (const m of menus) { const on = m.names.includes(now);
+      m.head.textContent = `${on ? now : m.label} ▾`; m.head.classList.toggle('on', on); }
+    el.dataset.open = now;   // for the checks
+  }
+  const outside = e => { if (!e.composedPath().some(n => menus.some(m => m.box === n))) close(); };
+  const esc = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('click', outside, true);
+  el.addEventListener('keydown', esc);
+  model.on('change:value', show);
+  show();
+  return () => { document.removeEventListener('click', outside, true); model.off('change:value', show); };
 }
 export default { render };
 """
@@ -1654,7 +1654,7 @@ class LivePlot(anywidget.AnyWidget):
 .gkv-live .gkv-pick input { margin: 0; width: 13px; height: 13px; cursor: pointer; }
 .gkv-live:hover .gkv-pick, .gkv-live .gkv-picks.any .gkv-pick { opacity: 0.85; }
 .gkv-live .gkv-pick.on { opacity: 1; }"""
-  _esm = CMD_JS + r"""
+  _esm = ONE_JS + CMD_JS + r"""
 function plotlyReady() {
   return new Promise((ok, fail) => {
     if (window.Plotly) return ok(window.Plotly);
@@ -1773,17 +1773,25 @@ async function slideImage(gd, spec) {
 // was made for (the tick labels and titles in them would run into the next plot): the plots give way, and paper
 // annotations (subplot titles) move with their columns. A column: an x domain holding no other (one spanning several
 // columns keeps its ends on theirs). Returns plotly relayout updates: x domains and annotations' x, as made at width0
-// and wider (or with no columns side by side); the gaps at most half the row.
-function columnFit(layout, width, width0) {
+// and wider (or with no columns side by side); the gaps at most half the row. An axis title longer than its axis is
+// written smaller, as is a panel's title wider than its column, at least TITLE_MIN px. The same for a layout drawn height px tall and its rows, made for height0
+// (rowFit: its y domains; a text above or below all the plots stays as far from them): between two rows as much as
+// the texts there take (tick labels and titles under the upper one, subplot titles over the lower one).
+const TITLE_MIN = 10;
+const columnFit = (layout, width, width0) => gapFit(layout, width, width0, 'x');
+const rowFit = (layout, height, height0) => gapFit(layout, height, height0, 'y');
+function gapFit(layout, width, width0, x_) {
   const m = layout.margin || {}, side = v => (v == null ? 80 : v), out = {};
-  const P = width - side(m.l) - side(m.r), P0 = width0 - side(m.l) - side(m.r);
-  const xs = Object.keys(layout).filter(k => /^xaxis\d*$/.test(k)), doms = xs.map(k => (layout[k] || {}).domain || [0, 1]);
+  const ends = x_ === 'x' ? side(m.l) + side(m.r) : side(m.t) + side(m.b), P = width - ends, P0 = width0 - ends;
+  const xs = Object.keys(layout).filter(k => k.startsWith(x_ + 'axis') && !(layout[k] || {}).overlaying);
+  const doms = xs.map(k => (layout[k] || {}).domain || [0, 1]);
   const uniq = [...new Map(doms.map(d => [d.map(v => v.toFixed(4)).join(), d])).values()];
   const cols = uniq.filter(d => !uniq.some(e => e !== d && e[0] >= d[0] - 1e-6 && e[1] <= d[1] + 1e-6)).sort((a, b) => a[0] - b[0]);
   const apart = cols.length > 1 && cols.every((c, i) => !i || c[0] >= cols[i - 1][1] - 1e-6);
   let map = v => v;
   if (apart && P > 0 && P < P0) {
-    let gaps = cols.slice(1).map((c, i) => (c[0] - cols[i][1]) * P0 / P);
+    let gaps = cols.slice(1).map((c, i) => { const g = c[0] - cols[i][1];
+      return x_ === 'x' ? g * P0 / P : Math.max(g, Math.min(g * P0, rowTexts(layout, cols[i][1], c[0])) / P); });
     const lo = cols[0][0], hi = cols[cols.length - 1][1], sum = a => a.reduce((x, y) => x + y, 0);
     gaps = gaps.map(g => g * Math.min(1, 0.5 * (hi - lo) / (sum(gaps) || 1)));
     const ws = cols.map(c => c[1] - c[0]), room = hi - lo - sum(gaps), from = [], to = [];
@@ -1796,9 +1804,48 @@ function columnFit(layout, width, width0) {
       return to[i - 1] + (v - from[i - 1]) * (to[i] - to[i - 1]) / ((from[i] - from[i - 1]) || 1);
     };
   }
-  xs.forEach((k, i) => { out[`${k}.domain`] = doms[i].map(map); });
-  (layout.annotations || []).forEach((a, i) => { if (a.xref === 'paper' && typeof a.x === 'number') out[`annotations[${i}].x`] = map(a.x); });
+  const outside = v => (x_ === 'x' || P >= P0 ? v : v < 0 ? v * P0 / P : v > 1 ? 1 + (v - 1) * P0 / P : map(v));
+  xs.forEach((k, i) => {
+    const d = doms[i].map(map), t = (layout[k] || {}).title || {};
+    out[`${k}.domain`] = d;
+    const ax = layout[k] || {};   // a shorter row: no more ticks than its labels have room for
+    const room = Math.max(2, Math.floor((d[1] - d[0]) * P / ((ax.type === 'log' ? 3 : 2) * ((ax.tickfont || {}).size || 12))));
+    if (x_ === 'y' && ax.dtick == null && !ax.tickvals) out[`${k}.nticks`] = P < P0 && room < 5 ? room : ax.nticks || 0;   // (5: plotly's own fewest)
+    if (!t.text) return;
+    const size = (t.font || {}).size || 14, long = textPx(t.text, size, (layout.font || {}).family);
+    out[`${k}.title.font.size`] = Math.min(size, Math.max(TITLE_MIN, Math.floor(size * (d[1] - d[0]) * P / long)));   // (whole px: a browser draws no other)
+  });
+  (layout.annotations || []).forEach((a, i) => {
+    const v = a[x_];
+    if (a[x_ + 'ref'] !== 'paper' || typeof v !== 'number') return;
+    out[`annotations[${i}].${x_}`] = x_ === 'x' ? map(v) : outside(v);
+    if (x_ === 'x' && a.yref === 'paper' && !a.showarrow && !a.textangle && (a.xanchor || 'center') === 'center') {   // a panel's title: over its column, inside the figure
+      const X = side(m.l) + map(v) * P, size = (a.font || {}).size || 12;
+      const wide = doms.filter(d => d[0] <= v && v <= d[1]).map(d => (map(d[1]) - map(d[0])) * P);
+      const room = Math.min(2 * Math.min(X, width - X) - 6, ...wide);
+      out[`annotations[${i}].font.size`] =
+        Math.min(size, Math.max(TITLE_MIN, Math.floor(size * room / textPx(a.text, size, (a.font || {}).family || (layout.font || {}).family))));
+    }
+  });
   return out;
+}
+function rowTexts(layout, lo, hi) {   // the height (px) of the texts between the row whose plots end at lo (paper) and the next, from hi
+  const near = (a, b) => Math.abs(a - b) < 1e-3, line = (f, or) => 1.3 * ((f || {}).size || or) + 5;
+  let under = 0, over = 0;
+  for (const [k, ax] of Object.entries(layout)) {
+    if (!/^xaxis\d*$/.test(k) || !ax) continue;
+    const row = layout[String(ax.anchor || 'y').replace('y', 'yaxis')];
+    if (!row || !row.domain || !near(row.domain[0], hi)) continue;
+    under = Math.max(under, (ax.showticklabels === false ? 0 : line(ax.tickfont, 12)) + (ax.title && ax.title.text ? line(ax.title.font, 14) : 0));
+  }
+  for (const a of layout.annotations || []) if (a.yref === 'paper' && near(a.y, lo)) over = Math.max(over, line(a.font, 13));
+  return under + over;
+}
+let textPen = null;
+function textPx(s, size, family) {   // the width (px) of a chart's text (its markup dropped; a <sub> counted as full size)
+  textPen = textPen || document.createElement('canvas').getContext('2d');
+  textPen.font = `${size}px ${family || 'sans-serif'}`;
+  return Math.max(...String(s).split(/<br\s*\/?>/).map(l => textPen.measureText(l.replace(/<[^>]*>/g, '')).width), 1);
 }
 function setPath(o, key, v) {   // a relayout update ('xaxis2.domain', 'annotations[3].x') written into a layout
   const p = key.replace(/\[(\d+)\]/g, '.$1').split('.');
@@ -2039,13 +2086,54 @@ async function render({ model, el }) {
   };
   // the columns' gaps as wide as at width0 (columnFit), from the layout as made; again as the chart's width changes
   const W0 = model.get('width0'), made = structuredClone({ margin: Fg.layout.margin, annotations: Fg.layout.annotations,
-    ...Object.fromEntries(AXES.filter(k => k[0] === 'x').map(k => [k, { domain: (Fg.layout[k] || {}).domain }])) });
+    font: Fg.layout.font,
+    ...Object.fromEntries(AXES.map(k => [k, Object.fromEntries(['domain', 'title', 'overlaying', 'anchor', 'showticklabels',
+      'tickfont', 'type', 'dtick', 'tickvals', 'nticks'].map(p => [p, (Fg.layout[k] || {})[p]]))])) });
   let fitW = div.clientWidth;
   div.__gkvWidth0 = W0;
+  // where the page fits the window, a chart taller than the column it scrolls in shows is drawn as tall as that (the
+  // first one: as what its tab's controls leave of it), so that all its panels are seen at once, if that leaves
+  // FIT_MIN of its height; its legend stays as far above the plots (px)
+  const FIT_MIN = 0.45, H0 = Fg.layout.height, mg = Fg.layout.margin || {}, P0 = H0 - (mg.t || 0) - (mg.b || 0);
+  const LY = (Fg.layout.legend || {}).y;
+  function column() {
+    for (let n = el.parentNode || el.host; n && n !== document; n = n.parentNode || n.host)
+      if (n.nodeType === 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowY)) return n;
+    return null;
+  }
+  const col = H0 ? column() : null;
+  function heightFit() {
+    let H = H0;
+    if (col && onePage()) {
+      const at = wrap.getBoundingClientRect().top - col.getBoundingClientRect().top + col.scrollTop;
+      const room = Math.floor(col.clientHeight - 30 - Math.max(26, at < col.clientHeight / 3 ? at : 0));   // (30: the note under it; 26: its toolbar)
+      if (room < H0 && room >= FIT_MIN * H0) H = room;
+    }
+    const P = H - (H0 - P0), out = { height: H };
+    if (typeof LY === 'number' && LY > 1) out['legend.y'] = 1 + (LY - 1) * P0 / P;
+    return Object.assign(out, rowFit(made, H, H0));
+  }
+  let fitH = H0;
+  if (H0) {
+    const f = heightFit();
+    fitH = f.height;
+    for (const [k, v] of Object.entries(f)) setPath(Fg.layout, k, v);
+    for (const tr of Fg.data) {   // a colour bar under the plots: as far under them
+      const b = (tr.marker || {}).colorbar;
+      if (b && b.y < 0) b.y *= P0 / (fitH - H0 + P0);
+    }
+  }
   if (fitW) for (const [k, v] of Object.entries(columnFit(made, fitW, W0))) setPath(Fg.layout, k, v);
+  const widened = () => {   // plotly made the side margins wider (a colour bar's labels): the columns fitted to what is left
+    const s = (div._fullLayout || {})._size, m = made.margin || {};
+    if (!s || Math.abs(s.l - m.l) + Math.abs(s.r - m.r) < 1) return false;
+    made.margin = { ...m, l: s.l, r: s.r };
+    return true;
+  };
   await Plotly.newPlot(div, Fg.data, Fg.layout, { responsive: true, displaylogo: false,
                                                    modeBarButtonsToAdd: exportButtons(model, div, picks),
                                                    modeBarButtonsToRemove: sl.page ? ['toImage'] : [] });
+  if (fitW && widened()) { try { await within(Plotly.relayout(div, columnFit(made, fitW, W0)), 3000); } catch (e) { /* as drawn */ } }
   // the zoom kept for this kind of chart (sessionStorage, by axis, its title and type): set again after the first
   // drawing, so that a double-click still goes back to the kernel's ranges
   const ZOOMS = 'gkv-chart-zoom', kind = model.get('chart') || model.get('name'), titles = model.get('titles') || {};
@@ -2094,6 +2182,7 @@ async function render({ model, el }) {
     const w = div._fullLayout && div._fullLayout.width;
     if (w && Math.abs(w - fitW) > 0.5) {   // a new width: the columns fitted to it (its redraw binds)
       fitW = w;
+      widened();
       Plotly.relayout(div, columnFit(made, w, W0)).catch(e => { el.dataset.error = String((e && e.message) || e); });
       return;
     }
@@ -2140,7 +2229,19 @@ async function render({ model, el }) {
   model.on('change:frame', () => request(model.get('frame')));
   el.dataset.frame = shown;
   tell(L.frames.indexOf(shown));
-  stop = () => { clearTimeout(idle); window.removeEventListener('gkv:frame', onFrame); };
+  let heightRaf = 0;
+  const colRO = H0 && col ? new ResizeObserver(() => {
+    cancelAnimationFrame(heightRaf);
+    heightRaf = requestAnimationFrame(() => {
+      const f = heightFit();
+      if (gone || held || Math.abs(f.height - fitH) <= 4) return;
+      fitH = f.height;
+      Plotly.relayout(div, f).catch(e => { el.dataset.error = String((e && e.message) || e); });
+    });
+  }) : null;
+  if (colRO) colRO.observe(col);
+  stop = () => { clearTimeout(idle); cancelAnimationFrame(heightRaf); if (colRO) colRO.disconnect();
+    window.removeEventListener('gkv:frame', onFrame); };
   if (clicked.length) showCmd();
   return leave;
 }
