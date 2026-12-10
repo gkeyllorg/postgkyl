@@ -1206,6 +1206,68 @@ def part_labels():
       f'every chart\'s panels alone and in pairs ({nset} sets, as the chart\'s columns and in one): an x title and '
       f'tick labels at each column\'s foot, a y title in each row the chart titles, the titles the chart shows'
       f'{bad[:6] or ""}')
+  # (12-10) static charts: every download of their panels, alone and in pairs, that draws curves coloured by time
+  # holds the colour bar of times, and no other does
+  bad, nset = [], 0
+  for lab, d, dflt, _ in gv.SIMS[1:2]:
+    run = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab)
+    summ, fs = gv.summary(run), run.frames()
+    fr, fr0, t = gv.frame(run, fs[-1]), gv.frame(run, fs[0]), run.time(fs[-1])
+    st = vp.static_frames(summ, summ['frames'])
+    timed = {vp.time_colour(st, ts) for ts in st.t}
+    for name, fig in (('profiles',
+                       vp.profiles_figure(run, fr, fr0, '', static=st)),
+                      ('targets', vp.targets_figure(run, fr, summ, t,
+                                                    static=st))):
+      refs = vp.subplot_refs(fig)
+      for sel in [[x] for x in refs
+                  ] + [list(p) for p in itertools.combinations(refs, 2)]:
+        for size, sp in vp.selection_spec(fig, sel, vp.LOOKS['light'],
+                                          name).items():
+          nset += 1
+          want = any(fig.data[i].line.color in timed for i in sp['indices'])
+          bars = sum(
+              bool((tr.get('marker') or {}).get('showscale'))
+              for tr in sp['traces'])
+          if bars != want:
+            bad.append(f'{name} {sel} {size}: {bars} colour bars')
+  check(
+      not bad and nset > 50,
+      f'static charts: the colour bar of times in each download ({nset}) with curves coloured by time'
+      f'{bad[:6] or ""}')
+  # their species: two told apart by dash (either solid), one alone solid, in the chart and in a download of its panel
+  lines = lambda f: {
+      k:
+      sorted({
+          tr.line.dash
+          for tr in f.data if k in ((tr.meta or {}).get('curve') or ())
+      })
+      for k in ('electrons', 'ions')
+  }  # noqa: E731
+  figs = {
+      swap: vp.profiles_figure(run, fr, fr0, '', static=st, ions_solid=swap)
+      for swap in (False, True)
+  }
+  both = {swap: lines(f) for swap, f in figs.items()}
+  alone = {
+      off: lines(vp.shown_curves(figs[on == 'ions'],
+                                 vp.Curves(**{off: False})))[on]
+      for off, on in (('electrons', 'ions'), ('ions', 'electrons'))
+  }
+  mach = {
+      x: {(tr.name, tr.line.dash)
+          for tr in f.data if tr.name in ('electrons', 'ions')}
+      for x in vp.subplot_refs(figs[False])[6:8]
+      for f in vp.panels_figure(figs[False], [x])[:1]
+  }
+  check(
+      both == {
+          False: dict(electrons=['solid'], ions=['dash']),
+          True: dict(electrons=['dash'], ions=['solid'])
+      } and all(d == ['solid'] for d in alone.values())
+      and all(v == {('ions', 'solid')} for v in mach.values()),
+      f'static charts: the species\' dashes {both[False]}, swapped {both[True]}; one alone solid: '
+      f'{alone}; the Mach number\'s panels downloaded alone: {mach}')
 
 
 def part_pgkyl():

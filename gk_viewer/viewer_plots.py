@@ -869,10 +869,8 @@ def time_unit(t):
 # A chart draws at most STATIC_MOST curves a profile: the movie frames evenly thinned, the first and last kept.
 TIME_CUT = 0.82
 STATIC_MOST = 40
-SPECIES_DASH = {
-    'elc': 'solid',
-    'ion': 'dash'
-}  # a static chart's species: time takes the colour
+# a static chart's species (time takes the colour), where it draws both; a species drawn alone: solid
+SPECIES_DASH = {'elc': 'solid', 'ion': 'dash'}
 # a static chart's targets (time takes the colour): a dash each, in every panel of the Targets tab
 TARGET_DASH = {
     ('lower', 'outer'): 'solid',
@@ -939,36 +937,88 @@ def time_cmap():
 
 
 def time_colourbar(fig, st, under=None):
-  """A plotly colour bar of st's times (no data drawn): at the figure's right, or across under the panel whose x
-    domain (paper fraction) is `under`, below its axis title."""
+  """A plotly colour bar of st's times (no data drawn), a legend key of the curves' colours: at the figure's right, or
+    across under the first panel, whose x domain (paper fraction) is `under`, below its axis title: that panel's
+    alone, then."""
   ts, tu = time_unit(np.array(st.t))
-  where = dict(x=1.01, xanchor='left', thickness=12) if under is None else dict(
-      orientation='h',
-      x=0.5 * (under[0] + under[1]),
-      xanchor='center',
-      len=under[1] - under[0],
-      lenmode='fraction',
-      y=-0.3,
-      yanchor='top',
-      thickness=10)
   fig.add_trace(
-      go.Scatter(x=[None],
-                 y=[None],
-                 mode='markers',
-                 showlegend=False,
-                 hoverinfo='skip',
-                 marker=dict(colorscale=_scale([
-                     matplotlib.colors.to_hex(c)
-                     for c in time_cmap()(np.linspace(0, 1, 9))
-                 ]),
-                             cmin=st.t[0] * ts,
-                             cmax=st.t[-1] * ts,
-                             color=[st.t[0] * ts],
-                             showscale=True,
-                             colorbar=dict(title=dict(
-                                 text=f'time ({tu})',
-                                 side='right' if under is None else 'bottom'),
-                                           **where))))
+      go.Scatter(
+          x=[None],
+          y=[None],
+          mode='markers',
+          legendgroup='key',
+          showlegend=False,
+          hoverinfo='skip',
+          marker=dict(
+              colorscale=_scale([
+                  matplotlib.colors.to_hex(c)
+                  for c in time_cmap()(np.linspace(0, 1, 9))
+              ]),
+              cmin=st.t[0] * ts,
+              cmax=st.t[-1] * ts,
+              color=[st.t[0] * ts],
+              showscale=True,
+              colorbar=dict(
+                  bar_beside() if under is None else bar_under(under, -0.3),
+                  title_text=f'time ({tu})'))))
+
+
+def bar_beside():
+  """A colour bar's place at the figure's right, as tall as the plots."""
+  return dict(orientation='v',
+              x=1.01,
+              xanchor='left',
+              y=0.5,
+              yanchor='middle',
+              len=1.0,
+              lenmode='fraction',
+              thickness=12,
+              title_side='right')
+
+
+def bar_under(cols, y):
+  """A colour bar's place across the paper widths `cols`, its top at the paper height y."""
+  return dict(orientation='h',
+              x=0.5 * sum(cols),
+              xanchor='center',
+              y=y,
+              yanchor='top',
+              len=cols[1] - cols[0],
+              lenmode='fraction',
+              thickness=10,
+              title_side='bottom')
+
+
+def time_bar(fig):
+  """The trace of a chart that holds its colour bar of times (time_colourbar), None: it has none."""
+  return next(
+      (tr for tr in fig.data if tr.type == 'scatter' and tr.marker.showscale),
+      None)
+
+
+def panel_bar(tr):
+  """Whether a trace holds one panel's colour bar of times: the one under it."""
+  return bool(tr.type == 'scatter' and tr.marker.showscale
+              and tr.marker.colorbar.orientation == 'h')
+
+
+def species_dash(run, s, ions_solid=False):
+  """The dash of a species' curves on a static chart: the electrons solid and the ions dashed, or the other way round
+    (ions_solid); the run's only species, or no species (None): solid."""
+  if len(run.species) < 2 or s not in SPECIES_DASH:
+    return 'solid'
+  return SPECIES_DASH[{'elc': 'ion', 'ion': 'elc'}[s] if ions_solid else s]
+
+
+def _species(tag):
+  """The species switch a curve's tag (curve_tag) names, None: none."""
+  return next((k for k in tag or () if k in ('electrons', 'ions')), None)
+
+
+def drawn_species(traces):
+  """The species (their switches' names) whose curves are among the traces, their legend keys aside."""
+  return {_species(_tag(tr))
+          for tr in traces if tr.legendgroup != 'key'} - {None}
 
 
 def static_profile_figure(run,
@@ -2204,7 +2254,8 @@ def shown_curves(fig, curves):
   """The chart with the curves the switches show (a Curves): a trace tagged meta['curve'] (curve_tag) is drawn when
   every switch its tag names is on, as is a label named curve_label(tag); the rest always. A copy, fig itself when
   every curve is shown. A legend group whose entry goes has it on its first trace left (named as it was); a panel
-  whose every curve goes says which switches emptied it, in its middle. None: no curve is left (only legend keys),
+  whose every curve goes says which switches emptied it, in its middle. A static chart left with one species draws it
+  solid. None: no curve is left (only legend keys),
   the chart has nothing to draw (hidden_note says why)."""
   tags = [_tag(tr) for tr in fig.data]
   keep = [_drawn(t, curves) for t in tags]
@@ -2229,6 +2280,10 @@ def shown_curves(fig, curves):
       panels.setdefault((tr.xaxis or 'x', tr.yaxis or 'y'),
                         ([], []))[0 if k else 1].append(t)
   out.data = [tr for tr, k in zip(data, keep) if k]
+  if time_bar(out) is not None and len(drawn_species(out.data)) == 1:
+    for tr in out.data:
+      if _species(_tag(tr)):
+        tr.line.dash = 'solid'
   out.layout.annotations = [
       a for a in out.layout.annotations if _drawn(_tag(a), curves)
   ]
@@ -2291,6 +2346,8 @@ def slide_figure(fig, size, pal):
         tr.marker.size = tr.marker.size * 1.6
       if tr.marker.line.width:
         tr.marker.line.width = slide_lw(tr.marker.line.width)
+      if tr.marker.showscale:
+        tr.marker.colorbar.thickness *= F / 12
     for e in ('error_x', 'error_y'):
       if e in tr and tr[e].array is not None:
         tr[e].thickness, tr[e].width = slide_lw(
@@ -2429,6 +2486,7 @@ def _lines(s, font, size, width):
       if s and text_px(s, size, font) > width else s
 
 
+BAR_PAD = 10  # px: plotly's own pad on either side of a colour bar
 STANDOFF = 0.3  # tick labels from their axis on a slide, in lines of text
 
 
@@ -2604,8 +2662,8 @@ def _slide_grid(f, W, H, F, T, font):
   def place():
     nonlocal H, legend_h
     top, bottom, left, gaps = bands()
-    r = max(0.6 * F, gapx_last())
-    b, l = bottom[-1], max(left[0], 0.5 * xtick_first())
+    r = max(0.6 * F, gapx_last(), bar_w)
+    b, l = bottom[-1] + over() + bar_h, max(left[0], 0.5 * xtick_first())
     Wp = W - l - r
     legend_h = _legend_height(
         f, F, font, Wp)  # (a legend within x 0-1 wraps at the plots' width)
@@ -2646,6 +2704,23 @@ def _slide_grid(f, W, H, F, T, font):
       xdom.append((x, min(x + w, 1.0)))
       x = x + w + (gaps[i] if i < len(gaps) else 0) / Wp
     return t, r, b, l, Hp, Wp, ydom, xdom
+
+  # the colour bar of times: beside the plots (bar_w px on their right), or under its panel (bar_h px below the row's
+  # tick labels and titles, which plotly draws at 1.2 times the text's size, with their standoff: over())
+  bar, bar_w, bar_h = time_bar(f), 0.0, 0.0
+  if bar is not None:
+    cb, title = bar.marker.colorbar, 1.2 * F * 1.3
+    if panel_bar(bar):
+      bar_h = 2 * BAR_PAD + cb.thickness + 1.5 * F + title
+    else:
+      bar_w = 0.01 * W + 2 * BAR_PAD + cb.thickness + 0.5 * F + title + max(
+          text_px(f'{v:.4g}', F, font)
+          for v in matplotlib.ticker.MaxNLocator(5).tick_values(
+              bar.marker.cmin, bar.marker.cmax))
+
+  def over():
+    return F * (0.3 + 0.2 * max(tall(lay[x].title.text)
+                                for x, _ in pairs)) if bar_h else 0.0
 
   def gapx_last():
     return max([0.5 * xtick[x]
@@ -2695,6 +2770,9 @@ def _slide_grid(f, W, H, F, T, font):
                        xdom[rc['xaxis' + m.group(1)][1]][0]) * Wp)
   t, r, b, l, Hp, Wp, ydom, xdom = place()
   f.update_layout(margin=dict(t=t, r=r, b=b, l=l), height=H)
+  if bar_h:
+    ci = rc['xaxis' + (bar.xaxis or 'x')[1:]][1]
+    cb.update(bar_under(xdom[ci], -(b - bar_h) / Hp), thickness=cb.thickness)
   for x, y in pairs:
     ri, ci = rc[x]
     lay[x].domain, lay[y].domain = list(xdom[ci]), list(ydom[ri])
@@ -2922,9 +3000,18 @@ def panels_figure(fig, refs, ncols=None):
           for i in range(r)]
   place = {x: (xdom[cell[x][1]], ydom[cell[x][0]]) for x in refs}
   idx = [
-      i for i, tr in enumerate(data)
-      if (tr.xaxis or 'x') in new or tr.legendgroup == 'key'
+      i for i, tr in enumerate(data) if (tr.xaxis or 'x') in new or (
+          tr.legendgroup == 'key' and not panel_bar(tr))
   ]
+  alone = False  # a static chart's panels: the keys of the species they draw, one species alone solid
+  if time_bar(fig) is not None:
+    here = drawn_species(data[i] for i in idx)
+    alone = len(here) == 1
+    idx = [
+        i for i in idx
+        if data[i].legendgroup != 'key' or _species(_tag(data[i])) in {None}
+        | here
+    ]
   group = lambda t: t.legendgroup or t.name  # noqa: E731
   entry = {
   }  # the groups the page's legend names: the trace it shows each one's entry on
@@ -2938,8 +3025,17 @@ def panels_figure(fig, refs, ncols=None):
                              if 'marker' in t else None)
   traces = []
   for i in idx:
-    nx, ny = new.get(data[i].xaxis or 'x', new[refs[0]])
+    x = data[i].xaxis or 'x'
+    nx, ny = new.get(x, new[refs[0]])
     traces.append(dict(data[i].to_plotly_json(), xaxis=nx, yaxis=ny))
+    if alone and _species(_tag(data[i])):
+      traces[-1]['line'] = dict(traces[-1]['line'], dash='solid')
+    if panel_bar(
+        data[i]
+    ):  # under its panel in a row of several, beside it in a column (nothing is on its right)
+      mk = traces[-1]['marker']
+      where = bar_under(place[x][0], -0.3) if c > 1 else bar_beside()
+      traces[-1]['marker'] = dict(mk, colorbar=dict(mk['colorbar'], **where))
   for g, e in entry.items(
   ):  # each listed group once: on its first trace drawn as the page's entry, else its first
     if g == 'key':
@@ -3506,13 +3602,15 @@ def profiles_figure(run,
                     measured=None,
                     cmp=None,
                     blocks=None,
-                    static=None):
+                    static=None,
+                    ions_solid=False):
   """Outboard and inboard midplane profiles: rows = quantity, both species; solid = shown frame, dotted = first.
     measured = (thomson.Shot, t0, t1 in s): every measured profile over that window (thomson.profiles: Thomson n_e and
     T_e, CHERS T_i, TRANSP T_i and n_D) on its row and species, placed from the run's separatrix at its time.
     cmp: a Cmp, its profiles at its matched frame (long dashes, following the movie). blocks: only the rows of these
     blocks (None: all). static: a StaticFrames: its frames' profiles instead (the summary's), each coloured by its
-    time, the species by dash (SPECIES_DASH), a colour bar of the times; no first frame, no cmp."""
+    time, the species by dash (species_dash: ions_solid swaps them), a colour bar of the times; no first frame, no
+    cmp."""
   qs = gv.quantities(run)
   rows = [
       r for r in PROFILE_ROWS
@@ -3563,7 +3661,7 @@ def profiles_figure(run,
                 mode='lines',
                 line=dict(color=time_colour(static, t),
                           width=1.5,
-                          dash=SPECIES_DASH.get(s, 'solid')),
+                          dash=species_dash(run, s, ions_solid)),
                 name=name,
                 legendgroup=name,
                 showlegend=False,
@@ -3671,7 +3769,7 @@ def profiles_figure(run,
                  gv.species_tag(s)[0] + 's',
                  line=dict(color=pal.ink2,
                            width=2,
-                           dash=SPECIES_DASH.get(s, 'solid')),
+                           dash=species_dash(run, s, ions_solid)),
                  curve=curve_tag(run, s))
     if static.rows:
       time_colourbar(fig, static)

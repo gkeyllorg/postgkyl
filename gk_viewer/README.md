@@ -754,10 +754,14 @@ A switch in the sidebar, above the frame slider: on (static), the Midplane profi
 frame at once, one curve per frame coloured by its time (viridis from dark blue, cut at 0.82 before its yellow, so the
 latest frame is neon green), with a colour bar of the times; off (dynamic), the shown frame and the playback, as
 before. The movie keeps playing the map either way. In static mode time takes the colour, so the species are told
-apart by dash (electrons solid, ions dashed) and the targets by dash too (lower outer solid, upper outer dashed, lower
-inner dotted, upper inner dash-dot), each with a legend key; the λq line and the compared run are left out. Curves come
-from the summary cache (`vp.static_frames`): the sidebar's movie frames, at most 40 (`STATIC_MOST`), evenly thinned
-with the first and last kept; a note under each chart says which were drawn. Each curve keeps its pgkyl command.
+apart by dash (electrons solid, ions dashed, or the other way round by the switch under it; a species drawn alone is
+solid, in the chart and in a download of some panels) and the targets by dash too (lower outer solid, upper outer
+dashed, lower inner dotted, upper inner dash-dot), each with a legend key; the λq line and the compared run are left
+out. Curves come from the summary cache (`vp.static_frames`): the sidebar's movie frames, at most 40 (`STATIC_MOST`),
+evenly thinned with the first and last kept; a note under each chart says which were drawn. Each curve keeps its pgkyl
+command.
+Every download of some panels keeps the colour bar of times (2026-12-10): at the right of a column of panels; the
+Targets tab's, which is its first panel's alone, with that panel only (under it in a row of several).
 
 The movie export becomes a picture ("Make the static picture", png / pdf / svg as the figure's): the sidebar's quantity
 at the outboard midplane (the inboard one where a run has no outboard stack) against the x the profiles use, one curve

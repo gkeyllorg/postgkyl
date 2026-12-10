@@ -855,7 +855,11 @@ def _(mo, prefs):
   static_pick = mo.ui.switch(value=bool(prefs.get('static', False)),
                              label='static: every movie frame at once',
                              on_change=lambda v: prefs.update(static=v))
-  return (static_pick, )
+  # a static chart's species, told apart by dash: the electrons solid and the ions dashed, or (on) the other way round
+  ions_solid_pick = mo.ui.switch(value=bool(prefs.get('ions_solid', False)),
+                                 label='static: ions solid, electrons dashed',
+                                 on_change=lambda v: prefs.update(ions_solid=v))
+  return (ions_solid_pick, static_pick)
 
 
 @app.cell
@@ -997,6 +1001,7 @@ def _(
     frames_help,
     frames_msg,
     frames_text,
+    ions_solid_pick,
     layers_pick,
     log_pick,
     mirror_pick,
@@ -1037,6 +1042,7 @@ def _(
           mo.
           md('<small>Static: the profile tabs draw every movie frame, coloured by time (dark blue to green); '
              'off (dynamic): the frame below, the playback</small>'),
+          ions_solid_pick,
           frame_pick,
           mo.
           md('<small>Play: the movie\'s play button (it runs in the browser; the notebook follows when it '
@@ -1869,6 +1875,7 @@ def _(
     HERE,
     html,
     integ,
+    ions_solid_pick,
     k,
     layers_shown,
     live_summ,
@@ -2019,7 +2026,9 @@ def _(
                                measured=_measured,
                                cmp=cmp,
                                blocks=blocks,
-                               static=_over_frames), 'midplane_profiles'),
+                               static=_over_frames,
+                               ions_solid=ions_solid_pick.value),
+            'midplane_profiles'),
         *_static_note,
         *_notes,
         _live(
