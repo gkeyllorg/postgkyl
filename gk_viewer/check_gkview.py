@@ -207,12 +207,12 @@ for key in ('sim1_prod', 'sim2_prod'):
         f'{key}: cell volumes > 0; sum(n V) / integrated M0 within {worst:.1e} '
         '(cell averages of n and J: not exact)')
 
-# 9. balances: particles close in Sim 1 (every channel crosses a boundary-flux face; interior faces cancel); the
-#    plate faces are physical theta faces of the leg and PF blocks
+# 9. balances: particles close in Sim 1 (every channel crosses a face on the boundary of the run); the plate faces
+#    are physical theta faces of the leg and PF blocks
 run = runs['sim1_prod']
-B = gv.balance(run)
+B = gv.balance(run, gv.summary(run)['t'])
 for s, d in B['species'].items():
-  res = (d['src'] - d['out'] - d['dot'])[-1] / d['src'][-1]
+  res = d['res'][-1] / d['src'][-1]
   check(
       abs(res) < 1e-3,
       f'sim1_prod: {s} particle balance closes at the last sample ({res * 100:+.3f} % of the source)'

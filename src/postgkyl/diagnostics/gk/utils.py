@@ -63,12 +63,26 @@ def read_gfile_if_present(
   return True, grid, values, gdata
 
 
+def current_samples(time: np.ndarray,
+                    values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+  """The samples of a time trace that no restart has superseded.
+
+  A run restarted from before its last sample appends to the same trace, so
+  the time steps back: the samples it overtakes belong to a run that was
+  abandoned.
+  """
+  after = np.minimum.accumulate(time[::-1])[::-1][1:]  # earliest later sample
+  keep = np.append(time[:-1] < after, True)
+  return time[keep], values[keep]
+
+
 def read_time_trace(file_name: str) -> tuple[np.ndarray, np.ndarray]:
   """``(time, values (n_samples, n_components))`` of a dynvector file (a
-  single sample is not squeezed away)."""
+  single sample is not squeezed away), in increasing time: without the
+  samples a restart superseded (:func:`current_samples`)."""
   grid, values, _ = read_gfile(file_name)
   time = np.atleast_1d(grid[0])
-  return time, np.asarray(values).reshape(time.size, -1)
+  return current_samples(time, np.asarray(values).reshape(time.size, -1))
 
 
 def read_interpolated_gfile(

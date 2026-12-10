@@ -2145,28 +2145,28 @@ def _(
     ])
 
   def _balance():
-    _B = gv.balance(run)
+    try:
+      _B = gv.balance(run, summ['t'])
+      _Bb = gv.balance(cmp.run, cmp.summ['t']) if cmp is not None else None
+    except RuntimeError as _e:
+      return mo.callout(mo.md(str(_e)), kind='warn')
     if _B is None:
       return mo.callout(mo.md(
           'This run wrote no integrated diagnostics (no fdot_integrated_HamiltonianMoments or '
           'fdot_integrated_moms).'),
                         kind='neutral')
-    _Bb = gv.balance(cmp.run) if cmp is not None else None
-    _cfig, _cnotes = vp.conservation_figure(
-        run,
-        _B,
-        summ['t'],
-        t_now,
-        pal=pal,
-        cmp=cmp,
-        B_cmp=_Bb,
-        t_frames_cmp=cmp.summ['t'] if cmp is not None else None)
+    _cfig, _cnotes = vp.conservation_figure(run,
+                                            _B,
+                                            t_now,
+                                            pal=pal,
+                                            cmp=cmp,
+                                            B_cmp=_Bb)
     _fig = vp.balance_figure(run, _B, t_now, pal=pal, cmp=cmp, B_cmp=_Bb)[0]
     # the last sample (none: the empty run, no numbers to give)
-    _i = len(_B['t']) - 1
-    _tg = ', '.join(f"{name} {v['power'][_i] * 2 * vp.np.pi / 1e6:.3g} MW"
+    _i = len(_B['E']['t']) - 1
+    _tg = ', '.join(f"{name} {v['power'][-1] * 2 * vp.np.pi / 1e6:.3g} MW"
                     for name, v in _B['targets'].items())
-    _share = sum(v['power'][_i] for v in _B['targets'].values()
+    _share = sum(v['power'][-1] for v in _B['targets'].values()
                  ) / _B['E']['out'][_i] * 100 if _i >= 0 else vp.np.nan
     return mo.vstack([
         mo.
@@ -2180,20 +2180,23 @@ def _(
         mo.md('#### The budgets\' terms, and the power to each target'),
         _live(_fig, 'balance'),
         mo.
-        md(f"At {_B['t'][_i] * vp.time_unit(_B['t'])[0]:.4g} {vp.time_unit(_B['t'])[1]}: source "
+        md(f"At {_B['E']['t'][_i] * vp.time_unit(_B['t'])[0]:.4g} {vp.time_unit(_B['t'])[1]}: source "
            f"{_B['E']['src'][_i] * gv.full_device(run) / 1e6:.3g} MW (whole device); targets: {_tg} "
            f"({_share:.0f} % of all boundary energy losses; the rest leaves through the radial walls)."
            ) if _i >= 0 else mo.md(''),
         mo.callout(mo.md(
             '**Reading the conservation chart.** Each point is one interval between output frames: what the '
-            'sources put in, less what the boundaries took out, less what the content gained, as a share of the '
-            'largest of the three (log axis). A budget that closes sits orders of magnitude down (the 2025 '
-            're-run\'s particles: 5e-9 %); spikes mark events (Sim 2\'s heat burst at 85 µs). Particles close '
-            'in every healthy run. Energy closes in the 2025 re-run\'s prod (−0.04 % typical, at most 6 %), not '
-            'in Sim 1\'s production (+9 %), Sim 2\'s (−41 %) or the 2025 coll_c runs (−21 %). Ruled out on '
-            '2026-11-13: the faces between blocks (they cancel to 0.04 % of the source in Sim 1, 2 % in Sim 2) '
-            'and the field-energy term (≤ 1e3 W/rad against residuals of 1e4–1e5: either sign gives the same). '
-            'Not understood yet; do not read it as a physical loss. Definitions: source energy '
+            'sources put in, less what left the simulated region, less what the content gained, as a share of '
+            'the largest of the three (log axis). Dotted: machine precision, the most that rounding alone can '
+            'leave; a budget on it or below conserves exactly. Dashed, where it shows: the part lost between '
+            'the blocks. What leaves a block through a face it shares with another should enter that other '
+            'one. Particles do, to rounding, with drifts off; not with them on, as each block has its own '
+            'potential on the face. The rest of the particles\' imbalance is the collision operator\'s, from '
+            'cells whose density or temperature goes negative (2026-12-10). Spikes mark events (Sim 2\'s heat '
+            'burst at 85 µs). Energy closes in the 2025 re-run\'s prod (−0.04 % typical, at most 6 %), not in '
+            'Sim 1\'s production (+9 %), Sim 2\'s (−41 %) or the 2025 coll_c runs (−21 %); the field-energy '
+            'term is not why (≤ 1e3 W/rad against residuals of 1e4–1e5). Not understood yet; do not read it as '
+            'a physical loss. Definitions: source energy '
             '= Σ m M2 / 2 of the source (this driver integrates the source\'s M0M1M2 moments; postgkyl\'s '
             'gk_balance takes the same, with --source_moments M0M1M2 for an older library\'s file, whose name '
             'does not say which moments it holds); '

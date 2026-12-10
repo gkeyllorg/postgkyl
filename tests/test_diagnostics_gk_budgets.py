@@ -14,12 +14,14 @@ from __future__ import annotations
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 import gk_tokamak_fixture as fx
+from generate_test_data import write_gkyl_dynvector
 from postgkyl import gpython
-from postgkyl.diagnostics.gk import budgets
+from postgkyl.diagnostics.gk import balance, budgets
 
 needs_gkeyll = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
@@ -98,6 +100,36 @@ def test_interval_budget_that_closes_has_no_imbalance():
   got = budgets.interval_budget(t, 1 + t**2, 0.5 * t, np.zeros(t.size),
                                 np.array([0.0, 1.0, 2.0]))
   np.testing.assert_array_equal(got.imbalance, [0.0, 0.0])
+
+
+def test_interval_budget_of_the_parts_of_the_residual():
+  t = np.linspace(0.0, 1.0, 11)
+  one = np.ones(t.size)
+  # Linear rates, integrated exactly: lost 0.2 + t of the residual 0.5 + t.
+  got = budgets.interval_budget(t,
+                                4 * one,
+                                one,
+                                0.5 + t,
+                                np.array([0.0, 0.4, 1.0]),
+                                between_blocks=0.2 + t,
+                                round_off=1e-3 * t)
+  lost = np.array([0.2 * 0.4 + 0.4**2 / 2, 0.2 * 0.6 + (1 - 0.4**2) / 2])
+  rounding = 1e-3 * np.array([0.4**2, 1 - 0.4**2]) / 2
+  source = np.array([1.6, 2.4])  # the largest term of both intervals
+  np.testing.assert_allclose(got.between_blocks, lost, rtol=1e-13)
+  np.testing.assert_allclose(got.round_off, rounding, rtol=1e-13)
+  np.testing.assert_allclose(got.share(got.between_blocks),
+                             lost / source,
+                             rtol=1e-13)
+  np.testing.assert_allclose(got.share(got.residual), got.imbalance, rtol=1e-13)
+
+
+def test_interval_budget_without_the_parts_of_the_residual():
+  t = np.linspace(0.0, 1.0, 5)
+  ones = np.ones(t.size)
+  got = budgets.interval_budget(t, 2 * ones, ones, ones, np.array([0.0, 1.0]))
+  np.testing.assert_array_equal(got.between_blocks, [0.0])
+  assert np.isnan(got.round_off).all()
 
 
 def test_interval_budget_with_fewer_than_two_edges_is_empty():
@@ -199,3 +231,124 @@ def test_balance_intervals(tmp_path):
   np.testing.assert_allclose(whole.source, 4 * np.pi * src, rtol=1e-13)
   np.testing.assert_allclose(whole.imbalance, got.imbalance, rtol=1e-15)
   assert whole.whole_device
+
+
+def _shared_face_rates():
+  """:func:`_particle_rates` with fluxes through the faces joining blocks 0 to
+  1 and 1 to 2. Of the first, 0.2 + t is lost; the second cancels exactly. The
+  gain is smaller by as much: the residual is 0.3 + t."""
+  t = fx.SAMPLES
+  z = np.zeros(t.size)
+  return _particle_rates() | {
+      "b0-elc_bflux_xupper_integrated_HamiltonianMoments":
+      _hamiltonian(3 + 2 * t, z),
+      "b1-elc_bflux_xlower_integrated_HamiltonianMoments":
+      _hamiltonian(-2.8 - t, z),
+      "b1-elc_bflux_yupper_integrated_HamiltonianMoments":
+      _hamiltonian(5 - t, z),
+      "b2-elc_bflux_ylower_integrated_HamiltonianMoments":
+      _hamiltonian(-5 + t, z),
+      "b1-elc_fdot_integrated_HamiltonianMoments":
+      _hamiltonian(-0.2 - 0.5 * t, z),
+  }
+
+
+@needs_gkeyll
+def test_balance_splits_the_faces_joining_blocks(tmp_path):
+  path = fx.write_run(tmp_path / "run", _shared_face_rates())
+  t = fx.SAMPLES[1:]
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  np.testing.assert_allclose(got["bflux_tot"], 1 + 0.5 * t, rtol=1e-14)
+  np.testing.assert_allclose(got["bflux_blocks"], 0.2 + t, rtol=1e-13)
+  np.testing.assert_allclose(got["mom_err"], 0.3 + t, rtol=1e-13)
+  # Blocks 0 and 1 alone: the face to block 2 is on their boundary.
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="0,1")
+  plt.close(fig)
+  np.testing.assert_allclose(got["bflux_tot"], 5 - 0.5 * t, rtol=1e-14)
+  np.testing.assert_allclose(got["bflux_blocks"], 0.2 + t, rtol=1e-13)
+
+
+@needs_gkeyll
+def test_balance_without_a_topology_counts_every_face(tmp_path):
+  path = fx.write_run(tmp_path / "run", _shared_face_rates())
+  (path / f"{fx.NAME}-block_topo.gkyl").unlink()
+  t = fx.SAMPLES[1:]
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  np.testing.assert_allclose(got["bflux_tot"], 1.2 + 1.5 * t, rtol=1e-13)
+  assert got["bflux_blocks"] is None
+
+
+@needs_gkeyll
+def test_balance_round_off(tmp_path):
+  t = fx.SAMPLES
+  z = np.zeros(t.size)
+  content = {  # 60 + 6 t in all
+      f"b{b}-elc_integrated_HamiltonianMoments": _hamiltonian(
+          (b + 1) * (10 + t), z)
+      for b in range(3)
+  }
+  path = fx.write_run(tmp_path / "run", _shared_face_rates() | content)
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  assert got["round_off"] is None  # no time steps
+  dt = 1e-3 * (1 + t[1:])
+  write_gkyl_dynvector(path / f"{fx.NAME}-dt.gkyl", t[1:], dt[:, None])
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  np.testing.assert_allclose(got["round_off"],
+                             2.0**-52 * (60 + 6 * t[1:]) / dt,
+                             rtol=1e-13)
+  intervals = budgets.balance_intervals(fx.NAME, ["elc"], path=str(path))
+  e = intervals.edges
+  np.testing.assert_allclose(intervals.between_blocks,
+                             0.2 * np.diff(e) + np.diff(e**2) / 2,
+                             rtol=1e-12)
+  assert (intervals.round_off > 0).all()
+  # Not every step recorded: unknown where it was not.
+  write_gkyl_dynvector(path / f"{fx.NAME}-dt.gkyl", t[2:], dt[1:, None])
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  np.testing.assert_allclose(got["round_off"],
+                             2.0**-52 * (60 + 6 * t[1:]) /
+                             np.append(np.nan, dt[1:]),
+                             rtol=1e-13)
+
+
+@needs_gkeyll
+def test_balance_keeps_the_times_every_trace_has(tmp_path):
+  """Block 1's flux starts late and block 2's rate of change ends early."""
+  rates = _shared_face_rates()
+  path = fx.write_run(tmp_path / "run", rates)
+  t = fx.SAMPLES
+  late, early = slice(2, None), slice(None, -1)
+  for trace, kept in (("b1-elc_bflux_yupper", late), ("b2-elc_fdot", early)):
+    trace += "_integrated_HamiltonianMoments"
+    write_gkyl_dynvector(path / f"{fx.NAME}_{trace}.gkyl", t[kept],
+                         rates[trace][kept])
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  t = t[3:-1]  # the first common sample stands for the run's start
+  np.testing.assert_array_equal(got["time"], t)
+  np.testing.assert_allclose(got["bflux_tot"], 1 + 0.5 * t, rtol=1e-14)
+  np.testing.assert_allclose(got["mom_err"], 0.3 + t, rtol=1e-13)
+
+
+@needs_gkeyll
+def test_balance_leaves_out_what_a_restart_superseded(tmp_path):
+  """The run reached t = 1, then restarted twice: from 0.6, reaching 0.75,
+  and from 0.7. Sampled at other times from there on; -9 where abandoned."""
+  path = tmp_path / "run"
+  fx.write_run(path)
+  t = np.array([0, 0.2, 0.5, 0.8, 1, 0.6, 0.65, 0.75, 0.7, 0.9, 1.1])
+  fdot = np.array([0, 1, 2, -9, -9, 3, 4, -9, 5, 6, 7.0])
+  for b in range(3):
+    write_gkyl_dynvector(
+        path / f"{fx.NAME}_b{b}-elc_fdot_integrated_HamiltonianMoments.gkyl", t,
+        _hamiltonian(fdot, 0 * t))
+  fig, got = balance(fx.NAME, ["elc"], path=str(path), multib="-1")
+  plt.close(fig)
+  np.testing.assert_array_equal(got["time"],
+                                [0.2, 0.5, 0.6, 0.65, 0.7, 0.9, 1.1])
+  np.testing.assert_array_equal(got["fdot"], 3.0 * np.arange(1, 8))

@@ -3208,109 +3208,101 @@ def plate_face(tgt):
   return 'ylower' if tgt.j == 0 else 'yupper'
 
 
-def balance(run):
-  """Particle and energy budgets from the integrated diagnostics, per radian (multiply by full_device(run)):
-    t; per species N_src, N_out (every boundary-flux face, interior faces cancelling), dN/dt (fdot); E_src =
-    sum_s m_s M2/2 of the source (this driver integrates the source's M0M1M2 moments, not its Hamiltonian; its
-    q phi term cancels for a quasineutral source), E_out (the Hamiltonian moment of every boundary flux),
-    dE/dt = fdot of the Hamiltonian minus the field-energy rate (as postgkyl.diagnostics.gk.energy_balance);
-    per target: power and particle flux through the plate (leg + PF block, both species)."""
-  out = {'species': {}, 'targets': {}}
-  E_src = E_out = E_dot = None
-  faces = ('xlower', 'xupper', 'ylower', 'yupper')
+_BALANCES = {
+}  # run path -> (what it was computed from, balance()): each run's last
+
+
+def _budget(z, tag):
+  """The budget pgkyl_balance.py saved under tag (z: its arrays), as balance() gives it; with no sample when it saved
+    none."""
+
+  def get(term):
+    return z.get(f'{tag}__{term}', np.zeros(0))
+
+  return dict(t=get('time'),
+              src=get('source'),
+              out=get('outflow'),
+              dot=get('gain'),
+              res=get('residual'),
+              between=get('between_blocks'),
+              floor=get('round_off'),
+              over=dict(t=get('over_time'),
+                        imbalance=get('over_imbalance'),
+                        between=get('over_between_blocks'),
+                        floor=get('over_round_off')))
+
+
+def balance_spec(run, t_frames):
+  """pgkyl_balance.py's spec of a run's particle budgets (one a species, its tag) and energy budget ('energy'; none
+    when the run wrote no field energy rate), over the intervals between its frames (their times t_frames). An older
+    driver's source moments are M0M1M2, whatever their file's name."""
+  budgets = {s: dict(species=[s], quantity='particle') for s in run.species}
+  if os.path.exists(run.f(0, 'field_energy_dot')):
+    budgets['energy'] = dict(species=list(run.species), quantity='energy')
+  return dict(name=run.stem,
+              path=run.path,
+              multib='-10' if run.single else ','.join(map(str, range(run.nb))),
+              source_moments='M0M1M2',
+              edges=[float(t) for t in t_frames],
+              budgets=budgets)
+
+
+def balance(run, t_frames):
+  """Particle and energy budgets of a run, per radian (multiply by full_device(run)), from postgkyl (its gk_balance
+    and gk_balance_intervals, run by pgkyl_balance.py); None when the run wrote no integrated diagnostics:
+
+    species: each species' particle budget; E: the energy's; t: its samples' times; targets: each target's t, power
+    and particle flux through its plate (leg + PF block, both species).
+
+    A budget: t; src, what the sources put in; out, what leaves the simulated region; dot, what the content gains;
+    res = src - out - dot, what none of them accounts for; between, the part of res lost through the faces joining two
+    blocks; floor, what rounding alone can leave of res (nan: the run wrote too little to tell). over: the budget
+    summed over each interval between the frames (their times t_frames): t, its middle; imbalance, res over the
+    largest of src, out and dot; between and floor over the same.
+
+    Raises:
+      RuntimeError: postgkyl failed (its message), or no pgkyl.
+  """
+  z = {}
+  if run.nb:
+    files = [run.f(0, integrated_name(run, f'{s}_fdot_')) for s in run.species]
+    if not all(os.path.exists(p) for p in files):
+      return None
+    spec = balance_spec(run, t_frames)
+    made_from = (spec, [(st.st_size, st.st_mtime_ns)
+                        for st in map(os.stat, files)])
+    if _BALANCES.get(run.path, (None, ))[0] != made_from:
+      _BALANCES[run.path] = (made_from,
+                             pgkyl_bridge('pgkyl_balance.py', spec,
+                                          'gk_balance'))
+    z = _BALANCES[run.path][1]
+  E = _budget(z, 'energy')
+  out = {
+      'species': {
+          s: _budget(z, s)
+          for s in run.species
+      },
+      'E': E,
+      't': z.get(f'{run.species[0]}__time', E['t']),
+      'targets': {}
+  }
 
   def add(a, b):
     return b if a is None else a[:min(len(a), len(b))] + b[:min(len(a), len(b))]
 
-  for s in run.species:
-    fdot = integrated_name(run, f'{s}_fdot_')
-    src = integrated_name(run, f'{s}_source_', 'M0M1M2')
-    t, fN = _dyn_sum(run, fdot, 0)
-    if t is None:
-      return None
-    _, fE = _dyn_sum(run, fdot, 2)
-    _, sN = _dyn_sum(run, src, 0)
-    _, sM2 = _dyn_sum(run, src, 2)
-    oN = oE = None
-    for face in faces:
-      _, xN = _dyn_sum(run, f'{s}_bflux_{face}_integrated_HamiltonianMoments',
-                       0)
-      _, xE = _dyn_sum(run, f'{s}_bflux_{face}_integrated_HamiltonianMoments',
-                       2)
-      if xN is not None:
-        oN, oE = add(oN, xN), add(oE, xE)
-    zero = np.zeros_like(fN)
-    sN = zero if sN is None else sN
-    sE = zero if sM2 is None else 0.5 * run.mass[s] * sM2
-    n = min(len(fN), len(sN), len(oN))
-    out['species'][s] = dict(t=t[:n], src=sN[:n], out=oN[:n], dot=fN[:n])
-    E_src, E_out, E_dot = add(E_src, sE), add(E_out, oE), add(E_dot, fE)
-    out['t'] = t
-  _, fd = _dyn_sum(run, 'field_energy_dot', 0)
-  n = min(len(E_src), len(E_out), len(E_dot),
-          len(fd) if fd is not None else len(E_dot))
-  out['t'] = out['t'][:n]
-  out['E'] = dict(src=E_src[:n],
-                  out=E_out[:n],
-                  dot=E_dot[:n] - (fd[:n] if fd is not None else 0))
   for tgt in run.layout.targets:
     P = G = None
     for s in run.species:
       what = f'{s}_bflux_{plate_face(tgt)}_integrated_HamiltonianMoments'
       plate = [bb for bb in (tgt.leg, tgt.pf) if bb is not None]
-      _, e = _dyn_sum(run, what, 2, blocks=plate)
+      t, e = _dyn_sum(run, what, 2, blocks=plate)
       _, g = _dyn_sum(run, what, 0, blocks=plate)
       if e is not None:
         P, G = add(P, e), add(G, g)
+        tP = t[:len(P)]
     if P is not None:
-      out['targets'][tgt.name] = dict(power=P[:n], particles=G[:n])
+      out['targets'][tgt.name] = dict(t=tP, power=P, particles=G)
   return out
-
-
-def imbalance(src, out, dot):
-  """How far a budget is from closing at each time: (src - out - dot) over the largest of |src|, |out|, |dot|. 0
-    where what the sources put in, less what the boundaries take out, is what the content gains; +-1 where a whole
-    term is unaccounted for. nan where the diagnostics hold nothing yet (out and dot both exactly 0: the first
-    sample, before a step) or every term is 0."""
-  big = np.maximum(np.maximum(np.abs(src), np.abs(out)), np.abs(dot))
-  with np.errstate(divide='ignore', invalid='ignore'):
-    return np.where(((out == 0) & (dot == 0)) | (big == 0), np.nan,
-                    (src - out - dot) / big)
-
-
-def conservation(B, t_frames):
-  """Each budget of balance(run) over each interval between the run's output frames (t_frames): what the sources put
-    in, what the boundaries took out and what the content gained over it, and their imbalance(). Over an interval,
-    not at each sample: in some runs the rate of change swings sample to sample (the 2025 re-run at 5.68 ms: +3e5,
-    -8e5, +3e5 W/rad between neighbours) while what it integrates to does not. {'species': {s: (t_mid, r)},
-    'energy': (t_mid, r)}; (empty, empty) where fewer than two frames fall inside the diagnostics' span."""
-
-  def per_interval(t, d):
-    if not len(t):  # no sample (the empty run)
-      return np.zeros(0), np.zeros(0)
-    first = np.argmax(
-        (d['out'] != 0) |
-        (d['dot'] != 0))  # the samples before a step hold nothing yet
-    t = t[first:]
-    edges = np.unique(np.clip(np.asarray(t_frames, float), t[0], t[-1]))
-    if len(edges) < 2:
-      return np.zeros(0), np.zeros(0)
-    cum = {
-        k:
-        np.concatenate([[0.0],
-                        np.cumsum(0.5 * (d[k][first + 1:] + d[k][first:-1]) *
-                                  np.diff(t))])
-        for k in ('src', 'out', 'dot')
-    }
-    over = {k: np.diff(np.interp(edges, t, c)) for k, c in cum.items()}
-    return 0.5 * (edges[1:] + edges[:-1]), imbalance(over['src'], over['out'],
-                                                     over['dot'])
-
-  return dict(species={
-      s: per_interval(d['t'], d)
-      for s, d in B['species'].items()
-  },
-              energy=per_interval(B['t'], B['E']))
 
 
 # ------------------------------------------------------------------------------------------------------ diffusivity

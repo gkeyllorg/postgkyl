@@ -4791,67 +4791,90 @@ def compare_legend(pal):
 
 
 # ------------------------------------------------------------------------------------------- balance and probe
-def conservation_figure(run,
-                        B,
-                        t_frames,
-                        t_now,
-                        pal=LOOKS['dark'],
-                        cmp=None,
-                        B_cmp=None,
-                        t_frames_cmp=None):
+def conservation_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
   """Whether the run conserves particles and energy, over the whole run: each budget's imbalance over each interval
-    between output frames (gkview.conservation: what the sources put in, less what the boundaries took out, less what
-    the content gained, over the largest of the three), in % on a log axis, so a budget that closes (time-stepping
-    and round-off) and one that does not read apart at a glance. Each species' particles in its colour, the energy in
-    ink; an overlay's thin and faint. Returns (figure, notes: per budget, the median and the largest imbalance over
-    the run, and when the largest was)."""
+    between output frames (gkview.balance: what the sources put in, less what left the simulated region, less what
+    the content gained, over the largest of the three), in % on a log axis, so a budget that closes (to rounding) and
+    one that does not read apart at a glance. Each species' particles in its colour, the energy in ink; dashed, the
+    part of it lost between the blocks, where rounding does not hide it; dotted, what rounding alone would leave (the
+    first budget's that says). An overlay's imbalances thin and faint. Returns (figure, notes: per budget, the median
+    and the largest imbalance over the run, when the largest was, and what was lost between the blocks)."""
   ts, tu = time_unit(B['t'])
   fig = go.Figure()
   notes = []
 
-  def series(C, run_):
-    return ([(f'{gv.species_tag(s)[0]} particles', t, r, species_colour(
-        pal, s), pc.balance(run_), curve_tag(run_, s))
-             for s, (t, r) in C['species'].items()] +
-            [('energy', *C['energy'], pal.ink, pc.balance(
+  def percent(r):
+    # an exact 0 at the axis floor, not off it
+    return np.maximum(np.abs(r) * 100, np.finfo(float).eps)
+
+  def series(B_, run_):
+    return ([(f'{gv.species_tag(s)[0]} particles', d['over'],
+              species_colour(pal, s), pc.balance(run_), curve_tag(run_, s))
+             for s, d in B_['species'].items()] +
+            [('energy', B_['E']['over'], pal.ink, pc.balance(
                 run_, True), curve_tag(run_))])
 
-  for name, t, r, col, cmd, tag in series(gv.conservation(B, t_frames), run):
-    a = np.abs(r) * 100
-    x, y = t * ts, np.maximum(
-        a,
-        np.finfo(float).eps)  # an exact 0 at the axis floor, not off it
+  def line(x, y, name, cmd, tag, says, **style):
     fig.add_trace(
-        go.Scatter(x=x,
+        go.Scatter(x=x * ts,
                    y=y,
                    mode='lines',
-                   line=dict(color=col, width=2.5 if name == 'energy' else 2),
                    name=name,
                    meta=dict(pgkyl=cmd, curve=tag),
-                   hovertemplate=
-                   f'{name}: %{{y:.3g}} % of the largest term<extra></extra>'))
+                   hovertemplate=f'{name}: %{{y:.3g}} % {says}<extra></extra>',
+                   **style))
+
+  shown = series(B, run)
+  for name, over, col, cmd, tag in shown:
+    a, lost = percent(over['imbalance']), percent(over['between'])
+    line(over['t'],
+         a,
+         name,
+         cmd,
+         tag,
+         'of the largest term',
+         line=dict(color=col, width=2.5 if name == 'energy' else 2))
+    seen = lost > percent(np.nan_to_num(over['floor']))
+    if seen.any():
+      line(over['t'],
+           np.where(seen, lost, np.nan),
+           f'{name}, between blocks',
+           cmd,
+           tag,
+           'of the largest term',
+           line=dict(color=col, width=1.5, dash='dash'))
     if np.isfinite(a).any():
       i = int(np.nanargmax(a))
       notes.append(
-          f'{name} {np.nanmedian(r) * 100:+.2g} % (largest {a[i]:.2g} %, the interval around '
-          f'{t[i] * ts:.3g} {tu})')
+          f'{name} {np.nanmedian(over["imbalance"]) * 100:+.2g} % (largest {a[i]:.2g} %, the interval around '
+          f'{over["t"][i] * ts:.3g} {tu}' +
+          (f'; {np.nanmedian(over["between"]) * 100:+.2g} % lost between blocks'
+           if seen.any() else '') + ')')
+  for name, over, _, cmd, tag in shown:
+    if np.isfinite(over['floor']).any():
+      floor = percent(over['floor'])
+      line(over['t'],
+           floor,
+           'machine precision',
+           cmd,
+           tag,
+           'is the most rounding alone can leave',
+           line=dict(color=pal.muted, width=1.5, dash='dot'))
+      notes.append(f'machine precision {np.nanmedian(floor):.2g} %')
+      break
   if B_cmp is not None:
-    for name, t, r, col, cmd, tag in series(
-        gv.conservation(B_cmp, t_frames_cmp), cmp.run):
-      x, y = envelope(
-          *in_span(t, B['t'], np.maximum(np.abs(r) * 100,
-                                         np.finfo(float).eps)))
-      fig.add_trace(
-          go.Scatter(
-              x=x * ts,
-              y=y,
-              mode='lines',
-              line=dict(color=col, width=1.2),
-              opacity=0.5,
-              name=f'{cmp.label}, {name}',
-              meta=dict(pgkyl=cmd, curve=tag),
-              hovertemplate=f'{cmp.label}, {name}: %{{y:.3g}} %<extra></extra>')
-      )
+    for name, over, col, cmd, tag in series(B_cmp, cmp.run):
+      if not len(over['t']):
+        continue
+      x, y = envelope(*in_span(over['t'], B['t'], percent(over['imbalance'])))
+      line(x,
+           y,
+           f'{cmp.label}, {name}',
+           cmd,
+           tag,
+           '',
+           line=dict(color=col, width=1.2),
+           opacity=0.5)
   fig.update_yaxes(type='log',
                    exponentformat='power',
                    title_text='imbalance (% of the largest term)')
@@ -4862,8 +4885,9 @@ def conservation_figure(run,
 
 def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
   """Particle balance (each species) and energy balance, whole device; the power through each target's plate.
-    Terms: source (dashed gray), boundary losses (crimson), rate of change (gold, dash-dot), residual (ink, dotted):
-    hues clear of the targets' orange and teal. The y ranges fit the second half of the run (the start-up transient
+    Terms: source (dashed gray), boundary losses (crimson), rate of change (gold, dash-dot), residual (ink, dotted)
+    and, where rounding does not hide it, the part of the residual lost between blocks (long dashes): hues clear of
+    the targets' orange and teal. The y ranges fit the second half of the run (the start-up transient
     is tens of times larger; double-click a panel to see it)."""
   ts, tu = time_unit(B['t'])
   fd = gv.full_device(run)
@@ -4879,8 +4903,11 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
                      'energy (whole device)',
                      'power to each target (its full toroidal ring)'
                  ])
-  term = [('source', pal.muted, 'dash'), ('boundary losses', pal.core, 'solid'),
-          ('rate of change', pal.sol, 'dashdot'), ('residual', pal.ink, 'dot')]
+  term = [('source', 'src', pal.muted, 'dash'),
+          ('boundary losses', 'out', pal.core, 'solid'),
+          ('rate of change', 'dot', pal.sol, 'dashdot'),
+          ('residual', 'res', pal.ink, 'dot'),
+          ('lost between blocks', 'between', pal.ink2, 'longdash')]
 
   def fit(r, c, ys):
     late = np.concatenate([np.zeros(0)] +
@@ -4897,23 +4924,18 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
   notes = []
 
   cmp_seen = []
+  named = set()  # the terms the legend has
 
-  def four(r,
-           c,
-           t,
-           src,
-           out,
-           dot,
-           scale,
-           unit,
-           show,
-           faint=None,
-           cmd='',
-           tag=None):
-    res = src - out - dot
+  def budget(r, c, d, scale, unit, faint=None, cmd='', tag=None):
+    t = d['t']
+    lost = (np.abs(d['between']) > np.nan_to_num(d['floor'])).any()
+    terms = [m for m in term if m[1] != 'between' or lost]
     if faint is None:
-      fit(r, c, [y * scale for y in (src, out, dot, res)])
-    for (name, col, dash), y in zip(term, (src, out, dot, res)):
+      fit(r, c, [d[key] * scale for _, key, _, _ in terms])
+    for name, key, col, dash in terms:
+      y = d[key]
+      if faint is not None and not len(t):
+        continue
       x, v = envelope(*(in_span(t, B['t'], y *
                                 scale) if faint is not None else (t,
                                                                   y * scale)))
@@ -4926,11 +4948,12 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
             line=dict(color=col, width=2, dash=dash),
             name=name,
             legendgroup=name,
-            showlegend=show,
+            showlegend=name not in named,
             meta=dict(pgkyl=cmd, curve=tag),
             hovertemplate=f'{name}: %{{y:.4g}} {unit}<extra></extra>'),
                       row=r,
                       col=c)
+        named.add(name)
       else:  # the comparison: the same terms, thin and faint
         fig.add_trace(go.Scatter(
             x=x,
@@ -4947,58 +4970,46 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
                       col=c)
         cmp_seen.append(1)
     k = len(t) - 1
-    return res[k] / src[k] * 100 if k >= 0 and src[k] else np.nan
+    return d['res'][k] / d['src'][k] * 100 if k >= 0 and d['src'][k] else np.nan
 
   for c, s in enumerate(sp[:2], 1):
-    d = B['species'][s]
     notes.append(
-        f"{gv.species_tag(s)[0]}s {four(1, c, d['t'], d['src'], d['out'], d['dot'], fd, '/s', c == 1, cmd=pc.balance(run), tag=curve_tag(run, s)):+.2f} %"
+        f"{gv.species_tag(s)[0]}s {budget(1, c, B['species'][s], fd, '/s', cmd=pc.balance(run), tag=curve_tag(run, s)):+.2f} %"
     )
     fig.update_yaxes(title_text='particles / s',
                      exponentformat='power',
                      row=1,
                      col=c)
-  E = B['E']
   notes.append(
-      f"energy {four(2, 1, B['t'], E['src'], E['out'], E['dot'], fd / 1e6, 'MW', False, cmd=pc.balance(run, True), tag=curve_tag(run)):+.1f} %"
+      f"energy {budget(2, 1, B['E'], fd / 1e6, 'MW', cmd=pc.balance(run, True), tag=curve_tag(run)):+.1f} %"
   )
   if B_cmp is not None:
     fdb = gv.full_device(cmp.run)
     for c, s in enumerate(sp[:2], 1):
       d = B_cmp['species'].get(s)
       if d is not None:
-        four(1,
-             c,
-             d['t'],
-             d['src'],
-             d['out'],
-             d['dot'],
-             fdb,
-             '/s',
-             False,
-             faint=cmp.label,
-             cmd=pc.balance(cmp.run),
-             tag=curve_tag(cmp.run, s))
-    Eb = B_cmp['E']
-    four(2,
-         1,
-         B_cmp['t'],
-         Eb['src'],
-         Eb['out'],
-         Eb['dot'],
-         fdb / 1e6,
-         'MW',
-         False,
-         faint=cmp.label,
-         cmd=pc.balance(cmp.run, True),
-         tag=curve_tag(cmp.run))
+        budget(1,
+               c,
+               d,
+               fdb,
+               '/s',
+               faint=cmp.label,
+               cmd=pc.balance(cmp.run),
+               tag=curve_tag(cmp.run, s))
+    budget(2,
+           1,
+           B_cmp['E'],
+           fdb / 1e6,
+           'MW',
+           faint=cmp.label,
+           cmd=pc.balance(cmp.run, True),
+           tag=curve_tag(cmp.run))
     for name, v in B_cmp['targets'].items():
       tg = next((t for t in run.layout.targets if t.name == name), None)
       if tg is None:
         continue
       st = target_style(pal, tg)
-      x, y = envelope(*in_span(B_cmp['t'], B['t'], v['power'] * 2 * np.pi /
-                               1e6))
+      x, y = envelope(*in_span(v['t'], B['t'], v['power'] * 2 * np.pi / 1e6))
       x = x * ts
       tgb = next((t for t in cmp.run.layout.targets if t.name == name), None)
       fig.add_trace(go.Scatter(
@@ -5020,7 +5031,7 @@ def balance_figure(run, B, t_now, pal=LOOKS['dark'], cmp=None, B_cmp=None):
   for name, v in B['targets'].items():
     tg = next(t for t in run.layout.targets if t.name == name)
     st = target_style(pal, tg)
-    x, y = envelope(B['t'] * ts, v['power'] * 2 * np.pi / 1e6)
+    x, y = envelope(v['t'] * ts, v['power'] * 2 * np.pi / 1e6)
     fig.add_trace(go.Scatter(
         x=x,
         y=y,

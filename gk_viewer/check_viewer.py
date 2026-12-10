@@ -1016,17 +1016,11 @@ def _charts(run, summ, cmp=None):
   sh = gv.sheath_profiles(run, k)
   if sh['frame'] is not None:
     out['sheath'] = vp.sheath_figure(run, sh)
-  B = gv.balance(run)
+  B = gv.balance(run, summ['t'])
   if B is not None:
-    Bc = gv.balance(cmp.run) if cmp else None
-    out['conservation'] = vp.conservation_figure(
-        run,
-        B,
-        summ['t'],
-        t,
-        cmp=cmp,
-        B_cmp=Bc,
-        t_frames_cmp=cmp.summ['t'] if cmp else None)[0]
+    Bc = gv.balance(cmp.run, cmp.summ['t']) if cmp else None
+    out['conservation'] = vp.conservation_figure(run, B, t, cmp=cmp,
+                                                 B_cmp=Bc)[0]
     out['balance'] = vp.balance_figure(run, B, t, cmp=cmp, B_cmp=Bc)[0]
   D = gv.diffusivity(run)
   if D['kind']:
@@ -3158,7 +3152,7 @@ def part_blank(chrome=None, shots=None):
       )
     run, pal = gv.empty_run(), vp.look('NSTX-U', True)
     summ = gv.summary(run)
-    B = gv.balance(run)
+    B = gv.balance(run, summ['t'])
     figs = {
         'profiles':
         vp.profiles_figure(run, {}, {}, '', pal=pal),
@@ -3177,7 +3171,7 @@ def part_blank(chrome=None, shots=None):
                              np.nan,
                              pal=pal),
         'conservation':
-        vp.conservation_figure(run, B, summ['t'], np.nan, pal=pal)[0],
+        vp.conservation_figure(run, B, np.nan, pal=pal)[0],
         'balance':
         vp.balance_figure(run, B, np.nan, pal=pal)[0],
         'diffusivity':

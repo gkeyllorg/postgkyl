@@ -900,10 +900,11 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
     dashed on the q_par panel. Several cells: each in its colour, over one another (above). Then the boxes'
     profiles.
   - *Balance & power*: first, **conservation**: each budget's imbalance over each interval between output frames
-    (what the sources put in, less what the boundaries took out, less what the content gained, as a share of the
+    (what the sources put in, less what left the simulated region, less what the content gained, as a share of the
     largest of the three; log axis), each species' particles and the energy, over the whole run, with the typical
-    and largest values written under it. Then the budgets' terms (source, boundary losses, rate of change,
-    residual) and the power through each target's plate. See Definitions.
+    and largest values written under it. Dashed: the part lost between the blocks; dotted: machine precision. Then
+    the budgets' terms (source, boundary losses, rate of change, residual, lost between blocks) and the power through
+    each target's plate. See Definitions.
   - *Diffusivity*: the anomalous diffusivity D the run used, at the outboard and inboard midplane node by node
     (core, then SOL; log axis when it spans more than ×20) and in every cell on the poloidal plane and the strips,
     with where it comes from (below).
@@ -945,6 +946,7 @@ Simulations offered: `viewer.json`'s `sims` (`gkview.SIMS`). Shot and equilibriu
 |---|---|
 | `gk_viewer.py` | the marimo notebook (UI only) |
 | `gkview.py` | data layer: run discovery (multiblock and single-block), readers (fields, dynvectors), block layout from the topology file (any layout, psi either way), derived quantities, profiles, target heat flux, per-frame cache, frame ranges, cell volumes and region means, particle / energy balance and target power, the diffusivity, the overlay's frame matching |
+| `pgkyl_balance.py` | the bridge that runs postgkyl's particle and energy budgets in the pgkyl environment |
 | `viewer_plots.py` | figures: map (matplotlib), profiles / targets / traces / probe / balance (plotly); the curves shown (each species, simulated, measured); the shared colour scale; figure and movie export; the poster theme's two looks; the page CSS |
 | `movie_widget.py` | the browser-side movie (anywidget: the payload from the cache, and the canvas player in JavaScript), and LivePlot: the tab charts that follow it |
 | `pgkyl_cmd.py` | the pgkyl command equivalent to each curve, cell and map the page draws (click it) |
@@ -1035,24 +1037,33 @@ logical cell size (`geo_int_jacobgeo`), the weighting postgkyl's `average --weig
 earlier medians where a few large cells carry a region: Sim 2's private-flux T_e during the 90 µs burst peaks at
 +800 % as a volume mean, +150 % as a median.
 
-Budgets (`gkview.balance`), from the integrated diagnostics: particles = source M0, the M0 of every boundary-flux
-face (interior faces cancel pairwise), ∂f/∂t's M0; energy = Σ_s m_s M2 / 2 of the source (this driver integrates
-the source's M0M1M2 moments, not its Hamiltonian; the source's q φ term cancels for a quasineutral source, measured
-1e-11 W), the Hamiltonian of every boundary flux, ∂f/∂t's Hamiltonian minus the field-energy rate (as
-`postgkyl.diagnostics.gk.energy_balance`; that diagnostic would take the source's M2 for its Hamiltonian, off by the
-mass for this driver).
+Budgets (`gkview.balance`) are postgkyl's `gk_balance` and `gk_balance_intervals`, run by the bridge script
+`pgkyl_balance.py` and kept until the run writes more; the viewer only draws them. From the integrated diagnostics:
+particles = source M0, the M0 of the boundary fluxes through the faces on the boundary of the run (by its topology
+file), ∂f/∂t's M0; energy = Σ_s m_s M2 / 2 of the source (this driver integrates the source's M0M1M2 moments, not its
+Hamiltonian, hence `--source_moments M0M1M2`; the source's q φ term cancels for a quasineutral source, measured
+1e-11 W), the Hamiltonian of those boundary fluxes, ∂f/∂t's Hamiltonian minus the field-energy rate. Two more curves
+say what to make of a residual:
 
-Conservation (`gkview.conservation`): the three terms integrated over each interval between output frames
-(cumulative trapezoids at the diagnostics' samples, read at the frame times), and `imbalance` = (in − out −
-gained) / the largest of the three. Over an interval, not per sample: in some runs ∂f/∂t's moment swings sample to
-sample (the 2025 re-run at 5.68 ms: +3e5, −8e5, +3e5 W/rad between neighbours, ±100 % per sample) while its
-integral does not. The first sample (before any step: no flux, no rate yet) is left out. Measured 2026-11-13 (typical
-= median over the intervals, signed): particles close in every healthy run (the 2025 re-run's prod 5.5e-9 %, Sim 1's
-±0.002 %; Sim 2 1e-5 %, up to 57 % in its heat burst at 85 µs); energy closes in the 2025 re-run's prod (−0.04 %,
-at most 6 %), not in Sim 1's production (+9.1 %, steady), Sim 2's (−41 %) or the 2025 coll_c runs (−21 %). Ruled
-out as the cause: the faces between blocks (they cancel to 0.04 % of the source in Sim 1, 2 % in Sim 2: the outer
-faces alone give the same residuals) and the field-energy term (≤ 1e3 W/rad against residuals of 1e4–1e5: without
-it, or with the other sign, the same). Open.
+- *lost between blocks*: the net flux out of the faces that join two blocks, which should be zero. It is part of the
+  residual. Until 2026-12-10 the viewer counted it as a boundary loss, which hid it.
+- *machine precision*: ε N / dt, the most that rounding the content at every step can leave.
+
+Conservation: the terms integrated over each interval between output frames (cumulative trapezoids at the
+diagnostics' samples, read at the frame times), and the imbalance = (in − out − gained) / the largest of the three.
+Over an interval, not per sample: in some runs ∂f/∂t's moment swings sample to sample (the 2025 re-run at 5.68 ms:
++3e5, −8e5, +3e5 W/rad between neighbours, ±100 % per sample) while its integral does not. The first sample (before
+any step: no flux, no rate yet) is left out, and so are the samples a restart from an earlier frame superseded.
+
+Particles, measured 2026-12-10: without drifts the faces between blocks conserve to rounding (1e-12 %). Run D's
+electrons come down to machine precision (2e-7 %) and stay there until 1.15 ms, when the electron temperature first
+goes negative at a point inside a cell: the collision operator does not conserve there, and the imbalance jumps to
+0.5 %. Run E has drifts: each block has its own φ on a shared ψ face, so the E×B fluxes through its two sides differ,
+and 15 % of the source (7.6 % of the largest term) is lost between blocks.
+
+Energy closes in the 2025 re-run's prod (−0.04 %, at most 6 %), not in Sim 1's production (+9.1 %, steady), Sim 2's
+(−41 %) or the 2025 coll_c runs (−21 %) (measured 2026-11-13, before the split above). Not the cause: the
+field-energy term (≤ 1e3 W/rad against residuals of 1e4–1e5: without it, or with the other sign, the same). Open.
 
 Target power = the Hamiltonian boundary flux through the plate face of the leg and PF blocks,
 both species. The diagnostics are per radian of toroidal angle: × 2π for one target's ring, × 2π × 2 for a half
@@ -1060,10 +1071,9 @@ domain's whole device (Sim 2: its source rate × 4π = its set particle rate, 1.
 frames: Sim 1 (7.12 ms) source 3.34 MW, outer targets 0.79 / 0.61 MW, inner 0.12 / 0.085 MW, 53 % of the boundary
 energy loss on the plates; Sim 2 (300 µs) source 0.47 MW, lower outer target 0.070 MW, still heating (dE/dt 0.44 MW).
 
-**The energy residual is not understood.** Particles close (Sim 1: 0.005 % electrons, 0.000 % ions; Sim 2 ions
-0.00 %, electrons −5 %). Energy does not: +9.1 % of the source in Sim 1's steady state, −35 % in Sim 2's transient,
-and large either way in the first 60 µs of the Sim 1 collisions on / off pair (so not the BGK operator alone). Read
-the residual as an open question about the diagnostics' energy accounting, not as a physical loss.
+**The energy residual is not understood.** It is +9.1 % of the source in Sim 1's steady state, −35 % in Sim 2's
+transient, and large either way in the first 60 µs of the Sim 1 collisions on / off pair (so not the BGK operator
+alone). Read it as an open question about the diagnostics' energy accounting, not as a physical loss.
 
 The layout is derived from each run's `-block_topo.gkyl` and node files, never typed in: SOL = psi-upper face
 physical, core/PF = psi-lower face physical (PF if a θ face is a target), a physical θ face on Z = 0 (span-relative)

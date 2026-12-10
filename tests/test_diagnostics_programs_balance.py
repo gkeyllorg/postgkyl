@@ -199,19 +199,6 @@ class TestBalanceErrorPure:
     np.testing.assert_allclose(err, src - bflux - (fdot - field_dot - apar_dot))
 
 
-class TestAccumulatePure:
-
-  def test_first_use_copies_not_aliases(self):
-    a = np.array([1.0, 2.0])
-    out = bal._accumulate(None, a)
-    out[0] = 99.0
-    assert a[0] == 1.0
-
-  def test_accumulates_sum(self):
-    out = bal._accumulate(np.array([1.0, 2.0]), np.array([3.0, 4.0]))
-    np.testing.assert_allclose(out, [4.0, 6.0])
-
-
 class TestResolvePure:
 
   def test_no_override_uses_default(self):
@@ -329,7 +316,7 @@ class TestEnergySynthetic:
     # dt.gkyl records the timestep *between* frames, so it naturally has one
     # fewer entry than the per-frame traces -- matching src_bak, which slices
     # every per-frame trace with [1:] but never slices dt itself.
-    dt_time = np.linspace(0.0, 1.0, n - 1)
+    dt_time = np.linspace(0.0, 1.0, n)[1:]
     dt_vals = np.full((n - 1, 1), 0.2)
     stub.add(f"{path}sim-dt.gkyl", dt_time, dt_vals)
 
@@ -361,7 +348,7 @@ class TestEnergySynthetic:
     f_vals = np.zeros((n, 3))
     f_vals[:, 2] = 10.0
     stub.add(f"{path}sim-ion_integrated_HamiltonianMoments.gkyl", time, f_vals)
-    dt_time = np.linspace(0.0, 1.0, n - 1)
+    dt_time = np.linspace(0.0, 1.0, n)[1:]
     stub.add(f"{path}sim-dt.gkyl", dt_time, np.full((n - 1, 1), 0.2))
 
     out_path = str(tmp_path / "out.png")
@@ -395,7 +382,7 @@ class TestEnergySynthetic:
     f_vals = np.zeros((n, 3))
     f_vals[:, 2] = 10.0
     stub.add(f"{path}sim-ion_integrated_HamiltonianMoments.gkyl", time, f_vals)
-    dt_time = np.linspace(0.0, 1.0, n - 1)
+    dt_time = np.linspace(0.0, 1.0, n)[1:]
     stub.add(f"{path}sim-dt.gkyl", dt_time, np.full((n - 1, 1), 0.2))
 
     fig, traces = bal.balance("sim", ["ion"],
@@ -524,7 +511,7 @@ class TestParticleSynthetic:
     f_vals = np.zeros((n, 4))
     f_vals[:, 0] = 10.0
     stub.add(f"{path}sim-ion_integrated_M0M1M2parM2perp.gkyl", time, f_vals)
-    dt_time = np.linspace(0.0, 1.0, n - 1)
+    dt_time = np.linspace(0.0, 1.0, n)[1:]
     dt_vals = np.full((n - 1, 1), 0.2)
     stub.add(f"{path}sim-dt.gkyl", dt_time, dt_vals)
 
@@ -552,7 +539,7 @@ class TestParticleSynthetic:
     f_vals = np.zeros((n, 4))
     f_vals[:, 0] = 10.0
     stub.add(f"{path}sim-ion_integrated_M0M1M2parM2perp.gkyl", time, f_vals)
-    dt_time = np.linspace(0.0, 1.0, n - 1)
+    dt_time = np.linspace(0.0, 1.0, n)[1:]
     dt_vals = np.full((n - 1, 1), 0.2)
     stub.add(f"{path}sim-dt.gkyl", dt_time, dt_vals)
 

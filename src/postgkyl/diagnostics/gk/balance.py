@@ -7,8 +7,11 @@ field and apar energy rates of change), and plots the balance residual::
     N_err = S + S_BGK - bflux - df/dt
     E_err = S + S_BGK - bflux - (df/dt - dfield/dt [- dapar/dt])
 
-with ``S`` the source and ``S_BGK`` the BGK source. Without those files, it
-reads the balance files Gkeyll writes,
+with ``S`` the source, ``S_BGK`` the BGK source and ``bflux`` the flux out of
+the simulated region. What leaves a block through a face it shares with
+another should enter that other block. Any net flux out of such faces is lost
+between the blocks: it is part of the residual, and also its own trace.
+Without those files, it reads the balance files Gkeyll writes,
 ``<name>-[<species>_]balance_<quantity>.gkyl``. The app's energy balance file
 also holds the background-charge term of adiabatic species, ``+ dbg/dt`` in
 the parentheses.
@@ -16,6 +19,8 @@ the parentheses.
 
 from __future__ import annotations
 
+import fnmatch
+import functools
 import glob
 import os
 from typing import Literal, get_args
@@ -24,6 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from . import utils
+from .multib_layout import block_connections, joined_faces
 
 _BOUNDARIES = tuple(d + e for d in "xyz" for e in ("lower", "upper"))
 _LINE_STYLES = ("-", "--", ":", "-.")
@@ -51,9 +57,9 @@ _TERMS = (
      dict(linestyle=":", marker="x", markevery=8)),
     ("fdot", -1, r"$-\dot{f}$", dict(linestyle="-")),
 )
-_TRACES = ("time", "fdot", "src", "src_bgk", "bflux_tot", "field_dot",
-           "apar_dot", "bg_dot", "mom_err", "mom_err_norm",
-           "mom_err_norm_parts")
+_TRACES = ("time", "fdot", "src", "src_bgk", "bflux_tot", "bflux_blocks",
+           "field_dot", "apar_dot", "bg_dot", "mom_err", "round_off",
+           "mom_err_norm", "mom_err_norm_parts")
 
 
 def balance_error(fdot: np.ndarray,
@@ -72,11 +78,10 @@ def balance_error(fdot: np.ndarray,
   return src - bflux_tot - rate
 
 
-def _accumulate(target: np.ndarray | None, addend) -> np.ndarray:
-  """Sum ``addend`` into ``target``, copying on first use so the caller's
-  array is never mutated in place."""
-  addend = np.asarray(addend)
-  return addend.copy() if target is None else target + addend
+def round_off(content: np.ndarray, dt: np.ndarray) -> np.ndarray:
+  """The residual that rounding alone can leave: each step of ``dt`` updates
+  ``content`` to a relative machine precision."""
+  return np.finfo(float).eps * np.abs(content) / dt
 
 
 def _resolve(path: str,
@@ -126,12 +131,18 @@ def _moment_file(stem: str, moments: tuple[str, ...]) -> str:
   (or the older ``<stem>integrated_moms.gkyl``), else the first
   candidate."""
   names = [f"{stem}integrated_{m}.gkyl" for m in (*moments, "moms")]
-  return next((n for n in names if glob.glob(n)), names[0])
+  if "*" in stem:  # list the directory once: it can hold 10^5 files
+    written = glob.glob(f"{stem}integrated_*.gkyl")
+  else:
+    written = [n for n in names if os.path.exists(n)]
+  return next((n for n in names if fnmatch.filter(written, n)), names[0])
 
 
-def _source_rate(file_name: str, quantity: str,
-                 source_moments: SourceMoments) -> np.ndarray | None:
-  """A source's rate of the quantity, or ``None`` if the file is absent.
+def _source_rate(
+    file_name: str, quantity: str, source_moments: SourceMoments
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+  """``(time, rate)`` of a source of the quantity, or ``(None, None)`` if the
+  file is absent.
 
   The energy is the Hamiltonian's third component, or ``m/2`` times ``M2``
   (``M0M1M2``) or ``M2par + M2perp`` (``M0M1M2parM2perp``), with the
@@ -150,21 +161,50 @@ def _source_rate(file_name: str, quantity: str,
                     if file_name.endswith(f"integrated_{m}.gkyl")),
                    "HamiltonianMoments")
   if quantity != "energy" or moments == "HamiltonianMoments":
-    return _read(file_name, comp)[1]
+    return _read(file_name, comp)
   if not os.path.exists(file_name):
-    return None
+    return None, None
   grid, values, gdata = utils.read_gfile(file_name)
-  values = np.asarray(values).reshape(np.atleast_1d(grid[0]).size, -1)
+  time = np.atleast_1d(grid[0])
+  time, values = utils.current_samples(time, values.reshape(time.size, -1))
   m2 = values[:, 2] + (values[:, 3] if moments == "M0M1M2parM2perp" else 0.0)
-  return 0.5 * float(gdata.ctx["mass"]) * m2
+  return time, 0.5 * float(gdata.ctx["mass"]) * m2
+
+
+def _sum_samples(
+    samples: list[tuple[str, np.ndarray, np.ndarray]]
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+  """``(time, sums)`` of ``(key, time, values)`` traces: the times every one
+  of them has a sample at, and their values there summed by key. A run still
+  being written, or restarted by a library that began a file anew, leaves
+  some of its traces shorter than others."""
+  time = functools.reduce(np.intersect1d, (t for _, t, _ in samples))
+  sums = {}
+  for key, t, values in samples:
+    sums[key] = sums.get(key, 0.0) + values[np.isin(t, time)]
+  return time, sums
+
+
+def _values_at(times: np.ndarray, time: np.ndarray,
+               values: np.ndarray) -> np.ndarray:
+  """The trace's samples at each of ``times``: NaN where it has none."""
+  out = np.full(times.size, np.nan)
+  out[np.isin(times, time)] = values[np.isin(time, times)]
+  return out
+
+
+def _boundary(direction: int, side: int) -> str:
+  """A face's name in the boundary-flux files: ``'xlower'``, ..."""
+  return "xyz"[direction] + ("lower", "upper")[side]
 
 
 def _moment_file_traces(
     path: str,
+    name: str,
     file_prefix: str,
     species: list[str],
     quantity: str,
-    multib: str,
+    blocks: list[int],
     relative_error: bool,
     overrides: dict[str, str | None],
     source_moments: SourceMoments = "HamiltonianMoments") -> dict:
@@ -185,74 +225,82 @@ def _moment_file_traces(
     return _resolve(path, overrides.get(kind), f"{block_prefix}{kind}.gkyl",
                     block)
 
-  fdot_file = overrides.get("fdot_")
-  blocks = utils.get_block_indices(
-      multib, path + fdot_file if fdot_file else _moment_file(
-          f"{file_prefix}{species[0]}_fdot_", _held_moments("fdot_", quantity)))
-  sums, found, time = {}, set(), None
+  conn = block_connections(name, path) if "*" in file_prefix else None
+  joined = set() if conn is None else {
+      (b, _boundary(d, e))
+      for b, d, e in joined_faces(conn, blocks)
+  }
+  samples = []
 
-  def add(key, values):
-    sums[key] = _accumulate(sums.get(key), values)
+  def add(key, time, values):
+    if values is not None:
+      samples.append((key, time, values))
 
   for block in blocks:
     block_prefix = file_prefix.replace("*", str(block))
     if has_field:
-      add(
-          "field_dot",
-          _read(field(block_prefix, "field_energy_dot", block),
-                required=True)[1])
-      _, apar_dot = _read(field(block_prefix, "apar_energy_dot", block))
-      if apar_dot is not None:
-        found.add("apar_dot")
-        add("apar_dot", apar_dot)
+      add("field_dot",
+          *_read(field(block_prefix, "field_energy_dot", block), required=True))
+      add("apar_dot", *_read(field(block_prefix, "apar_energy_dot", block)))
     for sp in species:
-      time, fdot = _read(moment(block_prefix, "fdot_", sp, block), comp, True)
-      add("fdot", fdot)
-      for key, kinds in (("src", ("source_", )), ("src_bgk", ("source_bgk_", )),
-                         ("bflux_tot", [f"bflux_{b}_" for b in _BOUNDARIES])):
-        for kind in kinds:
-          file_name = moment(block_prefix, kind, sp, block)
-          values = (_source_rate(file_name, quantity, source_moments)
-                    if key != "bflux_tot" else _read(file_name, comp)[1])
-          if values is not None:
-            found.add(key)
-          add(key, 0.0 * fdot if values is None else values)
+      add("fdot", *_read(moment(block_prefix, "fdot_", sp, block), comp, True))
+      trace_of = {
+          "source_": "src",
+          "source_bgk_": "src_bgk"
+      } | {
+          f"bflux_{b}_": "bflux_blocks" if (block, b) in joined else "bflux_tot"
+          for b in _BOUNDARIES
+      }
+      for kind, key in trace_of.items():
+        file_name = moment(block_prefix, kind, sp, block)
+        add(
+            key,
+            *(_source_rate(file_name, quantity, source_moments)
+              if kind.startswith("source") else _read(file_name, comp)))
 
+  time, rates = _sum_samples(samples)
   # Rates are only defined once a step has been taken: skip t=0.
-  rates = {key: values[1:] for key, values in sums.items()}
-  mom_err = balance_error(rates["fdot"], rates["src"] + rates["src_bgk"],
-                          rates["bflux_tot"], rates.get("field_dot"),
+  time, rates = time[1:], {key: values[1:] for key, values in rates.items()}
+  zero = np.zeros_like(time)
+  mom_err = balance_error(rates["fdot"],
+                          rates.get("src", zero) + rates.get("src_bgk", zero),
+                          rates.get("bflux_tot", zero), rates.get("field_dot"),
                           rates.get("apar_dot"))
-  traces = {
-      key: rates[key] if key in found else None
-      for key in ("src", "src_bgk", "bflux_tot", "apar_dot")
-  }
-  traces.update(time=time[1:],
-                fdot=rates["fdot"],
-                field_dot=rates.get("field_dot"))
-  if not relative_error:
-    return dict.fromkeys(_TRACES) | traces | {"mom_err": mom_err}
+  traces = dict.fromkeys(_TRACES) | {"time": time} | rates
 
-  _, dt = _read(_resolve(path, overrides.get("dt"),
-                         file_prefix.replace("_b*", "") + "dt.gkyl", 0),
-                required=True)
-  # The conserved quantity: the moments of f, minus the field energies.
-  conserved = None
-  for block in blocks:
-    block_prefix = file_prefix.replace("*", str(block))
-    for sp in species:
-      conserved = _accumulate(
-          conserved,
-          _read(moment(block_prefix, "", sp, block), comp, True)[1])
-    if has_field:
-      conserved = conserved - _read(field(block_prefix, "field_energy", block),
-                                    required=True)[1]
-      _, apar = _read(field(block_prefix, "apar_energy", block))
-      if apar is not None:
-        conserved = conserved - apar
-  return dict.fromkeys(_TRACES) | traces | {
-      "mom_err_norm": mom_err * dt / conserved[1:]
-  }
+  def step_and_content():
+    """The step taken to each time and the conserved quantity after it: the
+    moments of f, minus the field energies."""
+
+    def sample(file_name, comp=0):
+      return _values_at(time, *_read(file_name, comp, required=True))
+
+    dt = sample(
+        _resolve(path, overrides.get("dt"),
+                 file_prefix.replace("_b*", "") + "dt.gkyl", 0))
+    conserved = zero
+    for block in blocks:
+      block_prefix = file_prefix.replace("*", str(block))
+      for sp in species:
+        conserved = conserved + sample(moment(block_prefix, "", sp, block),
+                                       comp)
+      if has_field:
+        conserved = conserved - sample(
+            field(block_prefix, "field_energy", block))
+        apar_energy = field(block_prefix, "apar_energy", block)
+        if os.path.exists(apar_energy):
+          conserved = conserved - sample(apar_energy)
+    return dt, conserved
+
+  if relative_error:
+    dt, conserved = step_and_content()
+    return traces | {"mom_err_norm": mom_err * dt / conserved}
+  traces["mom_err"] = mom_err
+  try:
+    dt, conserved = step_and_content()
+  except FileNotFoundError:  # no steps or no content to round off
+    return traces
+  return traces | {"round_off": round_off(conserved, dt)}
 
 
 def _read_balance_files(
@@ -271,7 +319,8 @@ def _read_balance_files(
     if names is None:
       raise ValueError(f"No 'Columns' metadata in {file_name}")
     # A single sample loses its time axis to the squeeze in read_gfile.
-    time, values = np.atleast_1d(grid[0]), np.atleast_2d(values)
+    time, values = utils.current_samples(np.atleast_1d(grid[0]),
+                                         np.atleast_2d(values))
     for comp, column in enumerate(c.strip() for c in names.split(",")):
       columns[column] = columns.get(column, 0.0) + values[:, comp]
   if len(file_names) > 1:
@@ -358,6 +407,17 @@ def _plot(traces: dict, quantity: str, relative_error: bool, logy: bool,
             absy_func(traces["mom_err"]),
             label=f"${err_symbol}=$" + _sum_label(labels),
             linestyle="-.")
+    if traces["bflux_blocks"] is not None:
+      ax.plot(time,
+              absy_func(traces["bflux_blocks"]),
+              label="lost between blocks",
+              linewidth=1)
+    if traces["round_off"] is not None:
+      ax.plot(time,
+              traces["round_off"],
+              label="round-off",
+              color="grey",
+              linestyle=":")
     ax.legend(fontsize=14, frameon=False)
     ylabel = ylabel or ""
     title = title or f"{quantity.capitalize()} balance"
@@ -433,10 +493,17 @@ def balance(
   ``<name>-balance_energy.gkyl``, already summed over every species and with
   the background-charge term ``bg_dot`` of adiabatic species. With several
   files (blocks or species), each normalizes its relative error by its own
-  content, so these stay separate (``mom_err_norm_parts``). Older balance
-  files have no ``src_bgk_mom`` column: their ``src_mom`` includes the BGK
-  source. Without ``species``, only ``<name>-balance_<quantity>.gkyl``,
-  summed over species, is read.
+  content, so these stay separate (``mom_err_norm_parts``). They hold each
+  block's flux through all its faces, so what is lost between blocks is in
+  ``bflux_tot`` and not in the residual. Older balance files have no
+  ``src_bgk_mom`` column: their ``src_mom`` includes the BGK source. Without
+  ``species``, only ``<name>-balance_<quantity>.gkyl``, summed over species,
+  is read.
+
+  Of a multiblock run, ``bflux_tot`` counts the faces on the boundary of the
+  selected blocks (by ``<name>-block_topo.gkyl``; every face without it). The
+  net flux out of the faces joining two of them should be zero. It is
+  ``bflux_blocks``, lost between the blocks and so part of the residual.
 
   The rates are only defined once a step has been taken, so t=0 is skipped.
 
@@ -480,9 +547,11 @@ def balance(
   Returns:
     ``(figure, traces)``. ``traces`` maps names to 1-D arrays aligned to
     ``traces["time"]`` (after t=0): ``fdot`` (rate of change of the quantity
-    in f), ``src``, ``src_bgk``, ``bflux_tot``, ``field_dot``, ``apar_dot``,
-    ``bg_dot`` (``None`` when absent, or zero throughout in a balance file),
-    and the residual ``mom_err``, or with ``relative_error`` its relative
+    in f), ``src``, ``src_bgk``, ``bflux_tot``, ``bflux_blocks``,
+    ``field_dot``, ``apar_dot``, ``bg_dot`` (``None`` when absent, or zero
+    throughout in a balance file), the residual ``mom_err`` and the size
+    rounding alone can give it, ``round_off`` (``None`` without the steps and
+    the moments of ``f``), or with ``relative_error`` the residual's relative
     value ``mom_err_norm`` or, per balance file, ``mom_err_norm_parts`` (a
     dict keyed by block and/or species).
 
@@ -533,12 +602,12 @@ def balance(
   ]
   if species and has_field:
     moment_files.append(file_prefix + "field_energy_dot.gkyl")
-  blocks = [] if any(overrides.values()) else _balance_file_blocks(
+  balance_blocks = [] if any(overrides.values()) else _balance_file_blocks(
       multib, list(balance_names.values()), moment_files)
 
-  if blocks:
+  if balance_blocks:
     files = {}
-    for b in blocks:
+    for b in balance_blocks:
       for sp, file_name in balance_names.items():
         block = None if multib == "-10" else f"block {b}"
         label = " ".join(part for part in (block, sp) if part is not None)
@@ -547,8 +616,11 @@ def balance(
   elif not species:
     raise FileNotFoundError(f"Required file not found: {balance_names[None]}")
   else:
-    traces = _moment_file_traces(path, file_prefix, species, quantity, multib,
-                                 relative_error, overrides, source_moments)
+    blocks = utils.get_block_indices(
+        multib, path + fdot_file if fdot_file else moment_files[0])
+    traces = _moment_file_traces(path, name, file_prefix, species, quantity,
+                                 blocks, relative_error, overrides,
+                                 source_moments)
 
   if traces["time"].size == 0:
     raise ValueError("No time step was taken: the balance is only defined "

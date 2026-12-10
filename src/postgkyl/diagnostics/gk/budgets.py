@@ -13,14 +13,15 @@ angle; :func:`device_factor` turns it into the whole device.
 - Over each interval between output frames a budget sums what the sources
   put in, what the boundaries took out, and what the content gained; its
   imbalance is the part none of them accounts for, over the largest of the
-  three. Over an interval rather than at each sample: in some runs the rate
-  of change swings from sample to sample while what it integrates to does
-  not.
+  three. Two sizes say what to make of it: what was lost between the blocks
+  (a cause), and what rounding alone can leave (the least to expect). Over an
+  interval rather than at each sample: in some runs the rate of change swings
+  from sample to sample while what it integrates to does not.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from typing import Literal
 
@@ -172,6 +173,10 @@ class BalanceIntervals:
     imbalance: ``residual`` over the largest of ``|source|``, ``|outflow|``
       and ``|gain|``; ``nan`` where outflow and gain are both 0 (nothing
       recorded yet) or all three are.
+    between_blocks: The part of the residual lost through the faces joining
+      two blocks (see :func:`balance`'s ``bflux_blocks``).
+    round_off: What rounding alone can leave of the residual; ``nan`` where
+      the run wrote too little to tell.
     whole_device: The amounts are for the whole device (see
       :func:`device_factor`), else per radian.
   """
@@ -183,7 +188,14 @@ class BalanceIntervals:
   gain: np.ndarray
   residual: np.ndarray
   imbalance: np.ndarray
+  between_blocks: np.ndarray
+  round_off: np.ndarray
   whole_device: bool = False
+
+  def share(self, amount: np.ndarray) -> np.ndarray:
+    """An amount over the largest of the budget's terms, as ``imbalance`` is
+    the residual's."""
+    return _share(amount, self.source, self.outflow, self.gain)
 
   @property
   def midpoints(self) -> np.ndarray:
@@ -201,11 +213,15 @@ class BalanceIntervals:
          if ok.size else "nan")
     ]
     lines.append(f"{'t_start (s)':>12} {'t_end (s)':>12} {'source':>11} "
-                 f"{'outflow':>11} {'gain':>11} {'imbalance':>11}")
+                 f"{'outflow':>11} {'gain':>11} {'imbalance':>11} "
+                 f"{'(blocks)':>11} {'(round-off)':>11}")
+    blocks, rounding = self.share(self.between_blocks), self.share(
+        self.round_off)
     for k in range(self.imbalance.size):
       lines.append(f"{self.edges[k]:12.5e} {self.edges[k + 1]:12.5e} "
                    f"{self.source[k]:11.4e} {self.outflow[k]:11.4e} "
-                   f"{self.gain[k]:11.4e} {self.imbalance[k]:11.4e}")
+                   f"{self.gain[k]:11.4e} {self.imbalance[k]:11.4e} "
+                   f"{blocks[k]:11.4e} {rounding[k]:11.4e}")
     return "\n".join(lines)
 
 
@@ -223,9 +239,9 @@ def interval_integrals(time: np.ndarray, rate: np.ndarray,
   return np.diff(np.interp(edges, time, cumulative))
 
 
-def imbalance(source: np.ndarray, outflow: np.ndarray,
-              gain: np.ndarray) -> np.ndarray:
-  """``(source - outflow - gain)`` over the largest of their magnitudes.
+def _share(amount: np.ndarray, source: np.ndarray, outflow: np.ndarray,
+           gain: np.ndarray) -> np.ndarray:
+  """``amount`` over the largest magnitude of a budget's terms.
 
   ``nan`` where outflow and gain are both exactly 0 (nothing recorded yet)
   or every term is 0.
@@ -233,7 +249,17 @@ def imbalance(source: np.ndarray, outflow: np.ndarray,
   big = np.maximum(np.maximum(np.abs(source), np.abs(outflow)), np.abs(gain))
   with np.errstate(divide="ignore", invalid="ignore"):
     return np.where(((outflow == 0) & (gain == 0)) | (big == 0), np.nan,
-                    (source - outflow - gain) / big)
+                    amount / big)
+
+
+def imbalance(source: np.ndarray, outflow: np.ndarray,
+              gain: np.ndarray) -> np.ndarray:
+  """``(source - outflow - gain)`` over the largest of their magnitudes.
+
+  ``nan`` where outflow and gain are both exactly 0 (nothing recorded yet)
+  or every term is 0.
+  """
+  return _share(source - outflow - gain, source, outflow, gain)
 
 
 def interval_budget(time: np.ndarray,
@@ -241,7 +267,9 @@ def interval_budget(time: np.ndarray,
                     outflow: np.ndarray,
                     residual: np.ndarray,
                     frame_times: np.ndarray,
-                    quantity: str = "particle") -> BalanceIntervals:
+                    quantity: str = "particle",
+                    between_blocks: np.ndarray | None = None,
+                    round_off: np.ndarray | None = None) -> BalanceIntervals:
   """A budget's rate traces integrated over each interval between frames.
 
   The content's gain is what the source put in less what the boundaries
@@ -258,6 +286,9 @@ def interval_budget(time: np.ndarray,
       sample.
     frame_times: The output frames' times (s): the intervals' edges.
     quantity: What the budget is of, for the record.
+    between_blocks: The rate lost between blocks at each sample (``None``:
+      none).
+    round_off: The residual's rounding at each sample (``None``: unknown).
 
   Returns:
     The :class:`BalanceIntervals` (empty where fewer than two edges fall
@@ -266,20 +297,43 @@ def interval_budget(time: np.ndarray,
   time, source, outflow, residual = (np.asarray(a, float)
                                      for a in (time, source, outflow, residual))
   gain = source - outflow - residual
+  lost = np.zeros(time.size) if between_blocks is None else between_blocks
+  rounding = np.full(time.size, np.nan) if round_off is None else round_off
   held = np.flatnonzero((outflow != 0) | (gain != 0))
   first = int(held[0]) if held.size else time.size
-  empty = np.zeros(0)
-  if time.size - first < 2:
-    return BalanceIntervals(quantity, empty, empty, empty, empty, empty, empty)
   t = time[first:]
-  edges = np.unique(np.clip(np.asarray(frame_times, float), t[0], t[-1]))
+  edges = np.unique(np.clip(np.asarray(frame_times, float), t[0], t[-1])) \
+      if t.size else np.zeros(0)
   if edges.size < 2:
-    return BalanceIntervals(quantity, empty, empty, empty, empty, empty, empty)
-  src, out, res = (interval_integrals(t, a[first:], edges)
-                   for a in (source, outflow, residual))
+    return BalanceIntervals(quantity, *[np.zeros(0)] * 8)
+  src, out, res, lost, rounding = (interval_integrals(t, a[first:], edges)
+                                   for a in (source, outflow, residual, lost,
+                                             rounding))
   dot = src - out - res
   return BalanceIntervals(quantity, edges, src, out, dot, res,
-                          imbalance(src, out, dot))
+                          imbalance(src, out, dot), lost, rounding)
+
+
+def budget_rates(traces: dict[str, np.ndarray | None]) -> dict:
+  """The rate traces of a budget's terms, from :func:`balance`'s traces (not
+  its ``relative_error``): ``time``, ``source``, ``outflow``, ``gain``,
+  ``residual``, ``between_blocks`` (0 where the run has none) and
+  ``round_off`` (``nan`` where it is unknown)."""
+
+  def rate(key, absent=0.0):
+    trace = traces[key]
+    return np.full(traces["time"].size, absent) if trace is None else trace
+
+  source, outflow = rate("src") + rate("src_bgk"), rate("bflux_tot")
+  return {
+      "time": traces["time"],
+      "source": source,
+      "outflow": outflow,
+      "gain": source - outflow - traces["mom_err"],
+      "residual": traces["mom_err"],
+      "between_blocks": rate("bflux_blocks"),
+      "round_off": rate("round_off", np.nan),
+  }
 
 
 def frame_times(name: str,
@@ -329,8 +383,10 @@ def balance_intervals(name: str,
   The rate traces are :func:`balance`'s (summed over ``species`` and every
   block, after t=0): the source is ``src + src_bgk``, the outflow
   ``bflux_tot``, the residual ``mom_err``, and the content's gain what is
-  left (``fdot``, net of the field terms for the energy). Each is integrated
-  over each interval between the output frames (:func:`interval_budget`).
+  left (``fdot``, net of the field terms for the energy). These, the part of
+  the residual lost between blocks (``bflux_blocks``) and the size rounding
+  alone can give it (``round_off``) are integrated over each interval between
+  the output frames (:func:`interval_budget`).
 
   Args:
     name: The run's file prefix (without ``_b<k>``).
@@ -356,22 +412,19 @@ def balance_intervals(name: str,
                         source_moments=source_moments,
                         multib="-1" if multib else "-10")
   plt.close(fig)
-  zero = np.zeros_like(traces["fdot"])
-  source = sum(zero if traces[k] is None else traces[k]
-               for k in ("src", "src_bgk"))
-  outflow = zero if traces["bflux_tot"] is None else traces["bflux_tot"]
   if edges is None:
     edges = frame_times(name, species[0], path=path)[1]
-  out = interval_budget(traces["time"], source, outflow, traces["mom_err"],
-                        np.asarray(edges, float), quantity)
+  rates = budget_rates(traces)
+  del rates["gain"]  # what the others leave
+  out = interval_budget(**rates, frame_times=edges, quantity=quantity)
   if not whole_device:
     return out
   f = device_factor(multib_layout(name, path=path).half_domain)
-  return BalanceIntervals(out.quantity,
-                          out.edges,
-                          f * out.source,
-                          f * out.outflow,
-                          f * out.gain,
-                          f * out.residual,
-                          out.imbalance,
-                          whole_device=True)
+  return replace(out,
+                 source=f * out.source,
+                 outflow=f * out.outflow,
+                 gain=f * out.gain,
+                 residual=f * out.residual,
+                 between_blocks=f * out.between_blocks,
+                 round_off=f * out.round_off,
+                 whole_device=True)

@@ -2,7 +2,6 @@
 
 from typing import Tuple
 import numpy as np
-import os.path
 
 from . import mapping
 from .metadata import resolve_gkyl_metadata, unpack_gkyl_metadata
@@ -470,51 +469,48 @@ class GkylReader(object):
     return data
 
   def _read_t2_v1(self) -> Tuple[list, np.ndarray]:
-    """Read dynvector data for file type 2."""
-    cells = 0
-    time = np.array([])
-    data = np.array([[]])
+    """Read dynvector data for file type 2.
+
+    Gkeyll appends a chunk with its own header at each write, so a long run's
+    file holds thousands: read the file once and walk the chunks in memory.
+    """
+    with open(self.file_name, "rb") as fh:
+      buf = fh.read()
+
+    def read_int() -> int:
+      value = np.frombuffer(buf, dtype=self.dti, count=1, offset=self.offset)
+      self.offset += 8
+      return int(value[0])
+
+    times, values = [], []
     while True:  # Python does not have DO .. WHILE loop
-      elem_sz_raw = int(
-          np.fromfile(self.file_name,
-                      dtype=self.dti,
-                      count=1,
-                      offset=self.offset)[0])
-      num_comps = int(elem_sz_raw / self.doffset)
-      self.offset += 8
+      elem_sz_raw = read_int()
+      num_comps = elem_sz_raw // self.doffset
+      num_samples = read_int()
 
-      loop_cells = int(
-          np.fromfile(self.file_name,
-                      dtype=self.dti,
-                      count=1,
-                      offset=self.offset)[0])
-      self.offset += 8
+      times.append(
+          np.frombuffer(buf,
+                        dtype=self.dtf,
+                        count=num_samples,
+                        offset=self.offset))
+      self.offset += num_samples * 8
+      values.append(
+          np.frombuffer(buf,
+                        dtype=self.dtf,
+                        count=num_samples * num_comps,
+                        offset=self.offset).reshape(num_samples, num_comps))
+      self.offset += num_samples * elem_sz_raw
 
-      loop_time = np.fromfile(self.file_name,
-                              dtype=self.dtf,
-                              count=loop_cells,
-                              offset=self.offset)
-      self.offset += loop_cells * 8
-
-      data_raw = np.fromfile(self.file_name,
-                             dtype=self.dtf,
-                             count=num_comps * loop_cells,
-                             offset=self.offset)
-      self.offset += loop_cells * elem_sz_raw
-      gshape = np.array((loop_cells, num_comps), dtype=self.dti)
-
-      time = np.append(time, loop_time)
-      if cells == 0:
-        data = data_raw.reshape(gshape, order="C")
-      else:
-        data = np.append(data, data_raw.reshape(gshape, order="C"), axis=0)
-      cells += loop_cells
-      if self.offset >= os.path.getsize(self.file_name):
+      if self.offset >= len(buf):
         break
-      self._read_header()
-      if self.file_type != 2:
+      self.offset += 5 + 8  # the next chunk's magic sequence and version
+      if read_int() != 2:
         raise TypeError("Inconsitent data in g0 dynVector file.")
-    self.cells = [cells]
+      meta_size = read_int()
+      self.offset += meta_size + 8  # the metadata and the real type
+    time = np.concatenate(times)
+    data = np.concatenate(values)
+    self.cells = [time.size]
     self.lower = np.atleast_1d(time.min())
     self.upper = np.atleast_1d(time.max())
     return time, data

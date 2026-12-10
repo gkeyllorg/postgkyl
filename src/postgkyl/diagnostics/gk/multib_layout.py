@@ -374,6 +374,16 @@ def neighbour(conn: np.ndarray, block: int, direction: int,
       _LOWER_POS if side == 1 else _UPPER_POS) else None
 
 
+def joined_faces(conn: np.ndarray,
+                 blocks: list[int]) -> set[tuple[int, int, int]]:
+  """The faces ``(block, direction, side)`` joining two of ``blocks``, or one
+  of them to itself: those the plasma crosses without leaving them."""
+  return {(b, d, e)
+          for b in blocks
+          for d, e in np.ndindex(conn.shape[1:3])
+          if conn[b, d, e, 2] != PHYSICAL and int(conn[b, d, e, 0]) in blocks}
+
+
 def theta_chains(conn: np.ndarray) -> list[tuple[tuple[int, ...], bool]]:
   """The blocks joined along theta, each ``(blocks in theta order, ring)``;
   ``ring``: the chain closes on itself."""
@@ -670,6 +680,18 @@ def block_prefixes(name: str, path: str = "./") -> tuple[str, ...]:
                for b in range(int(io.read_metadata(topo)["num_blocks"])))
 
 
+def block_connections(name: str, path: str = "./") -> np.ndarray | None:
+  """The block topology ``(num_blocks, ndim, 2, 3)`` as the run's
+  ``<name>-block_topo.gkyl`` holds it, or ``None`` for a run without one (a
+  single block)."""
+  topo = os.path.join(path.rstrip("/") or ".", f"{name}-block_topo.gkyl")
+  if not os.path.exists(topo):
+    return None
+  meta = io.read_metadata(topo)
+  return np.array(meta["connections"]).reshape(int(meta["num_blocks"]),
+                                               int(meta["ndim"]), 2, 3)
+
+
 def _corner_nodes(file_name: str) -> np.ndarray:
   """(R, Z) of a block's corner nodes ``(nr + 1, nt + 1, 2)``."""
   _, values, gdata = utils.read_gfile(file_name)
@@ -732,7 +754,8 @@ def multib_layout(name: str,
   """
   path = path.rstrip("/") or "."
   prefixes = block_prefixes(name, path)
-  single = not os.path.exists(os.path.join(path, f"{name}-block_topo.gkyl"))
+  conn = block_connections(name, path)
+  single = conn is None
   nodes = {
       b: _corner_nodes(f"{p}-geo_corn_nodes.gkyl")
       for b, p in enumerate(prefixes)
@@ -741,9 +764,6 @@ def multib_layout(name: str,
     conn = single_block_topology(nodes[0])
     contrary: tuple[int, ...] = ()
   else:
-    meta = io.read_metadata(os.path.join(path, f"{name}-block_topo.gkyl"))
-    conn = np.array(meta["connections"]).reshape(len(nodes), int(meta["ndim"]),
-                                                 2, 3)
     contrary = contrary_blocks(conn, nodes)
   r_axis = io.read_geqdsk_header(geqdsk).rmaxis if geqdsk else None
   flip = not psi_grows_outward(conn, {

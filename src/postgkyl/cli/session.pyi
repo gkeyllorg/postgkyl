@@ -858,10 +858,17 @@ class PostgkylSession:
         ``<name>-balance_energy.gkyl``, already summed over every species and with
         the background-charge term ``bg_dot`` of adiabatic species. With several
         files (blocks or species), each normalizes its relative error by its own
-        content, so these stay separate (``mom_err_norm_parts``). Older balance
-        files have no ``src_bgk_mom`` column: their ``src_mom`` includes the BGK
-        source. Without ``species``, only ``<name>-balance_<quantity>.gkyl``,
-        summed over species, is read.
+        content, so these stay separate (``mom_err_norm_parts``). They hold each
+        block's flux through all its faces, so what is lost between blocks is in
+        ``bflux_tot`` and not in the residual. Older balance files have no
+        ``src_bgk_mom`` column: their ``src_mom`` includes the BGK source. Without
+        ``species``, only ``<name>-balance_<quantity>.gkyl``, summed over species,
+        is read.
+
+        Of a multiblock run, ``bflux_tot`` counts the faces on the boundary of the
+        selected blocks (by ``<name>-block_topo.gkyl``; every face without it). The
+        net flux out of the faces joining two of them should be zero. It is
+        ``bflux_blocks``, lost between the blocks and so part of the residual.
 
         The rates are only defined once a step has been taken, so t=0 is skipped.
 
@@ -905,9 +912,11 @@ class PostgkylSession:
         Returns:
           ``(figure, traces)``. ``traces`` maps names to 1-D arrays aligned to
           ``traces["time"]`` (after t=0): ``fdot`` (rate of change of the quantity
-          in f), ``src``, ``src_bgk``, ``bflux_tot``, ``field_dot``, ``apar_dot``,
-          ``bg_dot`` (``None`` when absent, or zero throughout in a balance file),
-          and the residual ``mom_err``, or with ``relative_error`` its relative
+          in f), ``src``, ``src_bgk``, ``bflux_tot``, ``bflux_blocks``,
+          ``field_dot``, ``apar_dot``, ``bg_dot`` (``None`` when absent, or zero
+          throughout in a balance file), the residual ``mom_err`` and the size
+          rounding alone can give it, ``round_off`` (``None`` without the steps and
+          the moments of ``f``), or with ``relative_error`` the residual's relative
           value ``mom_err_norm`` or, per balance file, ``mom_err_norm_parts`` (a
           dict keyed by block and/or species).
 
@@ -934,8 +943,10 @@ class PostgkylSession:
         The rate traces are :func:`balance`'s (summed over ``species`` and every
         block, after t=0): the source is ``src + src_bgk``, the outflow
         ``bflux_tot``, the residual ``mom_err``, and the content's gain what is
-        left (``fdot``, net of the field terms for the energy). Each is integrated
-        over each interval between the output frames (:func:`interval_budget`).
+        left (``fdot``, net of the field terms for the energy). These, the part of
+        the residual lost between blocks (``bflux_blocks``) and the size rounding
+        alone can give it (``round_off``) are integrated over each interval between
+        the output frames (:func:`interval_budget`).
 
         Args:
           name: The run's file prefix (without ``_b<k>``).
