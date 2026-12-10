@@ -749,10 +749,10 @@ def _(background, mm, mo):
 
 
 @app.cell
-def _(boot, frames, gv, mo, prefs, run):
-  # the shown frame and the probed cell, shared by the sidebar and the movie: the launch values on the launch run,
-  # else the last frame and no probe. now: the frame and probe the notebook shows and the ones the push cell last
-  # saw (plain values: reading them re-runs nothing)
+def _(boot, frames, gv, mo, prefs, run, vp):
+  # the shown frame and the probed cells (one, or several compared), shared by the sidebar and the movie: the launch
+  # values on the launch run, else the last frame and no probe. now: the frame and probes the notebook shows and the
+  # ones the push cell last saw (plain values: reading them re-runs nothing)
   def cell_of(text):
     """The cell index of 'block,i,j' (the file's indices) in this run, or -1."""
     try:
@@ -764,6 +764,19 @@ def _(boot, frames, gv, mo, prefs, run):
       return -1
     return gv.cell_offsets(run)[b] + run.file_row(
         b, i) * (run.nodes[b].shape[1] - 1) + j
+
+  def cells_of(text):
+    """The cell indices of 'block,i,j; block,i,j' (each once, in order; viewer_plots.MAX_PICKS at most), the parts
+      that are no cell of this run, and how many cells it names."""
+    cs, bad = [], []
+    for part in str(text).split(';'):
+      if part.strip():
+        c = cell_of(part)
+        if c < 0:
+          bad.append(part.strip())
+        elif c not in cs:
+          cs.append(c)
+    return tuple(cs[:vp.MAX_PICKS]), bad, len(cs)
 
   _k = frames[-1] if frames else None  # no frame: the empty run
   if prefs.get('frame') is not None and prefs.get('run') == run.name:
@@ -777,27 +790,35 @@ def _(boot, frames, gv, mo, prefs, run):
     except ValueError as _e:
       boot['notes'].append(str(_e))
   boot['done'].add('frame')
-  _c = -1
+  _c = ()
   if prefs.get('probe'):
-    _c = cell_of(prefs['probe'])
-    if _c < 0 and 'probe' not in boot['done']:
+    _c, _bad, _n = cells_of(prefs['probe'])
+    if _bad and 'probe' not in boot['done']:
       boot['notes'].append(
-          f"no cell {prefs['probe']!r} in {run.name} (block,i,j)")
+          f"no cell {'; '.join(_bad)!r} in {run.name} (block,i,j)")
+    if _n > vp.MAX_PICKS and 'probe' not in boot['done']:
+      boot['notes'].append(
+          f'{_n} probe cells: the first {vp.MAX_PICKS} kept (a colour each)')
   boot['done'].add('probe')
   get_k, set_k = mo.state(_k)
   get_probe, set_probe = mo.state(_c)
   now = {'k': _k, 'seen': _k, 'probe': _c, 'seen_probe': _c}
-  return cell_of, get_k, get_probe, now, set_k, set_probe
+  return cell_of, cells_of, get_k, get_probe, now, set_k, set_probe
 
 
 @app.cell
-def _(boot, gv, mo, prefs, run):
-  # the box of cells (the Probe tab's profiles across it), shared by the sidebar and the movie: the launch value, else
-  # none. box_now: the page's last box gesture the notebook took (a plain value: reading it re-runs nothing)
-  _b = None
+def _(boot, gv, mo, prefs, run, vp):
+  # the boxes of cells (the Probe tab's profiles across them: one, or several compared), shared by the sidebar and
+  # the movie: the launch value, else none. box_now: the page's last box gesture the notebook took (a plain value:
+  # reading it re-runs nothing)
+  _b = ()
   if prefs.get('box'):
     try:
-      _b = gv.box_pick_of(run, prefs['box'])
+      _b = gv.box_picks_of(run, prefs['box'])
+      if len(_b) > vp.MAX_PICKS and 'box' not in boot['done']:
+        boot['notes'].append(
+            f'{len(_b)} boxes: the first {vp.MAX_PICKS} kept (a colour each)')
+      _b = _b[:vp.MAX_PICKS]
     except ValueError as _e:
       if 'box' not in boot['done']:
         boot['notes'].append(f"no box {prefs['box']!r} in {run.name}: {_e}")
@@ -854,47 +875,45 @@ def _(frames, get_k, mo, set_k):
 
 
 @app.cell
-def _(cell_of, get_probe, mo, prefs, run, set_probe, vp):
-  # the probed cell (the Probe tab): a click on the movie, or block,i,j typed here
+def _(cells_of, get_probe, mo, prefs, run, set_probe, vp):
+  # the probed cells (the Probe tab): a click on the movie (Ctrl or Cmd: one more), or typed here, ';' between them
+  # (text with a part that is no cell leaves them as they were)
   def _typed(text):
-    if not text.strip():  # cleared: no probe
-      prefs['probe'] = None
-      set_probe(-1)
+    cs, bad, _ = cells_of(text)
+    if bad:
       return
-    c = cell_of(text)
-    if c >= 0:
-      prefs['probe'] = text
-      set_probe(c)
+    prefs['probe'] = vp.probe_cells_text(run, cs) or None
+    set_probe(cs)
 
-  _p = get_probe()
-  _txt = ','.join(map(str, vp.probe_cell(run, _p)[:3])) if _p >= 0 else ''
   probe_text = mo.ui.text(
-      value=_txt,
-      label='probe cell (block, i, j; or click the movie; clear: none)',
-      placeholder='10,0,15',
+      value=vp.probe_cells_text(run, get_probe()),
+      label=
+      'probe cells (block, i, j; several: ";" between; or click the movie, Ctrl-click / ⌘-click: one more; '
+      'clear: none)',
+      placeholder='10,0,15; 2,5,3',
       full_width=True,
       on_change=_typed)
   return (probe_text, )
 
 
 @app.cell
-def _(get_box, gv, mo, prefs, run, set_box):
-  # the box of cells (the Probe tab's profiles along psi and theta): an Alt-drag or Alt-click on the movie, or typed
-  # here (text that is no box leaves the box as it was)
+def _(get_box, gv, mo, prefs, run, set_box, vp):
+  # the boxes of cells (the Probe tab's profiles along psi and theta): an Alt-drag or Alt-click on the movie (Ctrl or
+  # Cmd as well: one more), or typed here, ';' between them (text with a part that is no box leaves them as they were)
   def _typed(text):
     try:
-      _p = gv.box_pick_of(run, text)
+      _ps = gv.box_picks_of(run, text)[:vp.MAX_PICKS]
     except ValueError:
       return
-    prefs['box'] = gv.box_pick_text(_p) or None
-    set_box(_p)
+    prefs['box'] = gv.box_picks_text(_ps) or None
+    set_box(_ps)
 
   box_text = mo.ui.text(
-      value=gv.box_pick_text(get_box()),
+      value=gv.box_picks_text(get_box()),
       label=
-      'cell box (b,i,j to b,i,j; b,:,j: its ψ line; b,i,:: its θ line; or Alt-drag / Alt-click the movie; '
-      'clear: none)',
-      placeholder='10,:,0',
+      'cell boxes (b,i,j to b,i,j; b,:,j: its ψ line; b,i,:: its θ line; several: ";" between; or Alt-drag / '
+      'Alt-click the movie, with Ctrl / ⌘: one more; clear: none)',
+      placeholder='10,:,0; 11,:,0',
       full_width=True,
       on_change=_typed)
   return (box_text, )
@@ -902,18 +921,20 @@ def _(get_box, gv, mo, prefs, run, set_box):
 
 @app.cell
 def _(get_box, gv, mo, movie_frames, prefs, qty_pick, run):
-  # postgkyl's profiles of the shown quantity across the box (gk_box_profiles at the movie's frames): a
-  # gkview.BoxTraces; what went wrong (str); None: no box
-  _p = get_box()
-  prefs['box'] = gv.box_pick_text(_p) or None
-  box_tr = None
-  if _p is not None:
+  # postgkyl's profiles of the shown quantity across each box (gk_box_profiles at the movie's frames): (the
+  # gkview.BoxTraces of the boxes postgkyl computed, in order: their letters and colours; what went wrong with the
+  # others, each a str)
+  _ps = get_box()
+  prefs['box'] = gv.box_picks_text(_ps) or None
+  _trs, _errs = [], []
+  for _p in _ps:
+    _title = f'postgkyl: the profiles across {gv.box_pick_text(_p)} at the movie\'s frames'
     try:
-      with mo.status.spinner(
-          title='postgkyl: the box\'s profiles at the movie\'s frames'):
-        box_tr = gv.box_traces(run, qty_pick.value, _p, movie_frames)
+      with mo.status.spinner(title=_title):
+        _trs.append(gv.box_traces(run, qty_pick.value, _p, movie_frames))
     except (ValueError, RuntimeError) as _e:
-      box_tr = str(_e)
+      _errs.append(f'{gv.box_pick_text(_p)}: {_e}')
+  box_tr = (tuple(_trs), tuple(_errs))
   return (box_tr, )
 
 
@@ -1254,17 +1275,17 @@ def _(
                look=mm.movie_look(pal),
                zoom=zoom_pick.value,
                frame=now['k'],
-               probe=now['probe'],
+               probes=list(now['probe']),
                box_pick=box_now['page']))
   movie
   return (movie, )
 
 
 @app.cell
-def _(box_tr, gv, movie):
-  # the box's cells drawn over the movie (a rebuilt movie too); none: no box, or one postgkyl refused
-  movie.widget.box_cells = list(box_tr.cells) if isinstance(
-      box_tr, gv.BoxTraces) else []
+def _(box_tr, movie):
+  # the boxes' cells drawn over the movie (a rebuilt movie too), each box's in its colour; none: no box, or ones
+  # postgkyl refused
+  movie.widget.box_cells = [list(_bt.cells) for _bt in box_tr[0]]
   return
 
 
@@ -1290,18 +1311,30 @@ def _(drift_layer, movie, movie_frames):
 
 
 @app.cell
-def _(box_now, movie, now, run, rz_seen, set_box, set_k, set_probe, set_rz, vp):
+def _(
+    box_now,
+    get_box,
+    movie,
+    now,
+    run,
+    rz_seen,
+    set_box,
+    set_k,
+    set_probe,
+    set_rz,
+    vp,
+):
   # the page wrote its frame (playback paused, a scrub or a step), picked a cell or a box of cells or zoomed the
   # poloidal plane: the notebook follows
   if movie.widget.frame != now['k'] and movie.widget.frame in movie.widget.data[
       'frames']:
     set_k(movie.widget.frame)
-  if movie.widget.probe != now['probe']:
-    now['probe'] = movie.widget.probe
-    set_probe(movie.widget.probe)
+  if tuple(movie.widget.probes) != now['probe']:
+    now['probe'] = tuple(movie.widget.probes)[:vp.MAX_PICKS]
+    set_probe(now['probe'])
   if dict(movie.widget.box_pick or {}) != box_now['page']:
     box_now['page'] = dict(movie.widget.box_pick or {})
-    set_box(vp.page_box(run, box_now['page']))
+    set_box(vp.page_boxes(run, get_box(), box_now['page']))
   if (movie.widget.rz_zoom or {}) != rz_seen['zoom']:
     rz_seen['zoom'] = dict(movie.widget.rz_zoom or {})
     set_rz(rz_seen['zoom'])
@@ -1318,13 +1351,11 @@ def _(get_probe, k, movie, now, prefs, run, vp):
     if movie.widget.frame != k:
       movie.widget.frame = k
   _p = get_probe()
-  prefs['probe'] = ','.join(map(str,
-                                vp.probe_cell(run,
-                                              _p)[:3])) if _p >= 0 else None
+  prefs['probe'] = vp.probe_cells_text(run, _p) or None
   if now['seen_probe'] != _p:
     now['seen_probe'] = now['probe'] = _p
-    if movie.widget.probe != _p:
-      movie.widget.probe = _p
+    if tuple(movie.widget.probes) != _p:
+      movie.widget.probes = list(_p)
   return
 
 
@@ -1439,9 +1470,8 @@ def _(
       **dataclasses.asdict(curves_shown),
       tab=get_tab(),
       frames=frames_text.value.strip(),
-      probe=','.join(map(str,
-                         vp.probe_cell(run, _p)[:3])) if _p >= 0 else '',
-      box=gv.box_pick_text(get_box()),
+      probe=vp.probe_cells_text(run, _p),
+      box=gv.box_picks_text(get_box()),
       blocks=vs.blocks_text(blocks),
       cmp=f'{cmp_pick.value[0]}/{os.path.basename(cmp_pick.value[1])}'
       if cmp_pick.value else '',
@@ -2060,41 +2090,49 @@ def _(
     ])
 
   def _box():
-    # the box of cells' profiles along psi and theta (postgkyl's), over the probed cell's time traces
-    if box_tr is None:
-      return []
-    if isinstance(box_tr, str):
-      return [mo.callout(mo.md(f'No box profiles: {box_tr}'), kind='warn')]
-    _note = mo.md(vp.box_note(run, box_tr))
-    if box_tr.shape == (1, 1):
-      return [
+    # the boxes of cells' profiles along psi and theta (postgkyl's: one box, or several compared), over the probed
+    # cells' time traces
+    _trs, _errs = box_tr
+    _out = [
+        mo.callout(mo.md('No box profiles for ' + '; '.join(_errs)),
+                   kind='warn')
+    ] if _errs else []
+    if not _trs:
+      return _out
+    _note = mo.md(vp.box_note(run, _trs, pal))
+    if all(_bt.shape == (1, 1) for _bt in _trs):
+      return _out + [
           _note,
           mo.callout(mo.md(
               'A box of one cell has no profile: click the cell for its time traces.'
           ),
                      kind='neutral')
       ]
-    return [
+    _extra = {}
+    for _n, _bt in enumerate(_trs):
+      _extra.update(_bt.on(summ['frames'], gv.box_tag(_n)))
+    return _out + [
         _note,
-        _live(vp.box_figure(run, box_tr, k, pal=pal, static=_over_frames),
+        _live(vp.box_figure(run, _trs, k, pal=pal, static=_over_frames),
               'box',
-              extra=box_tr.on(summ['frames'])), *_static_note
+              extra=_extra), *_static_note
     ]
 
   def _probe():
-    _c = get_probe()
-    if _c < 0:
+    _cs = get_probe()
+    if not _cs:
       return mo.vstack(_box() + [
           mo.callout(mo.md(
               'Click a cell in the movie (poloidal plane, strips or the space-time strip), or '
-              'type block,i,j in the sidebar. A box of cells: Alt-drag from a cell to another, Alt-click a '
-              'cell for its whole ψ line (Alt-Shift-click: its θ line), or type it in the sidebar.'
+              'type block,i,j in the sidebar; Ctrl-click (⌘-click) another to compare them. A box of cells: '
+              'Alt-drag from a cell to another, Alt-click a cell for its whole ψ line (Alt-Shift-click: its θ '
+              'line), or type it in the sidebar; with Ctrl (⌘) as well, one more box to compare.'
           ),
                      kind='neutral')
       ])
     return mo.vstack(_box() + [
-        mo.md(vp.probe_note(run, _c, cmp)),
-        _live(vp.probe_figure(run, summ, _c, t_now, pal=pal, cmp=cmp), 'probe')
+        mo.md(vp.probe_note(run, _cs, cmp, pal)),
+        _live(vp.probe_figure(run, summ, _cs, t_now, pal=pal, cmp=cmp), 'probe')
     ])
 
   def _balance():

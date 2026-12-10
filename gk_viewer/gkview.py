@@ -1968,6 +1968,26 @@ def box_pick_text(pick):
       map(str, pick.opposite))
 
 
+def box_picks_text(picks):
+  """Boxes as typed: their box_pick_text, '; ' between them; '' for none."""
+  return '; '.join(box_pick_text(p) for p in picks)
+
+
+def box_picks_of(run, text):
+  """The BoxPicks of text as box_picks_text writes it (box_pick_of's, ';' between them, a blank one skipped), in
+    order, each once; () for a blank.
+
+    Raises:
+      ValueError: a part that is no box of this run (box_pick_of's).
+  """
+  out = []
+  for part in str(text).split(';'):
+    p = box_pick_of(run, part)
+    if p is not None and p not in out:
+      out.append(p)
+  return tuple(out)
+
+
 def box_pick_of(run, text):
   """The BoxPick of text as box_pick_text writes it (spaces ignored); None for a blank.
 
@@ -2087,20 +2107,29 @@ class BoxTraces:
     """(rows, theta cells)."""
     return len(self.rows), len(self.cols)
 
-  def on(self, frames):
-    """{'box|psi', 'box|theta'}: the profiles on frames (a summary's, in its order), and {'box|psi|edges',
-    'box|theta|edges'}: their edge_segments; NaN at a frame not computed."""
+  def on(self, frames, tag='box0'):
+    """{tag|psi, tag|theta}: the profiles on frames (a summary's, in its order), and {tag|psi|edges,
+    tag|theta|edges}: their edge_segments; NaN at a frame not computed. tag: the box's (box_tag)."""
     at = {int(k): n for n, k in enumerate(self.frames)}
     out = {}
-    for key, v in (('box|psi', self.along_psi), ('box|theta', self.along_theta),
-                   ('box|psi|edges', edge_segments(self.psi_edges)),
-                   ('box|theta|edges', edge_segments(self.theta_edges))):
+    curves = {
+        'psi': self.along_psi,
+        'theta': self.along_theta,
+        'psi|edges': edge_segments(self.psi_edges),
+        'theta|edges': edge_segments(self.theta_edges)
+    }
+    for key, v in curves.items():
       a = np.full((len(frames), v.shape[1]), np.nan)
       for n, k in enumerate(frames):
         if int(k) in at:
           a[n] = v[at[int(k)]]
-      out[key] = a
+      out[f'{tag}|{key}'] = a
     return out
+
+
+def box_tag(n):
+  """The key of the n-th box's profiles that follow the movie (BoxTraces.on; viewer_plots.box_figure's live traces)."""
+  return f'box{n}'
 
 
 _BOXES = {

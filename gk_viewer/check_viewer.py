@@ -1002,10 +1002,13 @@ def _charts(run, summ, cmp=None):
                            blocks={0, 1}),
       'probe':
       vp.probe_figure(run,
-                      summ,
-                      gv.cell_offsets(run)[min(1, run.nb - 1)] + 2,
+                      summ, [gv.cell_offsets(run)[min(1, run.nb - 1)] + 2],
                       t,
-                      cmp=cmp)  # block 1, or a single block's
+                      cmp=cmp),  # block 1, or a single block's
+      'probe cells compared':
+      vp.probe_figure(
+          run, summ, [0, gv.cell_offsets(run)[run.nb - 1] + 1], t,
+          cmp=cmp)  # block 0's first cell and the last block's second
   }
   lim = gv.dt_limits(run)
   if not lim['why']:
@@ -1033,8 +1036,12 @@ def _charts(run, summ, cmp=None):
     b, ((c, _), _) = _box_cells(run)
     nt = run.nodes[b].shape[1] - 1
     i, j = divmod(c - gv.cell_offsets(run)[b], nt)
-    pick = gv.box_pick_of(run, f'{b},{i},{j} to {b},{i + 1},{j + 1}')
-    out['box'] = vp.box_figure(run, gv.box_traces(run, 'phi', pick, fs[-2:]), k)
+    bts = [
+        gv.box_traces(run, 'phi', gv.box_pick_of(run, text), fs[-2:])
+        for text in (f'{b},{i},{j} to {b},{i + 1},{j + 1}', f'{b},:,{j}')
+    ]
+    out['box'] = vp.box_figure(run, bts[:1], k)
+    out['boxes compared'] = vp.box_figure(run, bts, k)
   try:
     th = thomson.read(
         run.shot
@@ -4949,6 +4956,50 @@ def _box_cells(run):
              for ii, jj in ((i, j), (i + 3, j + 2))]
 
 
+async def _plane_px(c, movie, R, Z):
+  """The page px of (R, Z) on the movie's poloidal plane (movie: the expression of its element), the plane scrolled
+  into view and hit by events there."""
+  rz, cv = f'{movie}.__rz', f"{movie}.querySelector('canvas.rz')"
+  await c.js(f"{cv}.scrollIntoView({{block: 'center'}})")
+  await asyncio.sleep(0.4)
+  await c.until(
+      f"(p => {{ const r = {cv}.getBoundingClientRect(), d = devicePixelRatio, "
+      f"x = r.left + p[0] / d, y = r.top + p[1] / d, h = document.elementFromPoint(x, y); "
+      f"return !!h && h.shadowRoot && h.shadowRoot.elementFromPoint(x, y) === {cv}; }})({rz}.px({R}, {Z}))",
+      60)
+  return await c.strict(
+      f"(() => {{ const r = {cv}.getBoundingClientRect(), d = devicePixelRatio, "
+      f"p = {rz}.px({R}, {Z}); return [r.left + p[0] / d, r.top + p[1] / d]; }})()"
+  )
+
+
+def _widget_const(name):
+  """A number movie_widget's script sets (const NAME = value), as the page has it."""
+  src = open(os.path.join(HERE, 'movie_widget.py')).read()
+  return float(re.search(rf'\b{name} = ([0-9.]+)', src).group(1))
+
+
+async def _zoom_onto(c, movie, centre, size):
+  """The movie's poloidal plane zoomed with real gestures onto about size (m) across centre (R, Z): the reset button
+  first if it is zoomed, then drags about centre, each to that size or, where that is smaller than the movie takes for
+  a drag, twice its DRAG_PX across, until one is that size or the zoom stops (its ZOOM_MAX)."""
+  rz = f'{movie}.__rz'
+  if await c.js(f'{rz}.zoomed()'):
+    await c.press(f"{movie}.querySelector('.unzoom')")
+    await c.until(f'!{rz}.zoomed()', 20)
+  R, Z, least = *centre, 2 * _widget_const('DRAG_PX')
+  while True:
+    p = await _plane_px(c, movie, R, Z)
+    h = await c.strict(
+        f'Math.abs({rz}.px({R} + {size / 2}, {Z})[0] - {rz}.px({R}, {Z})[0]) / devicePixelRatio'
+    )
+    was = await c.strict(f'{rz}.box()')
+    await _drag(c, (p[0] - max(h, least), p[1] - max(h, least)),
+                (p[0] + max(h, least), p[1] + max(h, least)))
+    if h >= least or await c.strict(f'{rz}.box()') == was:
+      return
+
+
 async def _drive_box(url, dbg, cells, want, shots):
   """The page's box gestures with real mouse events on the poloidal plane, zoomed about two cells (cells: [(index,
   (R, Z))] of each): an Alt-drag from one to the other, an Alt-click on the first (its psi line), Alt-Shift (its theta
@@ -4963,22 +5014,7 @@ async def _drive_box(url, dbg, cells, want, shots):
     await c.until(
         f'{movie} && {movie}.__rz && +({movie}.dataset.draws || 0) > 0', 600)
 
-    async def page(
-        R, Z
-    ):  # the page px of (R, Z), the plane scrolled into view and hit by events there
-      await c.js(
-          f"{movie}.querySelector('canvas.rz').scrollIntoView({{block: 'center'}})"
-      )
-      await asyncio.sleep(0.4)
-      await c.until(
-          f"(p => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
-          f"x = r.left + p[0] / d, y = r.top + p[1] / d, h = document.elementFromPoint(x, y); "
-          f"return !!h && h.shadowRoot && h.shadowRoot.elementFromPoint(x, y) === "
-          f"{movie}.querySelector('canvas.rz'); }})({rz}.px({R}, {Z}))", 60)
-      return await c.strict(
-          f"(() => {{ const r = {movie}.querySelector('canvas.rz').getBoundingClientRect(), d = devicePixelRatio, "
-          f"p = {rz}.px({R}, {Z}); return [r.left + p[0] / d, r.top + p[1] / d]; }})()"
-      )
+    page = lambda R, Z: _plane_px(c, movie, R, Z)  # noqa: E731
 
     async def state(
         name, box, n,
@@ -5090,24 +5126,28 @@ def part_box(chrome=None, shots=None):
     text = gv.box_pick_text(pick)
     t = time.time()
     d, built = headless(dict(launch, box=text))
-    bt, bad = d['box_tr'], [n for n, v in built.items() if v != 'ok']
-    if not isinstance(bt, gv.BoxTraces):
-      check(False, f'the box {text!r}: postgkyl gives no profiles: {bt}')
+    (bt, *_), bad = d['box_tr'][0] or (None, ), [
+        n for n, v in built.items() if v != 'ok'
+    ]
+    if bt is None:
+      check(False,
+            f'the box {text!r}: postgkyl gives no profiles: {d["box_tr"][1]}')
       continue
     got[name] = bt
     try:
-      fig = vp.box_figure(d['run'], bt, d['k'], pal=d['pal'])
+      fig = vp.box_figure(d['run'], [bt], d['k'], pal=d['pal'])
       panels = [
           a.text for a in fig.layout.annotations if a.text.startswith('along')
       ]
       lives = {(t.meta or {}).get('live') for t in fig.data}
     except ValueError:
       panels, lives = [], set()
-    edges = (
-        {f'box|{p}|edges'
-         for p, n in zip(('psi', 'theta'), bt.shape) if n > 1} <= lives
-        and np.allclose(bt.psi_edges.mean(-1), bt.along_psi, rtol=1e-10)
-        and np.allclose(bt.theta_edges.mean(-1), bt.along_theta, rtol=1e-10))
+    edges = ({
+        f'{gv.box_tag(0)}|{p}|edges'
+        for p, n in zip(('psi', 'theta'), bt.shape) if n > 1
+    } <= lives and np.allclose(bt.psi_edges.mean(-1), bt.along_psi, rtol=1e-10)
+             and np.allclose(
+                 bt.theta_edges.mean(-1), bt.along_theta, rtol=1e-10))
     # the movie's own numbers at the box's cells, (rows, theta cells), at its last frame
     fr = gv.frame(run, int(bt.frames[-1]))
     own = np.concatenate(
@@ -5121,7 +5161,7 @@ def part_box(chrome=None, shots=None):
                             atol=0))
     check(
         not bad and d['view']['box'] == text and not d['boot']['notes']
-        and list(d['movie'].widget.box_cells) == list(bt.cells)
+        and list(d['movie'].widget.box_cells) == [list(bt.cells)]
         and len(panels) == (bt.shape[0] > 1) + (bt.shape[1] > 1) and same
         and edges,
         f'launch box {text!r} ({name}): {bt.shape[0]} rows x {bt.shape[1]} theta cells, every tab builds{bad or ""}, '
@@ -5137,7 +5177,7 @@ def part_box(chrome=None, shots=None):
         f'theta line {got["theta"].shape[1]} theta cells (the block\'s {nt})')
   d, _ = headless(dict(launch, box=f'{run.nb},0,0'))
   check(
-      d['box_tr'] is None and d['view']['box'] == ''
+      d['box_tr'] == ((), ()) and d['view']['box'] == ''
       and any('no box' in n
               for n in d['boot']['notes']) and not d['movie'].widget.box_cells,
       f'a box that does not fit ({run.nb},0,0) falls back to none, with a note: {d["boot"]["notes"]}'
@@ -5188,6 +5228,225 @@ def part_box(chrome=None, shots=None):
       and e.get('box') == '' and e.get('cells') == 0,
       f'a box typed in the sidebar is that box ({r.get("typed")}); Esc: no box, no cells shaded ({e})'
   )
+
+
+async def _drive_compare(url, dbg, spots, want, shots):
+  """Picks compared on the poloidal plane with real mouse events at two cells (spots: [((R, Z) of its centre, its
+  width across psi (m))], the plane zoomed onto each before it is clicked, 4 widths across): a click on the first, a
+  Ctrl-click on the second, a Ctrl-click on the first again, a click on the first; an Alt-click on the first (its psi
+  line), a Ctrl+Alt+Shift-click on the second (its theta line, a box more); Esc. want: what the page's address names
+  after each (probe, box) and the boxes' cells shaded."""
+  movie = "__deep('.gkv-movie')[0]"
+  out = {}
+  async with opened(url, dbg) as c:
+    await asyncio.sleep(3)
+    await c.js(DEEP)
+    await c.until(
+        f'{movie} && {movie}.__rz && +({movie}.dataset.draws || 0) > 0', 600)
+
+    page = lambda R, Z: _plane_px(c, movie, R, Z)  # noqa: E731
+
+    async def state(name, probe, box, n):
+      """Once the address names probe and box, and n cells are shaded."""
+      at = lambda k: f"(new URLSearchParams(location.search).get('{k}') || '')"  # noqa: E731
+      ok = await c.until(
+          f"{at('probe')} === {json.dumps(probe)} && {at('box')} === {json.dumps(box)} && "
+          f"+({movie}.dataset.boxCells || 0) === {n}", 180)
+      st = await c.strict(
+          f"({{ probe: {at('probe')}, box: {at('box')}, cells: +({movie}.dataset.boxCells || 0) }})"
+      )
+      st['ok'] = bool(ok)
+      if shots:
+        png = await c.js(f"{movie}.querySelector('canvas.rz').toDataURL()")
+        with open(os.path.join(shots, f'compare_{name}.png'), 'wb') as f:
+          f.write(base64.b64decode(png.split(',', 1)[1]))
+      return st
+
+    a, b = spots
+    # CDP's modifiers: Alt 1, Ctrl 2, Shift 8 (zoomed, a click probes once the wait for a double-click is over)
+    steps = (('one', a, 0), ('add', b, 2), ('takeaway', a, 2), ('alone', a, 0),
+             ('box', a, 1), ('boxadd', b, 1 | 2 | 8))
+    for name, (at, width), mod in steps:
+      await _zoom_onto(c, movie, at, 4 * width)
+      await _clicks(c, await page(*at), 1, mod=mod)
+      out[name] = await state(name, *want[name])
+    await page(*a[0])
+    await c.js(f'{movie}.focus()')
+    for kind in ('keyDown', 'keyUp'):
+      await c.call('Input.dispatchKeyEvent',
+                   type=kind,
+                   key='Escape',
+                   code='Escape',
+                   windowsVirtualKeyCode=27)
+    out['esc'] = await state('esc', '', '', 0)
+  return out
+
+
+def part_compare(chrome=None, shots=None):
+  """Probe cells and boxes of cells compared (2026-12-09): launch keys with ';' between them give the cells and boxes
+  in order, each once (viewer_plots.MAX_PICKS at most, with a note past it); the view keeps them, the movie draws them
+  (probes; box_cells, one list per box), every tab builds; the probe chart names each cell (A, B, ...) in its colour
+  (pick_colour), the ions dashed; the box chart each box, whose profiles follow the movie under its own key (box_tag);
+  page_boxes replaces, adds, takes away and clears. --browser: on the poloidal plane, a click probes a cell alone, a
+  Ctrl-click adds one, a Ctrl-click on a probed one takes it away; an Alt-click is a box alone, Ctrl+Alt a box more;
+  Esc none of either: each what the page's address names, the boxes' cells shaded."""
+  import gkview as gv
+  import viewer_plots as vp
+  lab, run = _drift_run()
+  check(run is not None,
+        f'picks compared: a multiblock run with frames here ({lab})')
+  if run is None:
+    return
+  b, cells = _box_cells(run)
+  (ca, _), (cb, _) = cells
+  ta, tb = (vp.probe_cells_text(run, [c]) for c in (ca, cb))
+  A = vp.page_box(run, {'a': ca, 'line': 'psi'})
+  B = vp.page_box(run, {'a': cb, 'line': 'theta'})
+  xa, xb = gv.box_pick_text(A), gv.box_pick_text(B)
+  launch = {
+      'sim': lab,
+      'run': run.name,
+      'frames': '-3:',
+      'qty': 'n_elc',
+      'tab': 'Probe',
+      'mode': 'value'
+  }
+  texts = {}
+  t = time.time()
+  d, built = headless(
+      dict(launch, probe=f'{ta}; {tb}; {ta}', box=f'{xa}; {xb}; {xa}'), texts)
+  trs, errs = d['box_tr']
+  bad = [n for n, v in built.items() if v != 'ok']
+  pal = d['pal']
+  pf = vp.probe_figure(run, d['summ'], d['get_probe'](), d['t_now'], pal=pal)
+  cell_names = {
+      tr.name: tr.line.color
+      for tr in pf.data if tr.showlegend and tr.legendgroup != 'key'
+  }
+  ions = {
+      tr.line.dash
+      for tr in pf.data if tr.meta and 'ions' in (tr.meta.get('curve') or ())
+      and tr.legendgroup != 'key' and 'mean' not in str(tr.name)
+  }
+  bf = vp.box_figure(run, trs, d['k'], pal=pal)
+  box_names = {
+      tr.name: tr.marker.color
+      for tr in bf.data if tr.mode == 'markers' and tr.showlegend
+  }
+  lives = {(tr.meta or {}).get('live') for tr in bf.data} - {None}
+  keys = set().union(*(bt.on(d['summ']['frames'], gv.box_tag(n)).keys()
+                       for n, bt in enumerate(trs)))
+  want_lives = {
+      f'{gv.box_tag(n)}|{p}{e}'
+      for n, p in ((0, 'psi'), (1, 'theta'))
+      for e in ('', '|edges')
+  }
+  c0, c1 = vp.pick_colour(pal, 0), vp.pick_colour(pal, 1)
+  check(
+      not bad and not errs and d['get_probe']() == (ca, cb)
+      and d['get_box']() == (A, B) and d['view']['probe'] == f'{ta}; {tb}'
+      and d['view']['box'] == f'{xa}; {xb}' and not d['boot']['notes']
+      and list(d['movie'].widget.probes) == [ca, cb]
+      and [list(x) for x in d['movie'].widget.box_cells
+           ] == [list(bt.cells) for bt in trs]
+      and all(w in texts.get('Probe', '')
+              for w in ('Cell A', 'Cell B', 'Box A', 'Box B')),
+      f'launch probe {ta!r}; {tb!r}; {ta!r} and box {xa!r}; {xb!r}; {xa!r}: each once, in order; the view keeps '
+      f'them, the movie draws them ({len(trs)} boxes, {[len(bt.cells) for bt in trs]} cells), every tab '
+      f'builds{bad or ""}, the Probe tab names cells A, B and boxes A, B ({time.time() - t:.1f} s)'
+  )
+  check(
+      cell_names == {
+          f'A ({ta})': c0,
+          f'B ({tb})': c1
+      } and ions == {'dash'} and box_names == {
+          f'A: {xa}': c0,
+          f'B: {xb}': c1
+      } and want_lives <= lives <= keys,
+      f'the probe chart names each cell in its colour ({cell_names}), the ions dashed ({ions}); the box chart each '
+      f'box ({box_names}), whose profiles follow the movie under its own keys ({sorted(lives)})'
+  )
+  # page_boxes: a gesture's box replaces the boxes; with add, joins them, or leaves them if it is one; the
+  # background with add leaves them; Esc clears them; past MAX_PICKS the earliest goes
+  nt = run.nodes[b].shape[1] - 1
+  off = gv.cell_offsets(run)[b]
+  lines = [
+      gv.BoxPick((b, 0, j), line='psi')
+      for j in range(min(nt, vp.MAX_PICKS + 1))
+  ]
+  pb = lambda boxes, g: vp.page_boxes(run, boxes, g)  # noqa: E731
+  steps = {
+      'replace':
+      pb((A, B), {
+          'a': ca,
+          'line': 'psi'
+      }) == (A, ),
+      'add':
+      pb((A, ), {
+          'a': cb,
+          'line': 'theta',
+          'add': True
+      }) == (A, B),
+      'take away':
+      pb((A, B), {
+          'a': ca,
+          'line': 'psi',
+          'add': True
+      }) == (B, ),
+      'background, add':
+      pb((A, B), {'add': True}) == (A, B),
+      'Esc':
+      pb((A, B), {}) == (),
+      'past the most':
+      len(lines) <= vp.MAX_PICKS or pb(tuple(lines[:vp.MAX_PICKS]), {
+          'a': off + vp.MAX_PICKS,
+          'line': 'psi',
+          'add': True
+      }) == tuple(lines[1:])
+  }
+  many = '; '.join(
+      vp.probe_cells_text(run, [off + j])
+      for j in range(min(nt, vp.MAX_PICKS + 1)))
+  dm, _ = headless(dict(launch, probe=many))
+  capped = len(dm['get_probe']()) == min(
+      nt, vp.MAX_PICKS) and (nt <= vp.MAX_PICKS
+                             or any('kept' in n for n in dm['boot']['notes']))
+  check(
+      all(steps.values()) and capped,
+      f'the movie\'s box gestures: {[k for k, v in steps.items() if v]} as wanted ({[k for k, v in steps.items() if not v] or "none"} '
+      f'not); {min(nt, vp.MAX_PICKS + 1)} probe cells launched: {len(dm["get_probe"]())} kept, with a note '
+      f'({dm["boot"]["notes"]})')
+  if chrome is None:
+    return
+  na, nb = (len(bt.cells) for bt in trs)
+  nd, spots = run.nodes[b], []
+  for cell, centre in cells:  # each cell's width across psi: between its two psi faces' middles
+    i, j = divmod(cell - off, nt)
+    faces = [0.5 * (nd[ii, j] + nd[ii, j + 1]) for ii in (i, i + 1)]
+    spots.append((centre, float(np.hypot(*(faces[1] - faces[0])))))
+  want = {
+      'one': (ta, '', 0),
+      'add': (f'{ta}; {tb}', '', 0),
+      'takeaway': (tb, '', 0),
+      'alone': (ta, '', 0),
+      'box': (ta, xa, na),
+      'boxadd': (ta, f'{xa}; {xb}', na + nb)
+  }
+  with served(chrome, [w for k, v in launch.items()
+                       for w in (f'--{k}', v)]) as (url, dbg):
+    check(url is not None, 'picks compared: view.sh serves the page')
+    if url is None:
+      return
+    r = asyncio.run(_drive_compare(url, dbg, spots, want, shots))
+  said = {
+      n: (r.get(n) or {}).get('ok')
+      for n in ('one', 'add', 'takeaway', 'alone', 'box', 'boxadd', 'esc')
+  }
+  check(
+      all(said.values()),
+      f'on the poloidal plane: a click probes a cell, a Ctrl-click adds one, again takes it away, a click: that '
+      f'one alone; an Alt-click a box, Ctrl+Alt+Shift a box more ({na} + {nb} cells shaded); Esc: none '
+      f'({ {n: r.get(n) for n in said} })')
 
 
 # ------------------------------------------------------------- the charts' zoom and their texts on the page (12-04)
@@ -6561,6 +6820,7 @@ if __name__ == '__main__':
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),
+      'compare': lambda: part_compare(a.browser, a.shots),
       'picks': lambda: a.browser and part_picks(a.browser, a.shots),
   }
   chosen = a.parts.split(',') if a.parts else list(parts)

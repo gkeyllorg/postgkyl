@@ -4284,15 +4284,29 @@ DT_TERM_NAME = {
     'collisions': 'collisions',
     'diffusion': 'diffusion'
 }
-# each term's colour, by gkview.DT_TERMS order: the dataviz reference categorical palette's slots 1-7, its light and
-# dark steps (fixed order, validated for adjacent pairs: the stacked shares sit in that order)
+# the dataviz reference categorical palette: slots 1-7, each its (light, dark) step (fixed order, validated for
+# adjacent pairs)
+CATEGORICAL = (('#2a78d6', '#3987e5'), ('#eb6834', '#d95926'),
+               ('#1baf7a', '#199e70'), ('#eda100', '#c98500'),
+               ('#e87ba4', '#d55181'), ('#008300', '#0ca30c'), ('#6250d6',
+                                                                '#9085e9'))
+# each term's colour, by gkview.DT_TERMS order: the palette's slots in order (the stacked shares sit in that order)
 DT_TERM_COLOUR = dict(
     zip(('streaming', 'exb', 'magnetic', 'epar', 'mirror', 'collisions',
-         'diffusion'),
-        zip(('#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300',
-             '#6250d6'), ('#3987e5', '#d95926', '#199e70', '#c98500', '#d55181',
-                          '#0ca30c', '#9085e9'))))
+         'diffusion'), CATEGORICAL))
 DT_SHARE_FLOOR = 0.005  # a term whose share of the CFL rate never reaches this is left out of the shares panel
+# probe cells, or boxes of cells, compared at once: a colour each
+MAX_PICKS = len(CATEGORICAL)
+
+
+def pick_colour(pal, n):
+  """The colour of the n-th of several picks compared (probe cells, boxes of cells), on the charts and the movie."""
+  return CATEGORICAL[n % len(CATEGORICAL)][1 if pal.dark else 0]
+
+
+def pick_letter(n):
+  """The n-th pick's letter (A, B, ...)."""
+  return chr(ord('A') + n)
 
 
 def dt_term_colour(pal, n):
@@ -5066,13 +5080,19 @@ def probe_cell(run, c):
   return b, run.file_row(b, i), j, gv.cell_region(run, b, i), float(R), float(Z)
 
 
-def probe_figure(run, summ, c, t_now, pal=LOOKS['dark'], cmp=None):
-  """Every quantity at one cell over time (both species where there are two), with the volume mean of its region
-    (dotted) for density and temperature. cmp: a Cmp, the same at its cell nearest this one (long dashes)."""
+def probe_figure(run, summ, cs, t_now, pal=LOOKS['dark'], cmp=None):
+  """Every quantity at the probed cells (cell_offsets order: one, or several compared) over time, both species where
+    there are two, with the volume mean of a cell's region (dotted) for density and temperature. One cell: each
+    species its colour. Several: each cell its colour (pick_colour, as the movie draws it), the ions dashed, each
+    region's mean once. cmp: a Cmp, the same at its cell nearest each one (long dashes)."""
   qs = gv.quantities(run)
-  b, i, j, reg, R, Z = probe_cell(run, c)
-  cb, cd = gv.nearest_cell(cmp.run, R, Z, reg) if cmp is not None else (-1,
-                                                                        np.nan)
+  cs = list(cs)
+  several = len(cs) > 1
+  cells = [probe_cell(run, c) for c in cs]
+  near = [
+      gv.nearest_cell(cmp.run, R, Z, reg)[0] if cmp is not None else -1
+      for _, _, _, reg, R, Z in cells
+  ]
   qb = gv.quantities(cmp.run) if cmp is not None else {}
   ts, tu = time_unit(summ['t'])
   t = summ['t'] * ts
@@ -5092,80 +5112,103 @@ def probe_figure(run, summ, c, t_now, pal=LOOKS['dark'], cmp=None):
     r, cc = n // 2 + 1, n % 2 + 1
     keys = [(base, 'ion' if base == 'mach' else None)
             ] if base in qs else [(f'{base}_{s}', s) for s in run.species]
-    for key, s in keys:
-      _, _, unit, scale, _ = qs[key]
-      col = species_colour(pal, s) if s else pal.ink2
-      name = gv.species_tag(s)[0] + 's' if s else qs[key][0]
-      show = name not in seen and s is not None
-      seen.add(name)
-      fig.add_trace(go.Scatter(
-          x=t,
-          y=summ[f'fld|{key}'][:, c] * scale,
-          mode='lines',
-          line=dict(color=col, width=2),
-          name=name,
-          legendgroup=name,
-          showlegend=show,
-          meta=dict(pgkyl=pc.cell_history(run, b, i, j, key),
-                    curve=curve_tag(run, s)),
-          hovertemplate=f'{name}: %{{y:.4g}} {unit}<extra></extra>'),
-                    row=r,
-                    col=cc)
-      if base in ('n', 'T'):
-        m = gv.region_mean(run, summ, key, reg) * scale
+    means = set()  # (region, key) drawn: each region's mean once
+    for m, (c, (b, i, j, reg, _, _), cb) in enumerate(zip(cs, cells, near)):
+      who = f'{pick_letter(m)} ({b},{i},{j})' if several else ''
+      for key, s in keys:
+        _, _, unit, scale, _ = qs[key]
+        col = pick_colour(
+            pal, m) if several else species_colour(pal, s) if s else pal.ink2
+        ions = several and s == 'ion' and len(run.species) > 1
+        dash = 'dash' if ions else 'solid'  # as the key says
+        name = gv.species_tag(s)[0] + 's' if s else qs[key][0]
+        if several:  # the legend names the cells (their first curve); the line styles say the species
+          show, group = who not in seen, who
+          seen.add(who)
+        else:
+          show, group = name not in seen and s is not None, name
+          seen.add(name)
+        fig.add_trace(
+            go.Scatter(x=t,
+                       y=summ[f'fld|{key}'][:, c] * scale,
+                       mode='lines',
+                       line=dict(color=col, width=2, dash=dash),
+                       name=who if several else name,
+                       legendgroup=group,
+                       showlegend=show,
+                       meta=dict(pgkyl=pc.cell_history(run, b, i, j, key),
+                                 curve=curve_tag(run, s)),
+                       hovertemplate=(f'{who} {name}' if several else name) +
+                       f': %{{y:.4g}} {unit}<extra></extra>'),
+            row=r,
+            col=cc)
+        if base in ('n', 'T') and (reg, key) not in means:
+          means.add((reg, key))
+          fig.add_trace(go.Scatter(
+              x=t,
+              y=gv.region_mean(run, summ, key, reg) * scale,
+              mode='lines',
+              line=dict(color=col, width=1.4, dash='dot'),
+              opacity=0.7,
+              name=f'{name}, {REGION_NAME[reg]} mean',
+              showlegend=False,
+              meta=dict(pgkyl=pc.NONE['region'], curve=curve_tag(run, s)),
+              hovertemplate=
+              f'{REGION_NAME[reg]} volume mean: %{{y:.4g}} {unit}<extra></extra>'
+          ),
+                        row=r,
+                        col=cc)
+        if cb >= 0 and key in qb:
+          tb, yb = in_span(cmp.summ['t'], summ['t'],
+                           cmp.summ[f'fld|{key}'][:, cb] * qb[key][3])
+          fig.add_trace(go.Scatter(
+              x=tb * ts,
+              y=yb,
+              mode='lines',
+              line=cmp_line(dict(color=col, width=2, dash=dash)),
+              name=cmp.label,
+              legendgroup='cmp',
+              showlegend='cmp' not in seen,
+              meta=dict(pgkyl=pc.cell_history(cmp.run,
+                                              *probe_cell(cmp.run, cb)[:3],
+                                              key),
+                        curve=curve_tag(cmp.run, s)),
+              hovertemplate=
+              f'{cmp.label}, {who + " " if several else ""}{name}: %{{y:.4g}} {unit}<extra></extra>'
+          ),
+                        row=r,
+                        col=cc)
+          seen.add('cmp')
+      if base == 'q_par' and 'q_perp' in qs:  # the part of q_par carried by perpendicular energy, same axes
+        _, _, unit, scale, _ = qs['q_perp']
         fig.add_trace(go.Scatter(
             x=t,
-            y=m,
+            y=summ['fld|q_perp'][:, c] * scale,
             mode='lines',
-            line=dict(color=col, width=1.4, dash='dot'),
-            opacity=0.7,
-            name=f'{name}, {REGION_NAME[reg]} mean',
+            line=dict(color=pick_colour(pal, m) if several else pal.ink2,
+                      width=1.6,
+                      dash='dash'),
+            name=qs['q_perp'][0],
             showlegend=False,
-            meta=dict(pgkyl=pc.NONE['region'], curve=curve_tag(run, s)),
-            hovertemplate=
-            f'{REGION_NAME[reg]} volume mean: %{{y:.4g}} {unit}<extra></extra>'
-        ),
+            meta=dict(pgkyl=pc.cell_history(run, b, i, j, 'q_perp'),
+                      curve=curve_tag(run)),
+            hovertemplate=(f'{who} q_perp' if several else 'q_perp') +
+            f': %{{y:.4g}} {unit}<extra></extra>'),
                       row=r,
                       col=cc)
-      if cb >= 0 and key in qb:
-        tb, yb = in_span(cmp.summ['t'], summ['t'],
-                         cmp.summ[f'fld|{key}'][:, cb] * qb[key][3])
-        fig.add_trace(go.Scatter(
-            x=tb * ts,
-            y=yb,
-            mode='lines',
-            line=cmp_line(dict(color=col, width=2)),
-            name=cmp.label,
-            legendgroup='cmp',
-            showlegend='cmp' not in seen,
-            meta=dict(pgkyl=pc.cell_history(cmp.run,
-                                            *probe_cell(cmp.run, cb)[:3], key),
-                      curve=curve_tag(cmp.run, s)),
-            hovertemplate=
-            f'{cmp.label}, {name}: %{{y:.4g}} {unit}<extra></extra>'),
-                      row=r,
-                      col=cc)
-        seen.add('cmp')
-    if base == 'q_par' and 'q_perp' in qs:  # the part of q_par carried by perpendicular energy, same axes
-      _, _, unit, scale, _ = qs['q_perp']
-      fig.add_trace(go.Scatter(
-          x=t,
-          y=summ['fld|q_perp'][:, c] * scale,
-          mode='lines',
-          line=dict(color=pal.ink2, width=1.6, dash='dash'),
-          name=qs['q_perp'][0],
-          showlegend=False,
-          meta=dict(pgkyl=pc.cell_history(run, b, i, j, 'q_perp'),
-                    curve=curve_tag(run)),
-          hovertemplate=f'q_perp: %{{y:.4g}} {unit}<extra></extra>'),
-                    row=r,
-                    col=cc)
     if r == nrow:
       fig.update_xaxes(title_text=tl.html(f'$t$ ({tu})'), row=r, col=cc)
   _cursor(fig, t_now, ts, [(n // 2 + 1, n % 2 + 1) for n in range(len(rows))],
           pal)
+  if several and len(run.species) > 1:
+    for s, dash in (('elc', 'solid'), ('ion', 'dash')):
+      legend_key(fig,
+                 gv.species_tag(s)[0] + 's',
+                 line=dict(color=pal.ink2, width=2, dash=dash),
+                 curve=curve_tag(run, s))
+  regions = sorted({reg for _, _, _, reg, _, _ in cells})
   legend_key(fig,
-             f'{REGION_NAME[reg]} volume mean',
+             ' / '.join(REGION_NAME[g] for g in regions) + ' volume mean',
              line=dict(color=pal.ink2, width=1.4, dash='dot'),
              curve=curve_tag(run))
   if 'q_perp' in qs and any(base == 'q_par' for base, _ in rows):
@@ -5179,27 +5222,40 @@ def probe_figure(run, summ, c, t_now, pal=LOOKS['dark'], cmp=None):
                  hovermode='x unified')
 
 
-def probe_note(run, c, cmp=None):
-  """The probed cell, and the overlay's cell nearest it (markdown, for the page above the probe chart)."""
-  b, i, j, reg, R, Z = probe_cell(run, c)
-  txt = f'**Cell:** block {b}, i = {i} (psi), j = {j} (theta): {REGION_NAME[reg]}, R = {R:.4f} m, Z = {Z:.4f} m'
-  psin, lth, start = gv.cell_flux_coords(run, b, run.file_row(b, i), j)
-  txt += (f', ψ<sub>N</sub> = {psin:.5f}' if np.isfinite(psin) else
-          '') + (f', L<sub>θ</sub> = {lth:.4f} m from the {start}'
-                 if np.isfinite(lth) else '') + '.'
-  if cmp is not None:
-    cb, cd = gv.nearest_cell(cmp.run, R, Z, reg)
-    if cb >= 0:
-      bb, ib, jb, rb, _, _ = probe_cell(cmp.run, cb)
-      txt += (
-          f' **Overlay** ({CMP_LEGEND}): {cmp.label}, its nearest cell: block {bb}, i = {ib}, j = {jb} '
-          f'({REGION_NAME[rb]}, {cd * 1e3:.3g} mm away).')
-  return txt
+def probe_note(run, cs, cmp=None, pal=LOOKS['dark']):
+  """The probed cells (one, or several compared: each its letter, in its colour), and the overlay's cell nearest each
+    (markdown, for the page above the probe chart)."""
+  cs = list(cs)
+  lines = []
+  for m, c in enumerate(cs):
+    b, i, j, reg, R, Z = probe_cell(run, c)
+    head = '**Cell:**'
+    if len(cs) > 1:
+      col = pick_colour(pal, m)
+      head = f'<span style="color: {col}">■</span> **Cell {pick_letter(m)}:**'
+    txt = f'{head} block {b}, i = {i} (psi), j = {j} (theta): {REGION_NAME[reg]}, R = {R:.4f} m, Z = {Z:.4f} m'
+    psin, lth, start = gv.cell_flux_coords(run, b, run.file_row(b, i), j)
+    txt += (f', ψ<sub>N</sub> = {psin:.5f}' if np.isfinite(psin) else
+            '') + (f', L<sub>θ</sub> = {lth:.4f} m from the {start}'
+                   if np.isfinite(lth) else '') + '.'
+    if cmp is not None:
+      cb, cd = gv.nearest_cell(cmp.run, R, Z, reg)
+      if cb >= 0:
+        bb, ib, jb, rb, _, _ = probe_cell(cmp.run, cb)
+        txt += (
+            f' **Overlay** ({CMP_LEGEND}): {cmp.label}, its nearest cell: block {bb}, i = {ib}, j = {jb} '
+            f'({REGION_NAME[rb]}, {cd * 1e3:.3g} mm away).')
+    lines.append(txt)
+  if len(cs) > 1:
+    lines.append(
+        'Each cell its colour (the movie\'s outline); ions dashed. Ctrl-click (⌘-click) a cell on the movie: '
+        'add it or take it away; a click: that cell alone.')
+  return '<br>'.join(lines)
 
 
 def page_box(run, pick):
   """The gkview.BoxPick of the movie's gesture (Movie.box_pick: {'a': a cell, 'b': the opposite cell} or {'a': a
-    cell, 'line': 'psi' | 'theta'}, cell_offsets order; no cell 'a': none)."""
+    cell, 'line': 'psi' | 'theta'}, cell_offsets order; no cell 'a': none). Its 'add' (Ctrl or Cmd held): page_boxes."""
   a = (pick or {}).get('a', -1)
   if a is None or a < 0:
     return None
@@ -5210,6 +5266,25 @@ def page_box(run, pick):
   return gv.BoxPick(
       corner,
       probe_cell(run, b)[:3] if b is not None and 0 <= b != a else None)
+
+
+def page_boxes(run, boxes, pick):
+  """The boxes (gkview.BoxPick, in order) after the movie's gesture (Movie.box_pick): its box alone, or none (Esc, the
+    background); with 'add' (Ctrl or Cmd held), the boxes with its box added (MAX_PICKS at most: the earliest goes),
+    or taken away where it is one of them, the background leaving them as they are."""
+  p, boxes = page_box(run, pick), tuple(boxes)
+  if not (pick or {}).get('add'):
+    return () if p is None else (p, )
+  if p is None:
+    return boxes
+  if p in boxes:
+    return tuple(b for b in boxes if b != p)
+  return (boxes + (p, ))[-MAX_PICKS:]
+
+
+def probe_cells_text(run, cs):
+  """Probe cells (cell_offsets order) as typed: 'b,i,j; b,i,j' (the files' indices); '' for none."""
+  return '; '.join(','.join(map(str, probe_cell(run, c)[:3])) for c in cs)
 
 
 def box_species(bt):
@@ -5225,193 +5300,253 @@ def _block_edges(xs, where):
           for n in range(len(where) - 1) if where[n][0] != where[n + 1][0]]
 
 
-def box_figure(run, bt, k, pal=LOOKS['dark'], static=None):
-  """The quantity across the box (a gkview.BoxTraces) at frame k, following the movie: along psi (a box of more than
-    one row), against the distance from the separatrix along the box, and along theta (more than one theta cell),
-    against the length along the box from its lower theta edge; each cell's average a dot and its segment from one
-    edge value to the other a line (a jump between cells: a break), the first frame computed dotted, block faces
-    dotted, the separatrix dashed. static: a StaticFrames: its frames' averages instead (those computed), coloured
-    by time.
+def box_figure(run, bts, k, pal=LOOKS['dark'], static=None):
+  """The quantity across boxes of cells (gkview.BoxTraces: one, or several compared) at frame k, following the movie:
+    along psi (a box of more than one row), against the distance from the separatrix along the box, and along theta
+    (more than one theta cell), against the length along the box from its lower theta edge; each cell's average a dot
+    and its segment from one edge value to the other a line (a jump between cells: a break), the first frame computed
+    dotted, block faces dotted, the separatrix dashed. Several boxes: each its letter and colour (pick_colour, as the
+    movie shades it), drawn over one another (along psi each from its own separatrix crossing, along theta each from
+    its own lower edge). static: a StaticFrames: its frames' averages instead (those computed), coloured by time;
+    several boxes, a row of panels each. The traces that follow the movie: gkview.box_tag(n)'s (BoxTraces.on).
 
     Raises:
-      ValueError: a box of one cell (no profile: its time traces are the probe's).
+      ValueError: no box with a profile (a box of one cell: its time traces are the probe's).
   """
-  label, sym, unit, scale, _ = gv.quantities(run)[bt.qty]
-  nr, nt = bt.shape
-  panels = [p for p, n in (('psi', nr), ('theta', nt)) if n > 1]
+  bts = list(bts)
+  several = len(bts) > 1
+  label, sym, unit, scale, _ = gv.quantities(run)[bts[0].qty]
+  panels = [
+      p for p, d in (('psi', 0), ('theta', 1))
+      if any(bt.shape[d] > 1 for bt in bts)
+  ]
   if not panels:
     raise ValueError(
         'a box of one cell has no profile: click the cell for its time traces')
-  s = box_species(bt)
-  col = species_colour(pal, s) if s else pal.ink2
-  (b0, j0) = bt.cols[0]
-  titles = {
-      'psi':
-      f'along ψ: each row, the mean of its {nt} θ cells'
-      if nt > 1 else 'along ψ: its cells',
-      'theta':
-      f'along θ: each θ cell, the mean of its {nr} rows'
-      if nr > 1 else 'along θ: its cells'
-  }
-  fig = subplots(rows=1,
+  s = box_species(bts[0])
+  named = lambda n: f'{pick_letter(n)}: {gv.box_pick_text(bts[n].pick)}'  # noqa: E731
+  if several:
+    titles = {
+        'psi': 'along ψ: each box\'s rows (each the mean of its θ cells)',
+        'theta': 'along θ: each box\'s θ cells (each the mean of its rows)'
+    }
+  else:
+    nr, nt = bts[0].shape
+    titles = {
+        'psi':
+        f'along ψ: each row, the mean of its {nt} θ cells'
+        if nt > 1 else 'along ψ: its cells',
+        'theta':
+        f'along θ: each θ cell, the mean of its {nr} rows'
+        if nr > 1 else 'along θ: its cells'
+    }
+  # static, several boxes: a row of panels per box, one radial axis down the rows
+  nrows = len(bts) if static is not None and several else 1
+  subs = [titles[p] for p in panels]
+  if nrows > 1:
+    subs = [
+        f'{named(n)}, {titles[p].split(":")[0]}' for n in range(nrows)
+        for p in panels
+    ]
+  fig = subplots(rows=nrows,
                  cols=len(panels),
                  horizontal_spacing=0.1,
-                 subplot_titles=[titles[p] for p in panels])
-  at = {int(f): n for n, f in enumerate(bt.frames)}
-  cmd = pc.box_profiles(run, bt.qty, bt.pick)
+                 vertical_spacing=0.3 / nrows,
+                 shared_xaxes=nrows > 1,
+                 subplot_titles=subs)
   plain_unit = tl.plain(f'${unit}$') if unit else ''
-  for c, p in enumerate(panels, 1):
-    if p == 'psi':
-      x, V, where = bt.distance * 1e3, bt.along_psi, bt.rows
-      xs, E, sides = bt.distance_edges * 1e3, bt.psi_edges, ('inner', 'outer')
-      xlab, idx = 'distance from the separatrix along the box (mm)', 'i'
-    else:
-      x, V, where = bt.length, bt.along_theta, bt.cols
-      xs, E, sides = bt.length_edges, bt.theta_edges, ('lower', 'upper')
-      xlab, idx = f'length along the box from block {b0}, j = {j0}\'s lower edge (m)', 'j'
-    custom = [list(w) for w in where]
-    hover = (f'block %{{customdata[0]}}, {idx} = %{{customdata[1]}}: '
-             f'%{{y:.4g}} {plain_unit}<extra></extra>')
-    if static is not None:
-      ts, tu = time_unit(np.array(static.t))
-      for k_, t in zip(static.frames, static.t):
-        if k_ not in at:
-          continue
+  seps, faces = set(), False
+  for n, bt in enumerate(bts):
+    row = n + 1 if nrows > 1 else 1
+    col = pick_colour(
+        pal, n) if several else species_colour(pal, s) if s else pal.ink2
+    at = {int(f): q for q, f in enumerate(bt.frames)}
+    cmd = pc.box_profiles(run, bt.qty, bt.pick)
+    tag, who = gv.box_tag(n), f'{pick_letter(n)}, ' if several else ''
+    shown = False  # this box named in the legend (several: on its first panel)
+    for c, p in enumerate(panels, 1):
+      n_along = bt.shape[0 if p == 'psi' else 1]
+      if n_along < 2:  # no profile along there (a line the other way)
+        continue
+      if p == 'psi':
+        x, V, where = bt.distance * 1e3, bt.along_psi, bt.rows
+        xs, E = bt.distance_edges * 1e3, bt.psi_edges
+        sides, idx = ('inner', 'outer'), 'i'
+      else:
+        x, V, where = bt.length, bt.along_theta, bt.cols
+        xs, E = bt.length_edges, bt.theta_edges
+        sides, idx = ('lower', 'upper'), 'j'
+      custom = [list(w) for w in where]
+      hover = (f'{who}block %{{customdata[0]}}, {idx} = %{{customdata[1]}}: '
+               f'%{{y:.4g}} {plain_unit}<extra></extra>')
+      if static is not None:
+        ts, tu = time_unit(np.array(static.t))
+        for k_, t in zip(static.frames, static.t):
+          if k_ not in at:
+            continue
+          fig.add_trace(go.Scatter(
+              x=x,
+              y=V[at[k_]] * scale,
+              mode='lines',
+              line=dict(color=time_colour(static, t), width=1.5),
+              name=f'frame {k_}',
+              showlegend=False,
+              customdata=custom,
+              meta=dict(pgkyl=cmd.replace('{frame}', str(k_)),
+                        curve=curve_tag(run, s)),
+              hovertemplate=f'frame {k_} ({t * ts:.4g} {tu}), ' + hover),
+                        row=row,
+                        col=c)
+      else:
         fig.add_trace(go.Scatter(
             x=x,
-            y=V[at[k_]] * scale,
+            y=V[0] * scale,
             mode='lines',
-            line=dict(color=time_colour(static, t), width=1.5),
-            name=f'frame {k_}',
+            line=dict(color=col, width=1.5, dash='dot'),
+            opacity=0.6,
+            name='first frame',
             showlegend=False,
             customdata=custom,
-            meta=dict(pgkyl=cmd.replace('{frame}', str(k_)),
+            meta=dict(pgkyl=cmd.replace('{frame}', str(int(bt.frames[0]))),
                       curve=curve_tag(run, s)),
-            hovertemplate=f'frame {k_} ({t * ts:.4g} {tu}), ' + hover),
-                      row=1,
+            hovertemplate=f'frame {int(bt.frames[0])}, ' + hover),
+                      row=row,
                       col=c)
-    else:
-      fig.add_trace(go.Scatter(
-          x=x,
-          y=V[0] * scale,
-          mode='lines',
-          line=dict(color=col, width=1.5, dash='dot'),
-          opacity=0.6,
-          name='first frame',
-          showlegend=False,
-          customdata=custom,
-          meta=dict(pgkyl=cmd.replace('{frame}', str(int(bt.frames[0]))),
-                    curve=curve_tag(run, s)),
-          hovertemplate=f'frame {int(bt.frames[0])}, ' + hover),
-                    row=1,
-                    col=c)
-      fig.add_trace(go.Scatter(
-          x=gv.edge_segments(xs),
-          y=gv.edge_segments(E[at[k]]) *
-          scale if k in at else np.full(3 * len(x), np.nan),
-          mode='lines',
-          line=dict(color=col, width=1.6),
-          name=f'{label}: cell edges',
-          showlegend=False,
-          customdata=[[*w, side] for w in where for side in (*sides, '')],
-          meta=dict(live=f'box|{p}|edges',
-                    scale=scale,
-                    pgkyl=cmd,
-                    curve=curve_tag(run, s)),
-          hovertemplate=
-          (f'block %{{customdata[0]}}, {idx} = %{{customdata[1]}}, '
-           f'its %{{customdata[2]}} edge: %{{y:.4g}} {plain_unit}<extra></extra>'
-           )),
-                    row=1,
-                    col=c)
-      fig.add_trace(go.Scatter(x=x,
-                               y=V[at[k]] *
-                               scale if k in at else np.full(len(x), np.nan),
-                               mode='markers',
-                               marker=dict(size=5, color=col),
-                               name=label,
-                               showlegend=c == 1,
-                               customdata=custom,
-                               meta=dict(live=f'box|{p}',
-                                         scale=scale,
-                                         pgkyl=cmd,
-                                         curve=curve_tag(run, s)),
-                               hovertemplate=hover),
-                    row=1,
-                    col=c)
-    if p == 'psi' and len(x) and x.min() < 0 < x.max():
-      fig.add_vline(x=0.0,
-                    line=dict(color=pal.muted, width=1, dash='dash'),
-                    row=1,
-                    col=c)
-    for xe, _ in _block_edges(xs, where):
-      if p == 'theta' or abs(
-          xe
-      ) > 1e-9:  # (along psi, the separatrix is the face between the bands)
-        fig.add_vline(x=xe,
-                      line=dict(color=pal.muted, width=1, dash='dot'),
-                      row=1,
+        fig.add_trace(go.Scatter(
+            x=gv.edge_segments(xs),
+            y=gv.edge_segments(E[at[k]]) *
+            scale if k in at else np.full(3 * len(x), np.nan),
+            mode='lines',
+            line=dict(color=col, width=1.6),
+            name=f'{who}{label}: cell edges',
+            showlegend=False,
+            customdata=[[*w, side] for w in where for side in (*sides, '')],
+            meta=dict(live=f'{tag}|{p}|edges',
+                      scale=scale,
+                      pgkyl=cmd,
+                      curve=curve_tag(run, s)),
+            hovertemplate=
+            (f'{who}block %{{customdata[0]}}, {idx} = %{{customdata[1]}}, '
+             f'its %{{customdata[2]}} edge: %{{y:.4g}} {plain_unit}<extra></extra>'
+             )),
+                      row=row,
                       col=c)
-    fig.update_xaxes(title_text=xlab, row=1, col=c)
-  fig.update_yaxes(title_text=tl.html(tl.unit(f'${sym}$', unit)), row=1, col=1)
+        now = V[at[k]] if k in at else np.full(len(x), np.nan)
+        fig.add_trace(go.Scatter(x=x,
+                                 y=now * scale,
+                                 mode='markers',
+                                 marker=dict(size=5, color=col),
+                                 name=named(n) if several else label,
+                                 showlegend=not shown,
+                                 customdata=custom,
+                                 meta=dict(live=f'{tag}|{p}',
+                                           scale=scale,
+                                           pgkyl=cmd,
+                                           curve=curve_tag(run, s)),
+                                 hovertemplate=hover),
+                      row=row,
+                      col=c)
+        shown = True
+      if p == 'psi' and len(x) and x.min() < 0 < x.max() and (row,
+                                                              c) not in seps:
+        seps.add((row, c))
+        fig.add_vline(x=0.0,
+                      line=dict(color=pal.muted, width=1, dash='dash'),
+                      row=row,
+                      col=c)
+      for xe, _ in _block_edges(xs, where):
+        if p == 'theta' or abs(
+            xe
+        ) > 1e-9:  # (along psi, the separatrix is the face between the bands)
+          faces = True
+          fig.add_vline(x=xe,
+                        line=dict(color=col if several else pal.muted,
+                                  width=1,
+                                  dash='dot'),
+                        row=row,
+                        col=c)
+  (b0, j0) = bts[0].cols[0]
+  xlab = {
+      'psi':
+      f'distance from the separatrix along {"each" if several else "the"} box (mm)',
+      'theta':
+      'length along each box from its lower θ edge (m)' if several else
+      f'length along the box from block {b0}, j = {j0}\'s lower edge (m)'
+  }
+  for c, p in enumerate(panels, 1):
+    fig.update_xaxes(title_text=xlab[p], row=nrows, col=c)
+  for row in range(1, nrows + 1):
+    fig.update_yaxes(title_text=tl.html(tl.unit(f'${sym}$', unit)),
+                     row=row,
+                     col=1)
   if static is None:
+    key = pal.ink2 if several else species_colour(pal, s) if s else pal.ink2
     legend_key(fig,
                'each cell: its average (dot) and its edge values (line)',
-               line=dict(color=col, width=1.6),
+               line=dict(color=key, width=1.6),
                curve=curve_tag(run, s))
     legend_key(fig,
-               f'first frame computed ({int(bt.frames[0])}): averages',
+               f'first frame computed ({int(bts[0].frames[0])}): averages',
                line=dict(color=pal.ink2, width=1.5, dash='dot'),
                curve=curve_tag(run, s))
   elif static.rows:
     time_colourbar(fig, static)
-  if 'psi' in panels and bt.distance.min() < 0 < bt.distance.max():
+  if seps:
     legend_key(fig,
                'separatrix',
                line=dict(color=pal.muted, width=1, dash='dash'))
-  if any(_block_edges(bt.length_edges, bt.cols)) or any(
-      abs(xe) > 1e-9
-      for xe, _ in _block_edges(bt.distance_edges * 1e3, bt.rows)):
+  if faces:
     legend_key(fig,
                'block face',
                line=dict(color=pal.muted, width=1, dash='dot'))
   return _layout(fig,
-                 380,
+                 380 if nrows == 1 else 300 * nrows + 80,
                  pal,
                  hovermode='closest' if static is not None else 'x unified')
 
 
-def box_note(run, bt):
-  """The box (a gkview.BoxTraces) and how its profiles are made (markdown, above its chart)."""
-  nr, nt = bt.shape
-  pick = bt.pick
-  what = (
-      f'the whole {"ψ" if pick.line == "psi" else "θ"} line through block {pick.corner[0]}'
-      if pick.line else f'{gv.box_pick_text(pick)}')
-  bands = []
-  for b, i in bt.rows:
-    if not bands or bands[-1][0] != b:
-      bands.append([b, i, i])
-    bands[-1][2] = i
-  cols = []
-  for b, j in bt.cols:
-    if not cols or cols[-1][0] != b:
-      cols.append([b, j, j])
-    cols[-1][2] = j
+def box_note(run, bts, pal=LOOKS['dark']):
+  """The boxes (gkview.BoxTraces: one, or several compared, each its letter in its colour) and how their profiles are
+    made (markdown, above their chart)."""
+  bts = list(bts)
   span = lambda a, z: f'{a}' if a == z else f'{a}–{z}'  # noqa: E731
-  return (
-      f'**Box:** {what}: {nr} × {nt} cells; rows (ψ, the files\' i): ' +
-      ', '.join(f'block {b} {span(a, z)}' for b, a, z in bands) +
-      '; θ cells (j): ' + ', '.join(f'block {b} {span(a, z)}'
-                                    for b, a, z in cols) +
-      '. Its profiles are postgkyl\'s (gk_box_profiles; click a curve for the command): along ψ each row is the '
+  lines = []
+  for n, bt in enumerate(bts):
+    nr, nt = bt.shape
+    pick = bt.pick
+    what = (
+        f'{gv.box_pick_text(pick)}, the whole {"ψ" if pick.line == "psi" else "θ"} line through block '
+        f'{pick.corner[0]}' if pick.line else f'{gv.box_pick_text(pick)}')
+    bands = []
+    for b, i in bt.rows:
+      if not bands or bands[-1][0] != b:
+        bands.append([b, i, i])
+      bands[-1][2] = i
+    cols = []
+    for b, j in bt.cols:
+      if not cols or cols[-1][0] != b:
+        cols.append([b, j, j])
+      cols[-1][2] = j
+    head = (
+        f'<span style="color: {pick_colour(pal, n)}">■</span> **Box {pick_letter(n)}:**'
+        if len(bts) > 1 else '**Box:**')
+    lines.append(
+        f'{head} {what}: {nr} × {nt} cells; rows (ψ, the files\' i): ' +
+        ', '.join(f'block {b} {span(a, z)}' for b, a, z in bands) +
+        '; θ cells (j): ' + ', '.join(f'block {b} {span(a, z)}'
+                                      for b, a, z in cols) + '.')
+  whose = ' Their' if len(bts) > 1 else ' Its'
+  return '<br>'.join(lines) + whose + (
+      ' profiles are postgkyl\'s (gk_box_profiles; click a curve for the command): along ψ each row is the '
       'volume mean (∫J dx) of its θ cells, along θ each θ cell the volume mean of its rows; a line one cell wide '
       'shows its cells\' own averages. Beside each average (a dot), its edge values (a line from one edge to the '
-      'other): the same means of the cells\' face means, so a jump between two cells shows as a break. Values whatever the sidebar\'s mode, at the movie\'s frames; n and φ are the '
-      'cell averages the movie shows, T, u<sub>∥</sub> and the Mach number postgkyl\'s (of its DG quantity: close '
-      'to the movie\'s ratios of cell-averaged moments). The overlay run is not drawn here. Alt-drag on the movie: '
-      'another box; Alt-click: a cell\'s ψ line, Alt-Shift-click its θ line; Esc or an Alt-click on the '
-      'background: no box.')
+      'other): the same means of the cells\' face means, so a jump between two cells shows as a break. Values '
+      'whatever the sidebar\'s mode, at the movie\'s frames; n and φ are the cell averages the movie shows, T, '
+      'u<sub>∥</sub> and the Mach number postgkyl\'s (of its DG quantity: close to the movie\'s ratios of '
+      'cell-averaged moments). The overlay run is not drawn here. Alt-drag on the movie: another box; Alt-click: a '
+      'cell\'s ψ line, Alt-Shift-click its θ line; with Ctrl (⌘) held as well, the box is added to the ones shown '
+      '(or taken away if it is one); Esc or an Alt-click on the background: no box.'
+  )
 
 
 # --------------------------------------------------------------------------------------------------- exports

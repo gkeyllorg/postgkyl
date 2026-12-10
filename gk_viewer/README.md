@@ -76,11 +76,12 @@ OPEN=0 ./view.sh                                          # print the URL only
 ```
 Keys (`viewer_state.KEYS`): `shot`, `sim`, `run`, `frame` (negative: from the last), `qty`, `mode`
 (value / change / step), `log`, `zoom`, `x`, `dark` (left out: light), `theme` (left out: the shown simulation's
-device's), `tab`, `frames` (the movie's frames, `pgkyl load --frame`
-syntax), `probe` (block,i,j), `blocks` (the blocks drawn: `1-3,10`), `cmp` (a run drawn over this one: `<simulation>/<run>` or a
-directory), `path` (a run directory to open), `background`, `opacity` (the device picture), `mirror` (a half domain
-shown whole), `quantity`, `grid`, `separatrix`, `wall`, `outlines` (what the poloidal plane draws), `electrons`, `ions`,
-`simulation`, `experiment` (the curves on the line charts). A view opens from
+device's), `tab`, `frames` (the movie's frames, `pgkyl load --frame` syntax), `probe` (block,i,j; several
+compared: `;` between), `box` (a box of cells, below; several: `;` between), `blocks` (the blocks drawn: `1-3,10`),
+`cmp` (a run drawn over this one: `<simulation>/<run>` or a directory), `path` (a run directory to open),
+`background`, `opacity` (the device picture), `mirror` (a half domain shown whole), `quantity`, `grid`, `separatrix`,
+`wall`, `outlines` (what the poloidal plane draws), `electrons`, `ions`, `simulation`, `experiment` (the curves on the
+line charts). A view opens from
 the defaults, then a saved view, then the command line, then the page's address, each overriding the one before; the
 page writes the current view into its address, so a reload or a bookmark comes back to it (the address carries the
 access token too: do not share it while the server runs). A
@@ -793,6 +794,33 @@ dashed, the first frame's averages dotted; static mode colours the frames' avera
 u_par by DG weak division, not the movie's ratio of cell averages: they differ by up to a few percent (n and phi are
 the movie's to 1e-16). One cell is no profile: click it for its time traces.
 
+### Comparing cells and boxes (2026-12-09)
+Hold **Ctrl** (**⌘** on a Mac) to compare. On the movie (poloidal plane, strips, space-time strip) a Ctrl-click adds
+a probe cell, or takes it away if it is probed; a click without Ctrl probes that cell alone. Ctrl with a box gesture
+(Ctrl+Alt-drag, Ctrl+Alt-click, Ctrl+Alt+Shift-click) adds a box, or takes away the same box; a Ctrl+Alt-click on the
+background leaves the boxes as they are, and Esc clears both cells and boxes. In the sidebar, or as launch keys, list
+them with `;` between: `--probe '10,111,7; 10,114,9'`, `--box '10,:,7; 10,114,:'` (each once, in the order given).
+At most 7 of each (`viewer_plots.MAX_PICKS`, one colour each from the categorical palette); one more drops the
+earliest, and a launch key naming more keeps the first 7 with a note.
+
+With two or more, each pick has a letter (A, B, ...) and a colour, the same on the movie (the outline of each probed
+cell and the shading of each box, lettered) as on the Probe tab. *Probe*: each cell's time traces in its colour,
+over one another on each panel, the ions dashed and the electrons solid (a key in the legend), each region's volume
+mean dotted once; the legend names each cell `A (b,i,j)`; the note above lists them with their coordinates. *Box*:
+the boxes' profiles over one another, along psi each against the distance from the separatrix along that box (its
+own crossing), along theta each from its own lower edge; a box only adds the panels it has (a psi line adds none along
+theta); block faces dotted in the box's colour. Static mode with several boxes: a row of panels for each box, the
+x axes shared. One pick looks as before (species colours, no letters). Each curve still gives its pgkyl command on a
+click. Mapping each box's psi axis to the outboard midplane is a later step (it needs a postgkyl command first).
+
+Checked (`check_viewer.py --parts compare`, run E, 6 of 6): launch keys `--probe 'A; B; A'` and `--box 'A; B; A'`
+give each once in order, the view and the movie keep them, every tab builds; the probe chart names each cell in its
+colour with the ions dashed, the box chart each box, whose profiles follow the movie under its own key; the box
+gestures replace, add, take away, leave and clear as above; 8 cells launched keep 7, with a note. With `--browser`,
+real mouse events on the poloidal plane (zoomed onto each cell first, 4 of its widths across): click, Ctrl-click,
+Ctrl-click again, click, Alt-click, Ctrl+Alt+Shift-click and Esc each leave the address naming the cells and boxes
+wanted, with the boxes' cells shaded.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -828,8 +856,8 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   movie frames (the frames the movie and the exported movie play: blank = all frames, `12`, `3,7,12`, `0:20` =
   frames 0 to 19, `20:`, `::5` = every 5th, `-10:` = the last 10; the ⓘ beside the field says on hover what the
   entry selects in words, e.g. "The movie plays 5 of 9 frames: 0, 2, … 8 (every 2nd)", and how to write one; an entry
-  that selects nothing says why under the field), probe cell (block,i,j, or a click on the movie), **cell box** (the
-  Probe tab's profiles across a box of cells, below), quantity, value / change since the first frame / change since the previous
+  that selects nothing says why under the field), probe cells (block,i,j, or a click on the movie; several: `;`
+  between, or Ctrl-click / ⌘-click), **cell boxes** (the Probe tab's profiles across boxes of cells, below), quantity, value / change since the first frame / change since the previous
   frame (the last shows fronts moving), log scale, poloidal view (whole domain, whole machine, lower/upper divertor,
   outboard/inboard midplane), **drawn on the poloidal plane** (one dropdown since 2026-11-19, below: the plotted
   quantity, the grid, the separatrix, the wall, the block boundaries, the device background, the full domain of a
@@ -849,7 +877,8 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   indices, 0.1-0.6 MB for these runs) and drawn on canvases at 2-60 frames/s, with no kernel round trips and so no
   fading. One colour scale over the frames it plays. Space: play / pause; arrows: step; loop; "interpolate" blends
   neighbouring frames for display only (labelled on the page). A click on a cell probes it (outlined in every
-  panel); a click on the space-time strip probes that cell and moves to that time. A box dragged on the poloidal plane
+  panel), a Ctrl-click (⌘-click) adds one to compare (Comparing cells and boxes, above); a click on the space-time
+  strip probes that cell and moves to that time. A box dragged on the poloidal plane
   zooms into it (Zooming the poloidal plane, above). The open tab's charts follow it
   as it plays (below); the notebook (tiles, slider, every tab redrawn) follows when playback pauses or on a scrub,
   step or click.
@@ -864,7 +893,8 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
     core / SOL / PF; then **what sets the time step** (the step taken, its CFL and ω_H limits and each term's, the
     terms' shares where the CFL rate peaks; below).
   - *Probe*: every quantity at the probed cell over time (both species), with its region's volume mean dotted; q_perp
-    dashed on the q_par panel.
+    dashed on the q_par panel. Several cells: each in its colour, over one another (above). Then the boxes'
+    profiles.
   - *Balance & power*: first, **conservation**: each budget's imbalance over each interval between output frames
     (what the sources put in, less what the boundaries took out, less what the content gained, as a share of the
     largest of the three; log axis), each species' particles and the energy, over the whole run, with the typical
