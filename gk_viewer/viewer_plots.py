@@ -25,6 +25,7 @@ import json
 import mimetypes
 import os
 import re
+import threading
 import zipfile
 from dataclasses import dataclass
 
@@ -790,6 +791,8 @@ def page_css(theme=DEFAULT_THEME):
 .gkv-cluster-name {{ font-family: {t['head']}; font-size: 1.35rem; font-weight: 700; line-height: 1; white-space: nowrap;
   padding: 0.35rem 0.65rem; border: 2px solid currentColor; border-radius: 0.45rem; }}
 .gkv-cluster-host {{ font-size: 0.75rem; opacity: 0.7; white-space: nowrap; }}
+[role=tablist][role=tablist] {{ flex-wrap: wrap; max-height: none; }}
+[role=tablist] > [role=tab][role=tab] {{ padding-inline: 0.5rem; }}
 """
 
 
@@ -1433,6 +1436,32 @@ def arrow_anchors(run, shown, box, step):
   return pts[keep], owner[keep]
 
 
+def hatch_note(qty):
+  """What the hatched cells of a quantity's map are (gkview.unusable, and the cells with n <= 0 of any species)."""
+  base = qty.partition('_')[0]
+  return 'hatched: ' + ('n or T ≤ 0' if base in ('T', 'Tpar', 'Tperp',
+                                                 'mach') else 'n ≤ 0')
+
+
+def _hatch(ax, polys, pal, lw):
+  """Hatches the cells polys (n x points x 2, in ax's data): dark lines on wider light ones, so that they show on
+    every colour."""
+  for color, width in ((pal.surf, 2.0), (pal.ink, 0.7)):
+    c = PolyCollection(polys, facecolors='none', linewidths=0, hatch='/////')
+    c.set_hatchcolor(color)
+    c.set_hatch_linewidth(lw(width))
+    ax.add_collection(c, autolim=False)
+
+
+def spread_out(pts, gap):
+  """The indices of points (n x 2) kept so that no two are within gap of each other: the first of each crowd."""
+  keep = []
+  for i, p in enumerate(pts):
+    if all(np.hypot(*(p - pts[k])) >= gap for k in keep):
+      keep.append(i)
+  return keep
+
+
 def _halo(pal, lw):
   """A stroke of the surface colour round a mark or a text (lw: the line widths' scale), so it reads on light and dark
     cells and over the wall."""
@@ -1621,10 +1650,11 @@ def map_figure(run,
                layers=Layers(),
                drifts=None,
                box=None):
-  """Poloidal plane (true R-Z, wall, separatrix) + every cell unrolled; x = cells with n <= 0 (any species).
+  """Poloidal plane (true R-Z, wall, separatrix) + every cell unrolled; hatched = cells with n <= 0 (any species), or
+    where the quantity has no usable value (gkview.unusable); on the plane an x marks each crowd of them.
     scale: a fixed_scale() dict (one colour scale over a movie's frames), else colour_norm's. blocks: draw only these
     (None: all; the colour scale and the 'whole domain' view are theirs). vals: block -> values to draw instead of the
-    quantity (with scale; no n <= 0 marks), e.g. the diffusivity. slide: laid out for a slide (SLIDE_SIZES): 'full',
+    quantity (with scale; nothing hatched), e.g. the diffusivity. slide: laid out for a slide (SLIDE_SIZES): 'full',
     the whole figure; 'half', the poloidal plane alone (the strips need the width); None: the page's.
     background: device_background(), drawn behind the cells on the poloidal plane (None: none). mirror: a half
     domain drawn whole on the poloidal plane, its mirror image across Z = 0 too (z_signs; the strips stay one half).
@@ -1662,9 +1692,13 @@ def map_figure(run,
   nstrip = max(len(strips), 1)
   bad = {b: np.zeros(vals[b].shape, bool) for b in shown}
   if fr is not None and qty is not None:
+    cmap = (matplotlib.colormaps[cmap]
+            if isinstance(cmap, str) else cmap).copy()
+    cmap.set_bad(pal.grid)
     for b in shown:
-      for s in run.species:
-        bad[b] |= fr[b][f'n_{s}'] <= 0
+      none = gv.unusable(qty, fr[b][qty])
+      vals[b] = np.where(none, np.nan, vals[b])
+      bad[b] = none | np.any([fr[b][f'n_{s}'] <= 0 for s in run.species], 0)
   if slide is None:
     width, height = 15.5, {1: 5.2, 2: 6.4}.get(nstrip, 6.4 + 1.7 * (nstrip - 2))
   elif slide == 'full':
@@ -1751,11 +1785,11 @@ def map_figure(run,
         cb.formatter = matplotlib.ticker.FuncFormatter(fmt)
         cb.update_ticks()
       marked = any(bad[b].any()
-                   for b in shown)  # x marks on the plane or the strips
+                   for b in shown)  # hatched on the plane or the strips
       # no longer than the bar (along a half slide's upright bar a long label ran off the figure)
       bar = cax.get_position()
       cb.set_label(fit_text(
-          [cblabel + ('   (x: n ≤ 0)' if marked else '')],
+          [cblabel + (f'   ({hatch_note(qty)})' if marked else '')],
           (bar.height * height if slide == 'half' else bar.width * width) * 72,
           plt.rcParams['font.size']),
                    color=pal.ink2)
@@ -1813,6 +1847,8 @@ def map_figure(run,
                            norm=norm,
                            edgecolors='none',
                            antialiaseds=False))
+        if bad[b].any():
+          _hatch(ax, poly[bad[b]], pal, lw)
       if layers.grid:  # every cell edge, under the outlines
         ax.add_collection(
             LineCollection([*rows, *cols],
@@ -1840,7 +1876,11 @@ def map_figure(run,
         gv.cell_centres(run.nodes[b])[i, j] * [1, sz] for b in shown
         for i, j in np.argwhere(bad[b]) for sz in z_signs(run, mirror)
     ]) if layers.quantity else np.zeros((0, 2))
-    if len(pts):
+    if len(
+        pts
+    ):  # an x marks each crowd of hatched cells (they can be too small to see)
+      px = ax.transData.transform(pts) * 72 / fig.dpi  # points
+      pts = pts[spread_out(px, lw(9))]
       ax.scatter(pts[:, 0],
                  pts[:, 1],
                  marker='x',
@@ -1904,16 +1944,11 @@ def map_figure(run,
                        edgecolors=pal.surf,
                        linewidth=lw(0.3) if nr <= 8 else 0.0,
                        **kw)
-        yc = y0 + h * (np.arange(nr) + 0.5) / nr
-        p = [(x0 + j + 0.5, yc[i]) for i, j in np.argwhere(bad[b])]
-        if p:
-          axk.scatter(*np.array(p).T,
-                      marker='x',
-                      s=lw(1)**2 * 18,
-                      lw=lw(0.9),
-                      color=pal.ink,
-                      zorder=5,
-                      path_effects=halo)
+        if bad[b].any():
+          i, j = np.nonzero(bad[b])
+          x, y = x0 + j, y0 + h * i / nr
+          corners = [[x, y], [x + 1, y], [x + 1, y + h / nr], [x, y + h / nr]]
+          _hatch(axk, np.moveaxis(np.array(corners), 2, 0), pal, lw)
       if st.sep is not None:
         axk.axhline(st.sep, color=pal.ink, lw=lw(0.9), ls=(0, (4, 2)))
       per_pt = st.width / (axk.get_position().width * width * 72
@@ -2034,6 +2069,9 @@ COLUMN_TITLE = 'column title'  # the name of a title that heads a column (the pr
 LEGEND_GAP = 28  # px from the legend's lowest row to the plots' top: clear of the subplot titles (13 px, 1.3 lines)
 END_LABEL_COLUMN = 310  # px of plot per column of the time traces on a ~760 px wide chart (sizes the end labels' room)
 _FT = {}
+# each open page runs the notebook in a thread of its own, and a font is not safe to use in two at once (2026-12-10:
+# a page loaded while another still drew crashed the server)
+_FT_LOCK = threading.Lock()
 
 
 def _face(family):
@@ -2050,14 +2088,15 @@ def text_px(s, size=12, font='Arial'):
   """Width (px) of s as the page draws it (css_font): in the font (render_font: its stand-in where it is not
     installed), each run of characters it lacks in SYMBOLS; HTML tags dropped."""
   from matplotlib.ft2font import LoadFlags
-  main, chars = _face(render_font(font))
   width = 0.0
-  for lacks, run in itertools.groupby(re.sub(r'<[^>]+>', '', s),
-                                      key=lambda c: ord(c) not in chars):
-    f = _face(SYMBOLS)[0] if lacks else main
-    f.set_size(size, 72)
-    f.set_text(''.join(run), 0.0, flags=LoadFlags.NO_HINTING)
-    width += f.get_width_height()[0] / 64.0
+  with _FT_LOCK:
+    main, chars = _face(render_font(font))
+    for lacks, run in itertools.groupby(re.sub(r'<[^>]+>', '', s),
+                                        key=lambda c: ord(c) not in chars):
+      f = _face(SYMBOLS)[0] if lacks else main
+      f.set_size(size, 72)
+      f.set_text(''.join(run), 0.0, flags=LoadFlags.NO_HINTING)
+      width += f.get_width_height()[0] / 64.0
   return width
 
 
@@ -4131,7 +4170,7 @@ def timetraces_figure(run,
                      'particles (relative to the first sample)',
                      'field energy (sum over blocks)',
                      'density change by region (volume mean)',
-                     'temperature change by region (volume mean)'
+                     'temperature change by region (particle mean)'
                  ])
   td, vd = envelope(*dt)
   fig.add_trace(go.Scatter(x=td * ts,
@@ -4280,7 +4319,7 @@ def timetraces_figure(run,
       if not len(gv.region_cells(run, sel)):
         continue
       m = gv.region_mean(run, summ, f'{base}_{s0}',
-                         sel)  # Jacobian-weighted over the region's cells
+                         sel)  # over the region's volume, or its particles
       if np.isfinite(m).any():
         y = (m / m[0] - 1) * 100
         name = f'blocks {block_list(chosen)}' if reg == 'chosen' else REGION_NAME[
@@ -5263,8 +5302,7 @@ def probe_figure(run, summ, cs, t_now, pal=LOOKS['dark'], cmp=None):
               showlegend=False,
               meta=dict(pgkyl=pc.NONE['region'], curve=curve_tag(run, s)),
               hovertemplate=
-              f'{REGION_NAME[reg]} volume mean: %{{y:.4g}} {unit}<extra></extra>'
-          ),
+              f'{REGION_NAME[reg]} mean: %{{y:.4g}} {unit}<extra></extra>'),
                         row=r,
                         col=cc)
         if cb >= 0 and key in qb:
@@ -5782,6 +5820,45 @@ def _far_out_kept(ext, upper):
   return float(ext[keep].max() if upper else ext[keep].min())
 
 
+def _is_measured(tr):
+  return 'experiment' in (_tag(tr) or ())
+
+
+def _measured_span(lo, hi, points):
+  """[lo, hi], the span of an axis's curves, widened to the measured points (value, error bar). Not to a point whose
+    bar is longer than that span: it could be anywhere on the axis, and would stretch it for nothing."""
+  kept = [
+      v for v, bar in points
+      if np.isfinite(v) and not bar > hi - lo  # (no bar, nan: kept)
+  ]
+  return min([lo, *kept]), max([hi, *kept])
+
+
+def mark_off_scale(fig, key):
+  """A small arrowhead at the edge of the y axis key's panel over (under) each measured point outside the axis's
+    range, its value on hover (modifies fig): it goes with its curve."""
+  lo, hi = fig.layout[key].range
+  for tr in fig.data:
+    if not (_axis_key(tr.yaxis or 'y') == key and _is_measured(tr)
+            and tr.mode == 'markers'):
+      continue
+    for i, (x, v) in enumerate(zip(tr.x, tr.y)):
+      if not np.isfinite(v) or lo <= v <= hi:
+        continue
+      up = v > hi
+      note = tr.customdata[i][1] if tr.customdata is not None else ''
+      fig.add_annotation(x=x,
+                         y=1 if up else 0,
+                         xref=tr.xaxis or 'x',
+                         yref=f'{tr.yaxis or "y"} domain',
+                         yanchor='top' if up else 'bottom',
+                         text='▲' if up else '▼',
+                         hovertext=f'{tr.name}: {v:.3g} {note} (off this axis)',
+                         showarrow=False,
+                         name=curve_label(_tag(tr)),
+                         font=dict(color=tr.marker.color, size=9))
+
+
 def live_spec(fig, summ, frames=None, shown=None):
   """What a LivePlot (movie_widget.py) changes per frame while the movie plays, read from the figure's tags:
     traces with meta {'live': a per-frame summary key, 'scale'} (their y at every frame), shapes named 'cursor-x' /
@@ -5789,7 +5866,8 @@ def live_spec(fig, summ, frames=None, shown=None):
     at op, transparent where undefined). So that the axes hold still while the curves and lines move (modifies fig):
     each axis a live trace is on gets a fixed range spanning it over frames (the movie's; default every frame),
     leaving out frames that stand far out (_far_out_kept), the frame shown (paused there, all of it is seen) and the
-    axis's other curves (the first frame dotted); over[j]: frame j runs past such an axis. Each axis a live shape moves along, where some frame's position lies
+    axis's other curves (the first frame dotted; the measured points, but a too uncertain one is marked at the
+    axis's end: _measured_span, mark_off_scale); over[j]: frame j runs past such an axis. Each axis a live shape moves along, where some frame's position lies
     outside the curves (plotly's autorange counts shapes, so that frame's figure would have other axes), gets one
     spanning the curves and every position."""
   import base64
@@ -5800,7 +5878,7 @@ def live_spec(fig, summ, frames=None, shown=None):
       for f in (frames if frames is not None else allf) if int(f) in allf
   ] or list(range(len(allf)))
   tscale = (fig.layout.meta or {}).get('tscale', 1.0)
-  traces, shapes, live, other = [], [], {}, {}
+  traces, shapes, live, other, measured = [], [], {}, {}, {}
   for i, tr in enumerate(fig.data):
     m = tr.meta if isinstance(tr.meta, dict) else None
     if m and m.get(
@@ -5819,7 +5897,14 @@ def live_spec(fig, summ, frames=None, shown=None):
     if tr.type == 'scatter' and key in live and tr.y is not None and i not in [
         t['index'] for t in traces
     ]:
-      other.setdefault(key, []).append(np.asarray(tr.y, dtype=float).ravel())
+      y = np.asarray(tr.y, dtype=float).ravel()
+      if _is_measured(tr):
+        bar = tr.error_y.array
+        measured.setdefault(key, []).extend(
+            zip(y,
+                np.zeros(len(y)) if bar is None else np.asarray(bar, float)))
+      else:
+        other.setdefault(key, []).append(y)
   over = np.zeros(len(allf), dtype=bool)
   for key, Ys in live.items():
     ax = fig.layout[key]
@@ -5844,11 +5929,15 @@ def live_spec(fig, summ, frames=None, shown=None):
       o = o[np.isfinite(o)]
     if len(o):
       lo, hi = min(lo, float(o.min())), max(hi, float(o.max()))
+    if not log:  # (a log axis's measured points stay the chart's own to place)
+      lo, hi = _measured_span(lo, hi, measured.get(key, ()))
     if tozero and not log:
       lo, hi = min(lo, 0.0), max(hi, 0.0)
     pad = 0.05 * (hi - lo) if hi > lo else max(abs(hi) * 0.05, 1e-30)
     rng = [lo if (tozero and lo == 0) else lo - pad, hi + pad]
     fig.layout[key].update(range=rng, autorange=False)
+    if key in measured:
+      mark_off_scale(fig, key)
     with np.errstate(invalid='ignore'):
       over |= ((A < rng[0]) | (A > rng[1])).any(axis=1)
   moves = {}

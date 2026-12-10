@@ -5,13 +5,14 @@
   names an option and the field it sets; the field's comment in its struct definition says what it is (comment lines
   between members, at the members' indent, head a section); the defaults come from the struct's designated
   initializer (`return (struct x) { .field = value, ... }`) where the driver has one. The source is found next to the
-  binary the run's command names (<binary>.c, or the binary's name without a trailing _<date> suffix), with the
-  headers it includes from there. It is the source as it is now: when it is newer than the binary, its defaults
+  binary the run's command names (<binary>.c, or the binary's name without a trailing _<date> suffix) or in the
+  package it is installed in (SOURCE_PLACES), with the headers it includes from there. It is the source as it is now: when it is newer than the binary, its defaults
   and descriptions may not be the ones the run was built with (said on the page);
 - the jobs of the run (restarts.log: one line per job, its kind, restart frame, binary and the options it set);
 - what the driver reported while it set the run up: its first job log, every line once (each rank prints them), from
   the launch to 'Gyrokinetic simulation initialized'.
 """
+import glob
 import os
 import re
 import time
@@ -45,17 +46,28 @@ def driver_binary(run):
   return None
 
 
+# where a driver's source lies relative to its binary's directory (globs, the nearest first): beside it, or in the
+# source (or build) directory of the package it is installed in, <package>/install/bin/<binary>
+SOURCE_PLACES = ('.', '../src', '../src/*', '../../src', '../../src/*',
+                 '../../build/*')
+
+
 def driver_sources(binary):
-  """The driver's source files next to its binary: <binary>.c, or without a trailing _<date>[letter] suffix, and the
-    headers it includes with quotes from the same directory. [] when none is found."""
+  """The driver's source files: <binary>.c, or without a trailing _<date>[letter] suffix, in the nearest of
+    SOURCE_PLACES that holds it, and the headers it includes with quotes from the same directory. [] when none is
+    found."""
   if not binary:
     return []
-  d, name = os.path.split(binary)
-  for stem in (name, re.sub(r'_\d{8}[a-z]?$', '',
-                            name), re.sub(r'_[^_]+$', '', name)):
-    c = os.path.join(d, stem + '.c')
+  home, name = os.path.split(binary)
+  stems = (name, re.sub(r'_\d{8}[a-z]?$', '',
+                        name), re.sub(r'_[^_]+$', '', name))
+  for c in (os.path.normpath(p) for place in SOURCE_PLACES for stem in stems
+            for p in sorted(
+                glob.glob(
+                    os.path.join(glob.escape(home), place,
+                                 glob.escape(stem) + '.c')))):
     if os.path.isfile(c):
-      out = [c]
+      d, out = os.path.dirname(c), [c]
       for inc in re.findall(r'#include\s+"([^"]+)"',
                             open(c, errors='replace').read()):
         h = os.path.join(d, inc)

@@ -3173,11 +3173,30 @@ def region_cells(run, region):
   return np.concatenate(idx) if idx else np.zeros(0, int)
 
 
+def per_particle(qty):
+  """The species a per-particle quantity (a temperature, a flow: a moment over the density) is of, else None."""
+  base, _, s = qty.partition('_')
+  return s if base in ('T', 'Tpar', 'Tperp', 'upar') else None
+
+
+def unusable(qty, v):
+  """Where a quantity has no usable value in cells holding v: no value at all (a per-particle quantity where n <= 0),
+  or a temperature that is not positive (more parallel flow energy than energy)."""
+  hot = qty.startswith(('T_', 'Tpar_', 'Tperp_'))
+  with np.errstate(invalid='ignore'):
+    return ~np.isfinite(v) | (v <= 0 if hot else False)
+
+
 def region_mean(run, summ, qty, region):
-  """Volume-weighted mean of a quantity over a region at every frame (cells without a value left out)."""
+  """Volume-weighted mean of a quantity over a region at every frame (cells without a value left out). A temperature
+  or a flow is the mean over the region's particles, weighted by the density too: a cell about to run out of particles
+  has a value without bound, which no volume mean survives."""
   c = region_cells(run, region)
   F = summ[f'fld|{qty}'][:, c].astype(np.float64)
   W = np.broadcast_to(cell_volumes(run)[c], F.shape)
+  s = per_particle(qty)
+  if s is not None:  # its density is positive where it has a value (_block_fields)
+    W = W * summ[f'fld|n_{s}'][:, c]
   ok = np.isfinite(F)
   with np.errstate(invalid='ignore'):
     return np.where(ok, F * W, 0).sum(1) / np.where(ok, W, 0).sum(1)

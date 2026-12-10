@@ -115,7 +115,7 @@ def movie_look(pal):
               font=vp.css_font(vp.theme_fonts(pal.theme)[0]),
               lut_seq=_hexes(colormaps[vp.SEQ]),
               lut_div=_hexes(div),
-              nan=pal.surf,
+              nan=pal.grid,
               picks=[vp.pick_colour(pal, n) for n in range(vp.MAX_PICKS)])
 
 
@@ -160,8 +160,10 @@ def movie_data(run,
       'label'], sc['cmap'], sc['rel']
   with np.errstate(invalid='ignore'):
     tt = np.ma.filled(norm(np.ma.masked_invalid(V)), np.nan)
-  idx = np.where(np.isfinite(tt), np.clip(np.round(tt * 254), 0, 254),
-                 NAN).astype(np.uint8)
+  none = gv.unusable(qty, summ[f'fld|{qty}'][rows])
+  idx = np.where(
+      np.isfinite(tt) & ~none, np.clip(np.round(tt * 254), 0, 254),
+      NAN).astype(np.uint8)
   extend = sc['extend']
 
   # geometry: every cell's four corners (cell_offsets order), lines, views
@@ -263,8 +265,8 @@ def movie_data(run,
   ylab = (f'{sym} change (%)' if rel else
           (f'{sym}' + (' change' if mode != 'value' else '') + u))
 
-  # cells with n <= 0 (any species), per frame: x marks
-  bad = np.zeros((len(rows), summ[f'fld|{qty}'].shape[1]), bool)
+  # cells with n <= 0 (any species) or no usable value, per frame: hatched
+  bad = none.copy()
   for s in run.species:
     bad |= summ[f'fld|n_{s}'][rows] <= 0
   if sel:
@@ -320,6 +322,7 @@ def movie_data(run,
       strips=strips,
       rings=rings,
       bad=[np.nonzero(r)[0].tolist() for r in bad],
+      bad_note=vp.hatch_note(qty),
       prof=dict(sides=sides,
                 ylim=[plo - pad, phi + pad],
                 ylabel=ylab,
@@ -857,7 +860,7 @@ function render({ model, el }) {
       const off = document.createElement('canvas'); off.width = s.width; off.height = n;
       const o = off.getContext('2d'), im = o.createImageData(s.width, n), cols = r.strips[k];
       for (let f = 0; f < n; f++) for (let x = 0; x < s.width; x++) {
-        const c = cols[x], ci = c < 0 ? 255 : idx[f * nc + c], px = 4 * ((n - 1 - f) * s.width + x), v = lutRGB[ci];
+        const c = cols[x], px = 4 * ((n - 1 - f) * s.width + x), v = c < 0 ? rgb(L.surf) : lutRGB[idx[f * nc + c]];
         im.data[px] = v[0]; im.data[px + 1] = v[1]; im.data[px + 2] = v[2]; im.data[px + 3] = 255;
       }
       o.putImageData(im, 0, 0); return off;
@@ -886,6 +889,15 @@ function render({ model, el }) {
   function cross(x, X, Y) {
     x.lineWidth = 3; x.strokeStyle = L.surf; x.beginPath(); x.moveTo(X - 3, Y - 3); x.lineTo(X + 3, Y + 3);
     x.moveTo(X + 3, Y - 3); x.lineTo(X - 3, Y + 3); x.stroke(); x.lineWidth = 1.2; x.strokeStyle = L.ink; x.stroke();
+  }
+  // the hatch over cells with no usable value: dark lines on wider light ones, so that they show on every colour
+  // (a tile of it in device px, drawn at the canvas's scale)
+  function hatch(x) {
+    const N = 6, k = window.devicePixelRatio || 1, t = document.createElement('canvas'); t.width = t.height = N * k;
+    const c = t.getContext('2d'); c.scale(k, k); c.lineCap = 'square';
+    for (const [col, w] of [[L.surf, 2.2], [L.ink, 0.9]]) { c.strokeStyle = col; c.lineWidth = w; c.beginPath();
+      for (const d of [0, N, 2 * N]) { c.moveTo(d - N - 1, N + 1); c.lineTo(d + 1, -1); } c.stroke(); }
+    const p = x.createPattern(t, 'repeat'); p.setTransform(new DOMMatrix().scale(1 / k)); return p;
   }
 
   // the arrows' anchors (viewer_plots.arrow_anchors, the static figure's): a grid of points DR.bin px apart, centred
@@ -1012,8 +1024,12 @@ function render({ model, el }) {
       x.strokeStyle = l.kind === 'outline' ? L.muted : l.kind === 'sep' ? L.ink : L.ink2; x.stroke(l.p);
     }
     x.setLineDash([]); x.globalAlpha = 1;
-    if (cells) for (const c of D.bad[i0] || []) { cross(x, g.cen[2 * c], g.cen[2 * c + 1]);
-      if (D.mirror) cross(x, g.mcen[2 * c], g.mcen[2 * c + 1]); }
+    if (cells && (D.bad[i0] || []).length) {   // hatched; an x on each crowd of them (they can be too small to see)
+      x.fillStyle = hatch(x); for (const c of D.bad[i0]) { x.fill(g.paths[c]); if (D.mirror) x.fill(g.mpaths[c]); }
+      for (const m of D.mirror ? [g.cen, g.mcen] : [g.cen]) { const put = [];
+        for (const c of D.bad[i0]) { const X = m[2 * c], Y = m[2 * c + 1];
+          if (put.every(q => Math.hypot(q[0] - X, q[1] - Y) >= 9)) { put.push([X, Y]); cross(x, X, Y); } } }
+    }
     if (on.includes('grid') && D.grid_note)   // the grid's edges as chords: said on the plane (above the drifts')
       text(x, fitText(x, [D.grid_note, D.grid_note.split(':')[0]], g.pw - 8, 10), g.ml + 4,
            g.mt + g.ph - (DR ? 20 : 6), { size: 10 });
@@ -1110,10 +1126,10 @@ function render({ model, el }) {
         x.strokeRect(Math.min(X(xa), X(xb)), Y(q[0] + q[1]), Math.abs(X(xb) - X(xa)), Y(q[0]) - Y(q[0] + q[1])); }
       for (const [lab, v] of (s.ylabels || [['separatrix', 4], ['SOL', 6]]))
         text(x, lab, geo.ML - 8, Y(v), { align: 'right', base: 'middle' });
-      for (const c of D.bad[i0]) { const r = s.where[c]; if (r < 0) continue;
-        cross(x, X(R[4 * r] + 0.5), Y(R[4 * r + 1] + R[4 * r + 2] / 2)); }
       const cellRect = r => { const xa_ = X(R[4 * r]), xb_ = X(R[4 * r] + 1), y0 = Y(R[4 * r + 1] + R[4 * r + 2]);
         return [Math.min(xa_, xb_), y0, Math.abs(xb_ - xa_), Y(R[4 * r + 1]) - y0]; };
+      x.fillStyle = hatch(x);
+      for (const c of D.bad[i0]) { const r = s.where[c]; if (r >= 0) x.fillRect(...cellRect(r)); }
       const bxs = boxSets();   // the boxes of cells, shaded; the dragged corners outlined
       if (bxs.length) { x.globalAlpha = 0.32;
         bxs.forEach((cs, m) => { x.fillStyle = pickCol(m, bxs.length);
@@ -1140,7 +1156,7 @@ function render({ model, el }) {
     if (D.cbar.extend[0]) { x.beginPath(); x.moveTo(geo.ML - 2, top); x.lineTo(geo.ML - 10, top + h / 2); x.lineTo(geo.ML - 2, top + h); x.fill(); }
     if (D.cbar.extend[1]) { const e = geo.ML + pw; x.beginPath(); x.moveTo(e + 2, top); x.lineTo(e + 10, top + h / 2); x.lineTo(e + 2, top + h); x.fill(); }
     for (const [f, lab] of D.cbar.ticks) text(x, lab, geo.ML + f * pw, top + h + 14, { align: 'center' });
-    text(x, D.cbar.label + (D.bad.some(b => b.length) ? '   (x: n ≤ 0)' : ''), geo.ML + pw / 2, top + h + 30, { align: 'center' });
+    text(x, D.cbar.label + (D.bad.some(b => b.length) ? `   (${D.bad_note})` : ''), geo.ML + pw / 2, top + h + 30, { align: 'center' });
   }
 
   function drawST(pos) {

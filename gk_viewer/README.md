@@ -165,7 +165,7 @@ axes hold them (ASDEX Upgrade, Sim 2 shown whole). The layout audit (`--browser`
 A run on a half domain (a reflecting midplane: `layout.half`) can be shown whole on the poloidal plane: the
 sidebar's **show the full domain (mirror the half domain)** (launch key `--mirror true`; off by default; there only for
 a half domain) draws each cell again at its mirror image across Z = 0 with the same value, since the data are
-up-down symmetric (`viewer_plots.z_signs`). Block outlines, the separatrix and the n <= 0 marks are mirrored too; the
+up-down symmetric (`viewer_plots.z_signs`). Block outlines, the separatrix and the n ≤ 0 hatching are mirrored too; the
 wall is the whole vessel already. The whole-domain view then spans both halves, and the other half's divertor is
 offered as a view of its own. A click on a mirrored cell probes its original. The unrolled strips, the profiles and
 the time traces stay one half: the mirror image holds nothing new.
@@ -825,6 +825,20 @@ real mouse events on the poloidal plane (zoomed onto each cell first, 4 of its w
 Ctrl-click again, click, Alt-click, Ctrl+Alt+Shift-click and Esc each leave the address naming the cells and boxes
 wanted, with the boxes' cells shaded.
 
+## Cells and points that spoil a scale (2026-12-10)
+**Cells with no usable value** (`gkview.unusable`, or n ≤ 0 of any species) are hatched on the poloidal plane and the
+strips, in the movie and the static figure; the colour bar says which. A temperature has no usable value where
+n ≤ 0, nor where it is ≤ 0 itself. Before, the strips showed a black-and-white checkerboard of crosses there. On the
+whole plane these cells can be too small to see, so an × marks each crowd of them. Where the space-time panel has no
+value it is blank.
+
+**Measured points and the y axis.** A measured point stretches its axis, unless its error bar is longer than the span
+of the panel's curves: such a point could be anywhere on the axis (203899's outer CHERS T_i, 100 to 700 eV ± as much,
+stretched it to three times the plasma's temperature). An arrowhead at the panel's edge marks each point left out
+there, its value on hover.
+
+**The tabs** wrap onto a second line in a narrow window (Run was cut off at the right).
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -874,10 +888,10 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   page and figures together, no reload).
 - **Header:** run, domain, cell count, frame span, key options; the full path of the simulation output (and the
   overlay's) with its file names; tiles for t, time step, λq and peak heat flux at each target, cells with n ≤ 0.
-- **Movie** (`movie_widget.py`): poloidal plane (wall, separatrix dashed, x = n ≤ 0), every cell unrolled (the
+- **Movie** (`movie_widget.py`): poloidal plane (wall, separatrix dashed), every cell unrolled (the
   posters' strips), one flux surface of each strip against time (space-time: a disturbance running along the field
   is a slanted streak; the surface is outlined in the strips and chosen in the movie's bar), and the outboard /
-  inboard midplane profiles. It plays in the browser: every frame it plays is sent to the page once (8-bit colour
+  inboard midplane profiles. Cells with no usable value are hatched (below). It plays in the browser: every frame it plays is sent to the page once (8-bit colour
   indices, 0.1-0.6 MB for these runs) and drawn on canvases at 2-60 frames/s, with no kernel round trips and so no
   fading. One colour scale over the frames it plays. Space: play / pause; arrows: step; loop; "interpolate" blends
   neighbouring frames for display only (labelled on the page). A click on a cell probes it (outlined in every
@@ -893,10 +907,10 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
     measured profiles over them (Thomson n_e and T_e, CHERS T_i, TRANSP T_i and n_D; below), and the selected
     quantity at the midplane over (radius, time).
   - *Targets*: q_par against midplane distance, λq and peak q_par over time, every target.
-  - *Time traces*: dt, cells with n ≤ 0, particle content, field energy, the volume-mean n_e and T_e change in
+  - *Time traces*: dt, cells with n ≤ 0, particle content, field energy, the change of the mean n_e and T_e in
     core / SOL / PF; then **what sets the time step** (the step taken, its CFL and ω_H limits and each term's, the
     terms' shares where the CFL rate peaks; below).
-  - *Probe*: every quantity at the probed cell over time (both species), with its region's volume mean dotted; q_perp
+  - *Probe*: every quantity at the probed cell over time (both species), with its region's mean dotted; q_perp
     dashed on the q_par panel. Several cells: each in its colour, over one another (above). Then the boxes'
     profiles.
   - *Balance & power*: first, **conservation**: each budget's imbalance over each interval between output frames
@@ -1033,9 +1047,11 @@ reflecting midplane), at the row's Z = 0 radius. "Change since the previous fram
 *written* frame, also when the movie plays a stride.
 
 Region means (time traces, probe) are volume means: the cell volume is the Jacobian's cell average times the
-logical cell size (`geo_int_jacobgeo`), the weighting postgkyl's `average --weight` uses. They differ from the
-earlier medians where a few large cells carry a region: Sim 2's private-flux T_e during the 90 µs burst peaks at
-+800 % as a volume mean, +150 % as a median.
+logical cell size (`geo_int_jacobgeo`), the weighting postgkyl's `average --weight` uses. Since 2026-12-10 a
+temperature or a parallel flow is the mean over the region's particles instead (weighted by the density too): they
+are a moment over the density, so a cell about to run out of particles has one without bound, and run E's
+private-flux T_e change read −200 million % as a volume mean. (Before, Sim 2's during the 90 µs burst peaked at
++800 %.)
 
 Budgets (`gkview.balance`) are postgkyl's `gk_balance` and `gk_balance_intervals`, run by the bridge script
 `pgkyl_balance.py` and kept until the run writes more; the viewer only draws them. From the integrated diagnostics:
@@ -1129,8 +1145,9 @@ anom_diff (a uniform D: the streamlined driver writes it only with `D_profile_cs
 elsewhere (its file). A driver setting `anomalous_diffusion.write_diagnostics = true` always would leave its D in
 every run's files.
 
-**Options** (`run_options.py`). The driver is the binary the run's command names; its source is found next to it
-(`<binary>.c`, or the name without its `_<date>` suffix) with the headers it includes from there. Each
+**Options** (`run_options.py`). The driver is the binary the run's command names; its source
+(`<binary>.c`, or the name without its `_<date>` suffix) is found next to it, or in a study's `src/` or `build/`
+(`SOURCE_PLACES`, since 2026-12-10), with the headers it includes from there. Each
 `opt_get_<type>_comma_kv(<opts>, "<key>", <target>)` call names an option and the field it sets. The field's comment in
 its struct says what it is: a comment line between members heads a section, as the driver groups them, and a field
 without a comment takes the one just above it when that one names it. The defaults come from the struct's designated

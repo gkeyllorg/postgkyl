@@ -2087,8 +2087,8 @@ def _(
                                  cmp=cmp,
                                  blocks=blocks), 'time_traces'),
         mo.
-        md('<small>Region changes: the Jacobian-weighted (volume) mean over the region\'s cells, relative to '
-           'the first frame.</small>'),
+        md('<small>Region changes, relative to the first frame: the density\'s volume mean over the region, and the '
+           'temperature\'s mean over its particles.</small>'),
         mo.md('#### What sets the time step'),
         *([
             _live(vp.dtlimits_figure(run, dtlim, dt_hist, t_now, pal=pal),
@@ -2226,12 +2226,13 @@ def _(
             (f' on {_v["ranks"].group(1)} ranks' if _v['ranks'] else '') +
             f' (built {ro.when(_bin)}). '
             if _bin else '**Driver:** not found in the run\'s command file. ') +
-           (f'What each option is and its default: the driver\'s source {_src} next to it (its struct comments and '
-            'designated defaults)' +
+           (f'What each option is and its default: the driver\'s source {_src} in '
+            f'`{os.path.dirname(_v["sources"][0])}` (its struct comments and designated defaults)'
+            +
             (', **edited after this binary was built** (its defaults may not be the run\'s; '
              'the values the run set are its own)' if _v['stale'] else '') +
             '.' if _v['sources'] else
-            'No driver source next to the binary: the options without descriptions.'
+            'No driver source next to the binary or in its package: the options without descriptions.'
             )))
     _set = [r for r in _v['rows'] if r['value']]
     _row = lambda r: dict(
@@ -2246,11 +2247,12 @@ def _(
         for r in _set
     ]
     _set_rows += [
-        dict(section='(not read by this source)',
+        dict(section='(not read by this source)' if _v['sources'] else '–',
              option=k,
              value=ro.shown_value(v),
              default='–',
-             meaning='set at launch; the driver source here does not read it',
+             meaning='set at launch; the driver source here does not read it'
+             if _v['sources'] else '–',
              note='') for k, v in _v['unknown'].items()
     ]
     _items.append(

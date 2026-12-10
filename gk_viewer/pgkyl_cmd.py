@@ -439,7 +439,8 @@ def diffusivity_maps(run, s, blocks=None):
 
 NONE = {
     'region':
-    'no pgkyl equivalent: a Jacobian-weighted mean over the region\'s cells (gkview.region_mean)',
+    'no pgkyl equivalent: a volume mean over the region\'s cells, a temperature\'s weighted by the density '
+    '(gkview.region_mean)',
     'neg':
     'no pgkyl equivalent: a count of cells with n ≤ 0 over every block (gkview.summary)',
     'thomson':

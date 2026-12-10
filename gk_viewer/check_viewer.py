@@ -5338,6 +5338,100 @@ async def _drive_compare(url, dbg, spots, want, shots):
   return out
 
 
+def part_outliers(shots=None):
+  """Cells and points that spoil a scale (2026-12-10): no usable value (n <= 0, or a temperature that is not positive);
+  a region's temperature is its particles' mean, its density the volume's; a measured point whose error bar is longer
+  than the curves' span does not stretch the axis and is marked at its end; the movie names its hatched cells; the
+  static figure hatches them; every driver option has a meaning where the driver's source is in the study."""
+  import plotly.graph_objects as go
+  import gkview as gv
+  import viewer_plots as vp
+  v = np.array([np.nan, -3., 0., 5.])
+  got = {
+      q: gv.unusable(q, v).tolist()
+      for q in ('T_elc', 'n_elc', 'phi', 'upar_ion')
+  }
+  check(
+      got['T_elc'] == [True, True, True, False]
+      and all(got[q] == [True, False, False, False]
+              for q in ('n_elc', 'phi', 'upar_ion')),
+      f'no usable value: {got} for {v.tolist()}')
+  saved = gv.region_cells, gv.cell_volumes
+  gv.region_cells, gv.cell_volumes = (lambda run, c: np.arange(3),
+                                      lambda run: np.array([1., 1., 2.]))
+  try:
+    summ = {
+        'fld|T_elc': np.array([[100., 1e9, np.nan]]),
+        'fld|n_elc': np.array([[1., 1e-9, -1.]])
+    }
+    t, n = (gv.region_mean(None, summ, q, 'PF')[0] for q in ('T_elc', 'n_elc'))
+  finally:
+    gv.region_cells, gv.cell_volumes = saved
+  check(
+      abs(t - 101) < 1e-5 and abs(n + 0.25) < 1e-8,
+      f'region means with a nearly empty cell at 1e9 eV and one at n < 0: T {t:.6g}, n {n:.6g}'
+  )
+  near, vague, sure = (300., 20.), (700., 400.), (float('nan'), 1.)
+  span = vp._measured_span(0., 250., [near, vague, sure])
+  fig = go.Figure(
+      go.Scatter(x=[0, 1],
+                 y=[near[0], vague[0]],
+                 mode='markers',
+                 name='CHERS',
+                 marker_color='red',
+                 meta={'curve': ['experiment', 'ions']}))
+  fig.update_layout(yaxis_range=list(span))
+  vp.mark_off_scale(fig, 'yaxis')
+  notes = [(a.x, a.text, a.hovertext) for a in fig.layout.annotations]
+  check(
+      span == (0., 300.) and len(notes) == 1 and notes[0][:2] == (1, '▲')
+      and '700' in notes[0][2],
+      f'measured points {near} and {vague} (value, bar) beside curves from 0 to 250: the axis {span}, marked {notes}'
+  )
+  import run_options as ro
+  found = None  # the newest run with such cells, else the last looked at
+  for lab, d, *_ in gv.SIMS:
+    name = gv.newest_run(gv.runs_root(d))[0]
+    run = name and gv.open_run(os.path.join(gv.runs_root(d), name), lab)
+    if not run or not run.frames() or run.single:
+      continue
+    fr = run.frames()[-1]
+    qty = f'T_{run.species[0]}'
+    bad = sum(
+        int((gv.unusable(qty, f[qty])
+             | np.any([f[f'n_{s}'] <= 0 for s in run.species], 0)).sum())
+        for f in gv.frame(run, fr).values())
+    found = lab, run, fr, qty, bad
+    if bad:
+      break
+  check(bool(found), 'hatching: a multiblock run with frames here')
+  if not found:
+    return
+  lab, run, fr, qty, bad = found
+  fig = vp.map_figure(run,
+                      gv.frame(run, fr),
+                      gv.frame(run,
+                               run.frames()[0]),
+                      qty,
+                      pal=vp.LOOKS['light'])
+  hatched = [
+      c for ax in fig.axes for c in ax.collections
+      if c.get_hatch() and len(c.get_paths())
+  ]
+  check(
+      bool(hatched) == bool(bad),
+      f'{lab} frame {fr}: {bad} cells with no usable {qty}; {len(hatched)} hatched groups of cells on its map'
+  )
+  if shots:
+    fig.savefig(os.path.join(shots, 'outliers_map.png'), dpi=100)
+  view = ro.options_view(run)
+  bare = [r['key'] for r in view['rows'] if not r['what']]
+  check(
+      bool(view['sources']),
+      f"{lab}: the driver's source {view['sources'][:1]} is found; {len(view['rows'])} options, {len(bare)} with no "
+      'meaning given')
+
+
 def part_compare(chrome=None, shots=None):
   """Probe cells and boxes of cells compared (2026-12-09): launch keys with ';' between them give the cells and boxes
   in order, each once (viewer_plots.MAX_PICKS at most, with a note past it); the view keeps them, the movie draws them
@@ -6876,6 +6970,7 @@ if __name__ == '__main__':
       'browser': lambda: a.browser and part_browser(a.browser, a.shots),
       'layout': lambda: a.browser and part_layout(a.browser, a.shots),
       'liveplot': lambda: a.browser and part_liveplot(a.browser),
+      'outliers': lambda: part_outliers(a.shots),
       'compare': lambda: part_compare(a.browser, a.shots),
       'picks': lambda: a.browser and part_picks(a.browser, a.shots),
   }
