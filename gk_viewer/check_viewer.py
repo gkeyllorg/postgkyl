@@ -5983,9 +5983,9 @@ def part_fluxsheath():
 # ---------------------------------------------------------------------------------------------------- browser
 DEEP = """window.__deep = s => { const o = []; const w = r => { r.querySelectorAll(s).forEach(e => o.push(e));
   r.querySelectorAll('*').forEach(e => { if (e.shadowRoot) w(e.shadowRoot); }); }; w(document); return o; };
-window.__frame = () => { const m = (document.body.innerText || '').match(/frame (\\d+) of/); if (m) return +m[1];
-  for (const e of document.querySelectorAll('*')) if (e.shadowRoot) { const k = (e.shadowRoot.textContent || '')
-  .match(/frame (\\d+) of/); if (k) return +k[1]; } return null; };
+window.__frame = () => { for (const e of __deep('marimo-slider')) if (/frame/.test(e.dataset.label || '')) {
+  const v = JSON.parse(e.dataset.initialValue), steps = JSON.parse(e.dataset.steps || 'null');
+  return steps ? steps[v] : v; } return null; };
 window.__switch = t => __deep('button[role=switch]').find(s => { let n = s; for (let i = 0; i < 4 && n; i++) {
   n = n.parentElement || (n.getRootNode() && n.getRootNode().host); if (n && (n.textContent || '').includes(t))
   return true; } return false; });
@@ -6243,7 +6243,7 @@ async def opened(url, dbg):
     yield c
 
 
-async def drive(url, dbg, shots):
+async def drive(url, dbg, shots, k0, secs):
   async with opened(url, dbg) as c:
     await asyncio.sleep(3)
     await c.js(DEEP)
@@ -6255,7 +6255,7 @@ async def drive(url, dbg, shots):
     await c.js(DEEP)
     qs = await c.js('location.search')
     check(
-        k == 20 and 'qty=T_elc' in qs and 'frame=20' in qs,
+        k == k0 and 'qty=T_elc' in qs and f'frame={k0}' in qs,
         f'launch keys open frame {k}, T_e; the address '
         f'holds the view ({qs[:120]}...)')
     page = await c.js(
@@ -6286,7 +6286,7 @@ async def drive(url, dbg, shots):
     d0, f0 = await c.js(f'+{W}.dataset.draws'), await c.js('__frame()')
     await c.js(f"{W}.querySelector('button.play').click()")
     t0 = time.time()
-    await asyncio.sleep(3)
+    await asyncio.sleep(secs)
     d1, f1, lab = await c.js(f'+{W}.dataset.draws'), await c.js(
         '__frame()'), await c.js(f"{W}.querySelector('.time').textContent")
     elapsed = time.time() - t0
@@ -6513,12 +6513,19 @@ def served(chrome, args, env=None):
 
 
 def part_browser(chrome, shots):
-  with served(chrome,
-              ['--sim', 'Sim 1', '--frame', '20', '--qty', 'T_elc']) as (url,
-                                                                         dbg):
+  import gkview as gv
+  lab, d, dflt, _ = gv.SIMS[0]
+  fs = gv.open_run(os.path.join(gv.runs_root(d), dflt), lab).frames()
+  k0 = fs[len(fs) // 5]
+  # the movie played, at 30 frames/s, for no more than half the frames left: at the last one it stops
+  secs = min(3, 0.5 * (len(fs) - len(fs) // 5) / 30)
+  with served(chrome, [
+      '--sim', lab, '--run', dflt, '--frame',
+      str(k0), '--qty', 'T_elc'
+  ]) as (url, dbg):
     check(url is not None, 'view.sh serves the page')
     if url is not None:
-      asyncio.run(drive(url, dbg, shots))
+      asyncio.run(drive(url, dbg, shots, k0, secs))
 
 
 # ---------------------------------------------------------------------------------------------------- LivePlot alone
