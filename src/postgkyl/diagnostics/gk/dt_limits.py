@@ -119,12 +119,23 @@ class DtLimits:
   drifts: bool
   notes: tuple[str, ...]
 
-  def __str__(self) -> str:
+  def _verdict(self) -> str:
+    """The summary's line on the steps taken: whether the rebuild
+    reproduces them, or why it was not compared with them."""
     med, lo, hi = self.agreement
+    if np.isnan(med):
+      why = ("the comparison starts at the second frame rebuilt; rebuild two "
+             "frames or more" if len(self.frames) < 2 else
+             "no step taken is on record (the run's -dt file) after the "
+             "first frame rebuilt")
+      return f"rebuild not compared with the steps taken: {why}"
     verdict = "reproduces" if self.reproduced else "does NOT reproduce"
+    return (f"rebuild {verdict} the steps taken: taken / rebuilt "
+            f"{med:.4f} (from {lo:.4f} to {hi:.4f})")
+
+  def __str__(self) -> str:
     lines = [f"note: {n}" for n in self.notes]
-    lines.append(f"rebuild {verdict} the steps taken: taken / rebuilt "
-                 f"{med:.4f} (from {lo:.4f} to {hi:.4f})")
+    lines.append(self._verdict())
     lines.append(f"{'frame':>6} {'time (s)':>11} {'taken (s)':>11} "
                  f"{'dt_cfl (s)':>11} {'dt_omegaH':>11}  binding")
     for i, k in enumerate(self.frames):

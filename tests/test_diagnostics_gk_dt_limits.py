@@ -191,6 +191,27 @@ def test_steps_taken_and_agreement(run):
 
 
 @needs_gkeyll
+def test_summary_says_whether_the_steps_taken_were_compared(run):
+  kw = dict(path=str(run), drifts="off")
+  # No -dt file: no step taken on record.
+  none = str(dtl.dt_limits("tiny", ["elc", "ion"], **kw))
+  assert ("rebuild not compared with the steps taken: no step taken is on "
+          "record") in none
+  exp, _, dt_h = _expected()
+  rebuilt = min(1.0 / exp["elc"]["rate"], dt_h)
+  write_gkyl_dynvector(run / "tiny-dt.gkyl",
+                       np.array(TIMES) + 1e-9, np.full((3, 1), rebuilt))
+  every = str(dtl.dt_limits("tiny", ["elc", "ion"], **kw))
+  assert ("rebuild reproduces the steps taken: taken / rebuilt 1.0000 "
+          "(from 1.0000 to 1.0000)") in every
+  # One frame: nothing after the first frame rebuilt to compare.
+  one = str(dtl.dt_limits("tiny", ["elc", "ion"], frame="2", **kw))
+  assert ("rebuild not compared with the steps taken: the comparison starts "
+          "at the second frame rebuilt") in one
+  assert "reproduce" not in one
+
+
+@needs_gkeyll
 def test_settings_and_closures(run):
   lim = dtl.dt_limits("tiny", ["elc", "ion"],
                       path=str(run),
