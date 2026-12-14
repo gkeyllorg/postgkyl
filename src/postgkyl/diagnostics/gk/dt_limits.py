@@ -88,8 +88,9 @@ class DtLimits:
     share: Each term's share of that cell's rate (they sum to 1).
     alone: Each term alone: ``cfl_frac`` over its own largest rate.
     agreement: ``(median, smallest, largest)`` of ``taken`` over the rebuilt
-      step from the second frame on (the first step starts from the initial
-      condition); ``nan`` without two such frames.
+      step at the frames rebuilt but frame 0 (the run's first step starts
+      from the initial condition); ``nan`` without such a frame with a step
+      taken on record.
     reproduced: The median agreement lies within ``2 LIB_DT_STICK`` of 1.
     species: The charged species, as indexed in ``cfl_cell``.
     vel_cells: ``(n_vpar, n_mu)`` of each ``'<block>|<species>'`` grid.
@@ -124,10 +125,10 @@ class DtLimits:
     reproduces them, or why it was not compared with them."""
     med, lo, hi = self.agreement
     if np.isnan(med):
-      why = ("the comparison starts at the second frame rebuilt; rebuild two "
-             "frames or more" if len(self.frames) < 2 else
-             "no step taken is on record (the run's -dt file) after the "
-             "first frame rebuilt")
+      why = ("frame 0's step starts from the initial condition; rebuild a "
+             "later frame" if not np.any(np.asarray(self.frames) != 0) else
+             "no step taken is on record (the run's -dt file) at the frames "
+             "rebuilt but frame 0")
       return f"rebuild not compared with the steps taken: {why}"
     verdict = "reproduces" if self.reproduced else "does NOT reproduce"
     return (f"rebuild {verdict} the steps taken: taken / rebuilt "
@@ -485,14 +486,16 @@ def steps_taken(dt_file: str, t: np.ndarray) -> np.ndarray:
   return np.where(i < len(vd), vd[np.minimum(i, len(vd) - 1)], np.nan)
 
 
-def agreement(taken: np.ndarray, dt_cfl: np.ndarray,
+def agreement(frames: np.ndarray, taken: np.ndarray, dt_cfl: np.ndarray,
               dt_omegaH: np.ndarray) -> tuple[float, float, float]:
   """``(median, smallest, largest)`` of the step taken over the rebuilt one
-  (the smaller limit; an omega_H not rebuilt counts as none) from the second
-  frame on: the first step starts from the initial condition. ``nan``
-  without two such frames."""
-  r = taken[1:] / np.fmin(
-      dt_cfl[1:], np.where(np.isnan(dt_omegaH[1:]), np.inf, dt_omegaH[1:]))
+  (the smaller limit; an omega_H not rebuilt counts as none) at the frames
+  given but frame 0: the run's first step starts from the initial condition.
+  ``nan`` without such a frame with a step taken on record."""
+  later = np.asarray(frames) != 0
+  r = taken[later] / np.fmin(
+      dt_cfl[later],
+      np.where(np.isnan(dt_omegaH[later]), np.inf, dt_omegaH[later]))
   r = r[np.isfinite(r)]
   return (float(np.median(r)), float(r.min()),
           float(r.max())) if len(r) else (np.nan, ) * 3
@@ -540,8 +543,8 @@ def dt_limits(
     cfl_frac_omegaH: The run's ``cfl_frac_omegaH``; ``None``: the library's
       default (1.7).
     drifts: Whether the run had the magnetic and E x B drifts; ``'auto'``
-      picks the choice whose rebuilt step at the run's second frame is
-      nearer the step it took.
+      picks the choice whose rebuilt step at the run's first frame after
+      frame 0 is nearer the step it took.
     diffusivity: A uniform anomalous diffusivity D (m^2/s) for a run that
       wrote no ``<s>_anom_diff_0`` file; ``None``: no diffusion term there.
 
@@ -619,7 +622,7 @@ def dt_limits(
   dt_file = os.path.join(path, f"{name}-dt.gkyl")
 
   if drifts == "auto":
-    k = all_frames[1] if len(all_frames) > 1 else all_frames[0]
+    k = next((f for f in all_frames if f != 0), all_frames[0])
     t_k = _frame_time(f"{prefixes[0]}-{charged[0]}_M0_{k}.gkyl")
     taken = float(steps_taken(dt_file, np.array([t_k]))[0])
     gap = {}
@@ -648,7 +651,7 @@ def dt_limits(
   binding = tuple("omega_H" if dt_H[i] <
                   dt_cfl[i] else max(DT_TERMS, key=lambda n: share[n][i])
                   for i in range(len(rows)))
-  agreed = agreement(taken, dt_cfl, dt_H)
+  agreed = agreement(np.array(frames), taken, dt_cfl, dt_H)
   return DtLimits(frames=np.array(frames),
                   time=time,
                   taken=taken,

@@ -1142,8 +1142,8 @@ class PostgkylSession:
           cfl_frac_omegaH: The run's ``cfl_frac_omegaH``; ``None``: the library's
             default (1.7).
           drifts: Whether the run had the magnetic and E x B drifts; ``'auto'``
-            picks the choice whose rebuilt step at the run's second frame is
-            nearer the step it took.
+            picks the choice whose rebuilt step at the run's first frame after
+            frame 0 is nearer the step it took.
           diffusivity: A uniform anomalous diffusivity D (m^2/s) for a run that
             wrote no ``<s>_anom_diff_0`` file; ``None``: no diffusion term there.
 

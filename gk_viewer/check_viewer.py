@@ -3833,14 +3833,14 @@ def part_species(chrome=None, shots=None):
 
 
 # --------------------------------------------------------------------------------------- the time step (11-19)
-DT_FRAME_TOL = 0.05  # every frame after the first: the step taken within 5 % of the rebuilt one (a transient's)
+DT_FRAME_TOL = 0.05  # every frame but frame 0: the step taken within 5 % of the rebuilt one (a transient's)
 
 
 def part_dtlimits():
   """What sets the time step (2026-11-19; postgkyl's gk_dt_limits since 2026-12-14): gkview.dt_limits gives each
   frame's CFL and omega_H limits, rebuilt from the files the way the library takes its step. On Sim 1 (drifts) and
   Sim 2 (none) it reproduces the steps taken: their median within postgkyl's margin (twice the library's 1 %
-  keep-the-step rule) of the rebuilt one, every frame after the first within DT_FRAME_TOL; Sim 1's step is set by
+  keep-the-step rule) of the rebuilt one, every frame but frame 0 within DT_FRAME_TOL; Sim 1's step is set by
   the electrons' parallel streaming, Sim 2's by their mirror force (the larger share of the CFL rate, at most of
   their frames); omega_H binds at none; the polarization weight is the same in every block. The 2025 re-run (an
   older library) is not reproduced, and its chart and note say so. A run whose frames are all kept opens without
@@ -3875,7 +3875,10 @@ def part_dtlimits():
         f'{lab}: its limits all kept, opening them again runs no postgkyl ({len(calls)} calls; '
         f'{time.time() - t0:.2f} s)')
     med, lo, hi = lim['agreement']
-    r = lim['taken'][1:] / np.fmin(lim['dt_cfl'][1:], lim['dt_omegaH'][1:])
+    later = lim[
+        'frames'] != 0  # frame 0's step starts from the initial condition
+    r = lim['taken'][later] / np.fmin(lim['dt_cfl'][later],
+                                      lim['dt_omegaH'][later])
     r = r[np.isfinite(r)]
     row = len(lim['frames']) // 2
     k = int(lim['frames'][row])
@@ -3918,7 +3921,7 @@ def part_dtlimits():
           and W and float(W.group(1)) < 1e-12
           and all('reproduces' in x and 'CFL limit' in x for x in notes),
           f'{lab}: the step rebuilt at its {len(lim["time"])} frames: taken / rebuilt median {med:.4f} '
-          f'({lo:.4f}-{hi:.4f}, every frame after the first within {DT_FRAME_TOL:.0%}); set by the CFL limit, '
+          f'({lo:.4f}-{hi:.4f}, every frame but frame 0 within {DT_FRAME_TOL:.0%}); set by the CFL limit, '
           f'{vp.DT_TERM_NAME[n]} the larger share at {top.count(n)} of them (the others: '
           f'{ {m: top.count(m) for m in set(top) - {n}} }), omega_H binding at '
           f'{H} frames; W the same in every block ({W and W.group(1)}); frame {k} rebuilt again == its kept row '

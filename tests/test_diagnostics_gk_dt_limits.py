@@ -174,20 +174,28 @@ def test_rebuild_matches_closed_form(run):
 def test_steps_taken_and_agreement(run):
   exp, _, dt_h = _expected()
   rebuilt = min(1.0 / exp["elc"]["rate"], dt_h)
-  # The steps taken after each frame: as rebuilt, then 3 % short.
+  # The steps taken after each frame: half the rebuilt one from the initial
+  # condition (frame 0, left out), then as rebuilt, then 3 % short.
   write_gkyl_dynvector(run / "tiny-dt.gkyl",
                        np.array(TIMES) + 1e-9,
-                       np.array([[rebuilt], [rebuilt], [0.97 * rebuilt]]))
+                       np.array([[0.5 * rebuilt], [rebuilt], [0.97 * rebuilt]]))
   lim = dtl.dt_limits("tiny", ["elc", "ion"], path=str(run), drifts="off")
-  np.testing.assert_allclose(lim.taken, rebuilt * np.array([1, 1, 0.97]))
+  np.testing.assert_allclose(lim.taken, rebuilt * np.array([0.5, 1, 0.97]))
   np.testing.assert_allclose(lim.agreement, (0.985, 0.97, 1.0), rtol=1e-12)
   assert lim.reproduced  # within 2 x 1 % of 1
-  one = dtl.dt_limits("tiny", ["elc", "ion"],
-                      path=str(run),
-                      frame="2",
-                      drifts="off")
-  np.testing.assert_array_equal(one.frames, [2])
-  assert np.isnan(one.agreement[0])  # no frame after a first one
+  some = lambda frame: dtl.dt_limits(  # noqa: E731
+      "tiny", ["elc", "ion"],
+      path=str(run),
+      frame=frame,
+      drifts="off")
+  # Only frame 0 is left out, not the first frame asked for.
+  np.testing.assert_allclose(some("1,2").agreement, (0.985, 0.97, 1.0),
+                             rtol=1e-12)
+  two = some("2")
+  np.testing.assert_array_equal(two.frames, [2])
+  np.testing.assert_allclose(two.agreement, (0.97, 0.97, 0.97), rtol=1e-12)
+  assert not two.reproduced
+  assert np.isnan(some("0").agreement[0])  # frame 0 alone: nothing compared
 
 
 @needs_gkeyll
@@ -204,11 +212,15 @@ def test_summary_says_whether_the_steps_taken_were_compared(run):
   every = str(dtl.dt_limits("tiny", ["elc", "ion"], **kw))
   assert ("rebuild reproduces the steps taken: taken / rebuilt 1.0000 "
           "(from 1.0000 to 1.0000)") in every
-  # One frame: nothing after the first frame rebuilt to compare.
+  # One frame after frame 0: compared.
   one = str(dtl.dt_limits("tiny", ["elc", "ion"], frame="2", **kw))
-  assert ("rebuild not compared with the steps taken: the comparison starts "
-          "at the second frame rebuilt") in one
-  assert "reproduce" not in one
+  assert ("rebuild reproduces the steps taken: taken / rebuilt 1.0000 "
+          "(from 1.0000 to 1.0000)") in one
+  # Frame 0 alone: its step starts from the initial condition.
+  first = str(dtl.dt_limits("tiny", ["elc", "ion"], frame="0", **kw))
+  assert ("rebuild not compared with the steps taken: frame 0's step starts "
+          "from the initial condition") in first
+  assert "reproduce" not in first
 
 
 @needs_gkeyll

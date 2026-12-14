@@ -2260,8 +2260,8 @@ def _data(path):
 def dt_settings(run):
   """postgkyl gk_dt_limits' settings for the run: its cfl_frac and cfl_frac_omegaH (its launch options; None: the
     library's defaults), whether it had the drifts (its 'drifts' option, else 'auto': postgkyl's choice, the one
-    whose rebuilt step at its second frame is the nearer the step it took), and the uniform D it records (for a run
-    that wrote no anom_diff file; None: none)."""
+    whose rebuilt step at its first frame after frame 0 is the nearer the step it took), and the uniform D it records
+    (for a run that wrote no anom_diff file; None: none)."""
   opts = launch_options(run)
   frac = lambda key: float(opts[key]) if float(opts.get(key, 0) or 0
                                                ) > 0 else None  # noqa: E731

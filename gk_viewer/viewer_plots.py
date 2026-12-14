@@ -4651,8 +4651,9 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
                    col=1)
   fig.update_yaxes(range=[0, 100], title_text='share (%)', row=2, col=1)
   fig.update_xaxes(title_text=tl.html(f'$t$ ({tu})'), row=2, col=1)
-  if not lim['reproduced']:
-    med, a, b = lim['agreement']
+  med, a, b = lim['agreement']
+  if not lim['reproduced'] and np.isfinite(
+      med):  # (nan: not compared, which the note says)
     fig.add_annotation(
         text=
         f'not reproduced: the step taken is {med:.3g} of the rebuilt one ({a:.3g}–{b:.3g}); <br>the run has a '
@@ -4701,16 +4702,24 @@ def dtlimits_note(run, lim, k):
       f'{Z:.3f} m), v∥ cell {iv + 1} of {nv} (v∥ = {vpar:.3g} m/s at its centre), μ cell {im + 1} of {nm}'
   )
   med, a, c = lim['agreement']
-  verdict = 'reproduces' if lim['reproduced'] else '**does not reproduce**'
+  if not np.isfinite(med):
+    compared = (
+        'The rebuild is not compared with this run\'s steps: none of its frames but frame 0 has a step taken on '
+        'record (its -dt file).')
+  elif lim['reproduced']:
+    compared = (
+        f'The rebuild reproduces this run\'s steps: taken / rebuilt {med:.4f} (from {a:.4f} to {c:.4f}) '
+        'over its frames but frame 0 (whose step starts from the initial condition).'
+    )
+  else:
+    compared = (
+        f'The rebuild **does not reproduce** this run\'s steps: taken / rebuilt {med:.4f} (from {a:.4f} to {c:.4f}) '
+        'over its frames but frame 0 (whose step starts from the initial condition). A term the files do not '
+        'record (an LBO collision operator, a diffusion with no D on record) or a CFL fraction set inside the input '
+        'file would do this: read the limits as indicative.')
   return '\n\n'.join([
       f'**Frame {lim["frames"][i]}:** the step taken, {taken:.4g} s, is set by {sets}. The CFL rate peaks in {where}: '
-      f'{parts}.',
-      f'The rebuild {verdict} this run\'s steps: taken / rebuilt {med:.4f} (from {a:.4f} to {c:.4f}) over its '
-      'frames after the first.' +
-      ('' if lim['reproduced'] else
-       ' A term the files do not record (an LBO collision operator, a diffusion with no D on record) or a CFL '
-       'fraction set inside the input file would do this: read the limits as indicative.'
-       ),
+      f'{parts}.', compared,
       '<small>Rebuilt from the frames as the library takes its step (postgkyl\'s gk_dt_limits: click a curve '
       'for its command): each term\'s rate from the potential, the densities, ν and D at that frame and the '
       'written geometry and velocity grid. '

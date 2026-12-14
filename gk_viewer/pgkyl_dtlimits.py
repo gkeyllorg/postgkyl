@@ -89,7 +89,8 @@ def main(spec, out):
   if order:
     taken = steps_taken(os.path.join(spec['path'], f'{spec["name"]}-dt.gkyl'),
                         arrays['time'])
-    agreed = agreement(taken, arrays['dt_cfl'], arrays['dt_omegaH'])
+    agreed = agreement(arrays['frames'], taken, arrays['dt_cfl'],
+                       arrays['dt_omegaH'])
     arrays |= dict(taken=taken,
                    agreement=np.array(agreed),
                    reproduced=np.array(reproduced(agreed)),

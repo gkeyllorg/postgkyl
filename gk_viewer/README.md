@@ -381,11 +381,14 @@ from what each frame wrote (φ, n, ν) and the static files (the geometry, the v
 polarization weight W = Σ n_pol m / B_ref², which no file holds: it is each block's field energy over
 ½ ∫ gˣˣJ (∂ₓφ)² (the field energy integrates ½ W gˣˣJ (∂ₓφ)²); every block gives the same W to 1e-15. cfl_frac and
 cfl_frac_omegaH come from the run's options, else the library's defaults (1.0, 1.7); the drifts from its `drifts`
-option, else whichever choice rebuilds its second frame's step. Every frame is rebuilt once and cached in runs/cache
-(`<run>__dt__v2.npz`, the settings inside it; copied by `sync.py` with the summary). Since 2026-12-14 the rebuild
-runs in the background and only once Time traces is opened: one frame, then twice as many each time, the file
-rewritten after each. The tab says how far it has got, and the other tabs work meanwhile (run E, 393 frames: 424 s;
-prod_drifts_m4_cfl34_pos, 146 frames: about 3 min). Once every frame is cached, the tab reads no frame.
+option, else whichever choice rebuilds the step it took at its first frame after frame 0. The steps taken are
+compared at every frame but frame 0, whose step starts from the initial condition (before 2026-12-14: every frame but
+the first one rebuilt, which left a restart's first frame and any one-frame rebuild out). Every frame is rebuilt once
+and cached in runs/cache (`<run>__dt__v2.npz`, the settings inside it; copied by `sync.py` with the summary).
+Since 2026-12-14 the rebuild runs in the background and only once Time traces is opened: one frame, then twice as
+many each time, the file rewritten after each. The tab says how far it has got, and the other tabs work meanwhile
+(run E, 393 frames: 424 s; prod_drifts_m4_cfl34_pos, 146 frames: about 3 min). Once every frame is cached, the tab
+reads no frame.
 
 What it finds (2026-11-19):
 - **Sim 1** (prod_D1_coll): the rebuild reproduces every step (taken / rebuilt: median 0.9997, 0.9659 to 1.0013 over
@@ -406,7 +409,7 @@ What it finds (2026-11-19):
 
 Limits: the limits exist at frames only; overlays are not drawn; a neutral species' own limit and LBO collisions are
 not rebuilt; ω<sub>H</sub> needs the field energy at a frame's time. Checked (`check_viewer.py` part_dtlimits): Sim 1
-and Sim 2 reproduced (each frame after the first within 5 %), their leading terms, ω<sub>H</sub> binding at none, one
+and Sim 2 reproduced (each frame but frame 0 within 5 %), their leading terms, ω<sub>H</sub> binding at none, one
 W per run, a frame rebuilt again equal to its cached row, the 2025 re-run flagged, the empty run's reason.
 
 ## Downloading some panels of a chart (2026-11-28)
