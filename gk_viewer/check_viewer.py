@@ -3837,15 +3837,16 @@ DT_FRAME_TOL = 0.05  # every frame after the first: the step taken within 5 % of
 
 
 def part_dtlimits():
-  """What sets the time step (2026-11-19): gkview.dt_limits rebuilds each frame's CFL and omega_H limits from the
-  files the way the library takes its step. On Sim 1 (drifts) and Sim 2 (none) it reproduces the steps taken: their
-  median within gkview's margin (twice the library's 1 % keep-the-step rule) of the rebuilt one, every frame after
-  the first within DT_FRAME_TOL; Sim 1's step is set by the electrons' parallel streaming, Sim 2's by their mirror
-  force (the larger share of the CFL rate, at most of their frames); omega_H binds at none; the polarization weight is the
-  same in every block. The 2025 re-run (an older library) is not reproduced, and its chart and note say so. A run
-  whose frames are all cached opens with no setup built (no geometry read: Sim 1's took 10 s). A frame rebuilt again
-  equals its cached row; the chart and the note build at the first and last frames; the empty run has
-  none and says why."""
+  """What sets the time step (2026-11-19; postgkyl's gk_dt_limits since 2026-12-14): gkview.dt_limits gives each
+  frame's CFL and omega_H limits, rebuilt from the files the way the library takes its step. On Sim 1 (drifts) and
+  Sim 2 (none) it reproduces the steps taken: their median within postgkyl's margin (twice the library's 1 %
+  keep-the-step rule) of the rebuilt one, every frame after the first within DT_FRAME_TOL; Sim 1's step is set by
+  the electrons' parallel streaming, Sim 2's by their mirror force (the larger share of the CFL rate, at most of
+  their frames); omega_H binds at none; the polarization weight is the same in every block. The 2025 re-run (an
+  older library) is not reproduced, and its chart and note say so. A run whose frames are all kept opens without
+  running postgkyl; a frame rebuilt again (postgkyl on it alone) equals its kept row; the chart and the note build
+  at the first and last frames; the empty run has none and says why."""
+  import tempfile
   import gkview as gv
   import viewer_plots as vp
   runs = {
@@ -3853,59 +3854,81 @@ def part_dtlimits():
       for lab, d, dflt, _ in gv.SIMS if lab in ('Sim 1', 'Sim 2', '2025 re-run')
   }
   lead = {'Sim 1': 'streaming', 'Sim 2': 'mirror'}
+  bridge = gv.pgkyl_bridge
   for lab, run in runs.items():
-    gv.dt_limits(run)  # every frame cached, and the settings file beside them
-    gv._DT_SETUP.pop(run.path, None)
-    t0 = time.time()
-    lim = gv.dt_limits(run)
-    lazy = (run.path not in gv._DT_SETUP, time.time() - t0)
+    try:
+      gv.dt_limits(run)  # every frame kept
+      calls = []
+      gv.pgkyl_bridge = lambda *a: calls.append(a) or bridge(*a)
+      t0 = time.time()
+      lim = gv.dt_limits(run)
+    except RuntimeError as e:
+      check(False, f'{lab}: no time-step limits ({e})')
+      continue
+    finally:
+      gv.pgkyl_bridge = bridge
     if lim['why']:
       check(False, f'{lab}: no time-step limits ({lim["why"]})')
       continue
     check(
-        lazy[0],
-        f'{lab}: its limits all cached, opening them again reads no geometry (no setup built; {lazy[1]:.2f} s)'
-    )
-    st = gv.dt_setup(run)[0]  # to rebuild a frame again
-    med, lo, hi = gv.dt_agreement(lim)
-    r = lim['taken'][1:] / np.fmin(lim['dt_cfl'][1:], lim['dt_H'][1:])
+        not calls,
+        f'{lab}: its limits all kept, opening them again runs no postgkyl ({len(calls)} calls; '
+        f'{time.time() - t0:.2f} s)')
+    med, lo, hi = lim['agreement']
+    r = lim['taken'][1:] / np.fmin(lim['dt_cfl'][1:], lim['dt_omegaH'][1:])
     r = r[np.isfinite(r)]
-    k = int(lim['frames'][len(lim['frames']) // 2])
-    again = gv._dt_one(run, st, k)
-    row = int(np.where(lim['frames'] == k)[0][0])
-    same = all(
-        np.allclose(
-            np.asarray(again[key], float), lim[key][row], rtol=1e-12, atol=0)
-        for key in again)
+    row = len(lim['frames']) // 2
+    k = int(lim['frames'][row])
+    with tempfile.TemporaryDirectory(
+    ) as tmp:  # postgkyl on frame k alone, kept apart
+      spec = gv.dt_spec(run)
+      again = gv.pgkyl_bridge(
+          'pgkyl_dtlimits.py',
+          dict(spec,
+               frames=[k],
+               stamps=[spec['stamps'][row]],
+               cache=os.path.join(tmp, 'dt.npz'),
+               count=1), 'gk_dt_limits')
+    keys = [
+        key for key in again
+        if key in ('time', 'dt_cfl', 'dt_omegaH', 'cfl_cell', 'omegaH_at',
+                   'v_at') or '|' in key
+    ]
+    same = bool(keys) and all(
+        np.allclose(np.asarray(again[key][0], float),
+                    np.asarray(lim[key][row], float),
+                    rtol=1e-12,
+                    atol=0,
+                    equal_nan=True) for key in keys)
     notes = [vp.dtlimits_note(run, lim, int(f)) for f in lim['frames'][[0, -1]]]
-    fig = vp.dtlimits_figure(run, lim, gv.dt_history(run), lim['t'][-1])
+    fig = vp.dtlimits_figure(run, lim, gv.dt_history(run), lim['time'][-1])
     warned = any('not reproduced' in (a.text or '')
                  for a in fig.layout.annotations)
     W = re.search(r'blocks agree to (\S+)\)', ' '.join(lim['notes']))
     if lab in lead:
       n = lead[lab]
       top = [
-          max(gv.DT_TERMS, key=lambda m: lim[f'share|{m}'][i])
-          for i in range(len(lim['t']))
+          max(lim['terms'], key=lambda m: lim[f'share|{m}'][i])
+          for i in range(len(lim['time']))
       ]
-      H = int((lim['dt_H'] < lim['dt_cfl']).sum())
+      H = int((lim['dt_omegaH'] < lim['dt_cfl']).sum())
       check(
-          gv.dt_reproduced(lim) and np.all(np.abs(r - 1) <= DT_FRAME_TOL)
+          lim['reproduced'] and np.all(np.abs(r - 1) <= DT_FRAME_TOL)
           and top.count(n) > len(top) / 2 and H == 0 and same and not warned
           and W and float(W.group(1)) < 1e-12
           and all('reproduces' in x and 'CFL limit' in x for x in notes),
-          f'{lab}: the step rebuilt at its {len(lim["t"])} frames: taken / rebuilt median {med:.4f} '
+          f'{lab}: the step rebuilt at its {len(lim["time"])} frames: taken / rebuilt median {med:.4f} '
           f'({lo:.4f}-{hi:.4f}, every frame after the first within {DT_FRAME_TOL:.0%}); set by the CFL limit, '
           f'{vp.DT_TERM_NAME[n]} the larger share at {top.count(n)} of them (the others: '
           f'{ {m: top.count(m) for m in set(top) - {n}} }), omega_H binding at '
-          f'{H} frames; W the same in every block ({W and W.group(1)}); frame {k} rebuilt again == its cached row '
+          f'{H} frames; W the same in every block ({W and W.group(1)}); frame {k} rebuilt again == its kept row '
           f'({same}); the chart and the notes say it reproduces')
     else:
       check(
-          not gv.dt_reproduced(lim) and warned and same
+          not lim['reproduced'] and warned and same
           and all('does not reproduce' in x for x in notes),
           f'{lab}: the rebuild does not reproduce its steps (taken / rebuilt median {med:.3f}, {lo:.3f}-{hi:.3f}): '
-          f'the chart says "not reproduced" ({warned}), the notes say so; frame {k} rebuilt again == its cached '
+          f'the chart says "not reproduced" ({warned}), the notes say so; frame {k} rebuilt again == its kept '
           f'row ({same})')
   e = gv.dt_limits(gv.empty_run())
   check(e == {'why': 'no frames'},
@@ -6066,7 +6089,10 @@ def part_fluxsheath():
 
 # ---------------------------------------------------------------------------------------------------- browser
 DEEP = """window.__deep = s => { const o = []; const w = r => { r.querySelectorAll(s).forEach(e => o.push(e));
-  r.querySelectorAll('*').forEach(e => { if (e.shadowRoot) w(e.shadowRoot); }); }; w(document); return o; };
+  r.querySelectorAll('*').forEach(e => { if (e.shadowRoot) w(e.shadowRoot); }); }; w(document);
+  return o.filter(e => { for (let n = e; n; n = n.parentElement || (n.getRootNode && n.getRootNode().host))
+    if (n.classList && n.classList.contains('gkv-tabpage')) return getComputedStyle(n).display !== 'none';
+    return true; }); };   // (not in the tabs the page keeps hidden: gk_viewer.py's at_charts)
 window.__frame = () => { for (const e of __deep('marimo-slider')) if (/frame/.test(e.dataset.label || '')) {
   const v = JSON.parse(e.dataset.initialValue), steps = JSON.parse(e.dataset.steps || 'null');
   return steps ? steps[v] : v; } return null; };
@@ -6665,15 +6691,25 @@ async def drive_liveplot(page, dbg, n_ev=60):
     note = lambda: c.js(
         "document.getElementById('a').querySelector('.gkv-live-note').textContent"
     )
-    notes = []
-    for f in (out[:1] + [K]):
-      await send(f)
-      await drawn(f)
-      notes.append(await note())
+    j_out = L['frames'].index(out[0]) if out else None
+    playing = stopped = ''
+    fits = False
+    if out:
+      await send(out[0])
+      await drawn(out[0])
+      playing = await note()
+      await asyncio.sleep(
+          1.5)  # stopped there: the page fits the y axes to the frame (settle)
+      stopped = await note()
+      fits = await c.js(
+          f"Object.entries(__L.fit['{j_out}']).every(([k, r]) => {{ const a = document.getElementById('a')"
+          f".querySelector('.js-plotly-plot').layout[k].range; return a[0] === r[0] && a[1] === r[1]; }})"
+      )
     check(
-        len(out) > 0 and K not in out and bool(notes[0]) and not notes[-1],
-        f'a frame past the y axes says so under the chart (frames {out} of Sim 2\'s heat burst, shown at frame '
-        f'{K}: "{notes[0][:60]}..."), the frame shown fits')
+        len(out) > 0 and bool(playing) and not stopped and fits,
+        f'a frame past the y axes says so under the chart while the movie plays (frames {out} of Sim 2\'s heat '
+        f'burst; at frame {out[0] if out else None}: "{playing[:60]}..."), and stopped there, the axes fit it '
+        f'(ranges set: {fits}) and the note goes ({stopped!r})')
     check(
         bool(ready) and paths == ['svg', 'plotly'] and svg_hidden == 0
         and svg_shown == 1 and plotly_hidden == 0,

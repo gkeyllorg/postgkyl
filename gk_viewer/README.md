@@ -372,7 +372,8 @@ phase-space cell where it peaks, the cell that sets the CFL limit. The note unde
 which limit binds and by how much, the cell (species, block and region, R and Z, the v∥ and μ cells) and the shares
 there, how well the rebuild reproduces the steps taken, and where each setting came from.
 
-How (`gkview.dt_limits`; the formulas and their library sources are in the comment over that section): per block
+How (postgkyl's `gk_dt_limits`, `postgkyl.diagnostics.gk.dt_limits`, which `pgkyl_dtlimits.py` runs in the pgkyl
+environment; the formulas and their library sources are in that module, the viewer's own copy is gone): per block
 and species, the library takes min(cfl_frac / max cflrate, cfl_frac_omegaH / ω<sub>H</sub>), the step the smallest of
 all. The rebuild follows its kernels term by term (gk_collisionless_flux surface kernels: 3 / dx max |ẋ| over a face's
 Gauss nodes, 5 / Δv∥ max |v̇∥| on the v∥ faces; BGK's cell-average ν; the anomalous diffusion's 2 c₀(D gˣˣJ)(2/dx)²)
@@ -381,10 +382,10 @@ polarization weight W = Σ n_pol m / B_ref², which no file holds: it is each bl
 ½ ∫ gˣˣJ (∂ₓφ)² (the field energy integrates ½ W gˣˣJ (∂ₓφ)²); every block gives the same W to 1e-15. cfl_frac and
 cfl_frac_omegaH come from the run's options, else the library's defaults (1.0, 1.7); the drifts from its `drifts`
 option, else whichever choice rebuilds its second frame's step. Every frame is rebuilt once and cached in runs/cache
-(`<run>__dt__v1.npz`, and the note's settings in `<run>__dt__v1.json`, both copied by `sync.py` with the summary):
-the first open of a run reads its frames again (Sim 1, 357 frames: 114 s; Sim 2, 31 frames: 26 s; the 2025 re-run,
-401 frames: 61 s), with a progress bar; once they are all cached, opening the run reads neither the frames nor the
-geometry (Sim 1: 10 s of geometry before 2026-11-19's fix).
+(`<run>__dt__v2.npz`, the settings inside it; copied by `sync.py` with the summary). Since 2026-12-14 the rebuild
+runs in the background and only once Time traces is opened: one frame, then twice as many each time, the file
+rewritten after each. The tab says how far it has got, and the other tabs work meanwhile (run E, 393 frames: 424 s;
+prod_drifts_m4_cfl34_pos, 146 frames: about 3 min). Once every frame is cached, the tab reads no frame.
 
 What it finds (2026-11-19):
 - **Sim 1** (prod_D1_coll): the rebuild reproduces every step (taken / rebuilt: median 0.9997, 0.9659 to 1.0013 over
@@ -820,6 +821,38 @@ there, its value on hover.
 
 **The tabs** wrap onto a second line in a narrow window (Run was cut off at the right).
 
+## Tabs that stay, the time step in the background, lighter charts (2026-12-14)
+Measured on run E (393 frames) in headless Chrome against a test server: the kernel's time and what the page
+received.
+
+| | before | now |
+|---|---|---|
+| a tab opened again | 1.2 s, 11.6 MB | 0.01 s, 0.03 MB |
+| a frame step, paused | 1.3 s, 11.7 MB | 0.06 s, 0.16 MB |
+| the quantity changed | 1.2 s, 17 MB | 0.35 s, 6.9 MB |
+| the page loaded | 26 MB | 25 MB |
+| the run changed to prod_drifts_m4_cfl34_pos | 285 s | 1.8 s |
+
+- **Tabs stay in the page.** Before, the cell that built the tabs also read the frame and the Save & export line
+  (which records the open tab), so every tab switch and frame step rebuilt the open tab and threw the others away.
+  Now each tab is built the first time it opens (its own cell, `Lazy`) and stays in the page, hidden while another
+  tab is open; a switch only shows it. Its charts keep following the movie while hidden and draw the movie's frame
+  when shown again. A tab whose inputs changed (the run, the quantity, an option) is rebuilt when it next opens and
+  is shown dimmed until then. The charts that follow the movie are built once, each in a cell of its own, and
+  reused; only what depends on the frame (the Cells table, the Static figure, the sheath chart, the notes) is made
+  again, when its tab next opens (Targets after a frame step: 0.19 s).
+- **The time step in the background.** What sets the time step is rebuilt only when Time traces opens, by
+  postgkyl's `gk_dt_limits` (made 6× faster: run E, 1.1 s a frame), in a thread, the other tabs usable meanwhile
+  (What sets the time step).
+- **Lighter charts.** A chart's float64 arrays go to the page as float32 where float32 holds every value to its 7
+  digits (`movie_widget._f4`): the history heatmaps 2.25 -> 1.13 MB, Balance & power 3.1 -> 1.6 MB. The curves that
+  follow the movie were already float32. Binary messages would not help: marimo sends them as base64 text too. Long
+  traces were already thinned to each bin's minimum and maximum (`viewer_plots.envelope`: run E's 17,000 steps to
+  6,800 points).
+- **A marimo detail.** A widget's connection to the page, and a `mo.Thread`, belong to the cell that was running
+  when it was made, and are closed when that cell runs again. A chart built inside the cell that lays out the tabs
+  therefore stopped following the movie at the next tab switch. `owned_by` hands them to the cell that keeps them.
+
 ## Run it anywhere: a mirror (2026-11-13)
 On another machine (a laptop) the viewer runs on a mirror of the runs, so it keeps working while the machine that
 holds them is down. Set up there: a checkout of this branch (Setup), and its `viewer.json`: the remote's `sims`, a
@@ -923,8 +956,10 @@ Fetch from Flux on a laptop still delivers to Perlmutter's data directory (`fetc
   Their axes hold still. A y axis with moving curves spans them over the frames the movie plays (as its colour
   scale), leaving out frames whose extremes stand far from the rest (beyond 3 interquartile ranges past the
   quartiles: Sim 1's start-up to frame ~33, where q_par at the plates reaches 2400 MW/m² against ~130 later; Sim 2's
-  heat burst, frames 6-10 in its targets tab), plus the frame shown and the dotted first frame. A frame that runs
-  past the axes says so under the chart while it plays; paused there, the axes widen to show all of it. An axis a
+  heat burst, frames 6-10 in its targets tab), plus the dotted first frame. A frame that runs past the axes says so
+  under the chart while it plays; paused there, the axes widen to show all of it. (Before 2026-12-14 the axes also
+  held the frame the chart was built at; a chart is now kept while the movie moves on, so they no longer depend on
+  that frame.) An axis a
   cursor would widen (at the first or last frame) spans every position. Where plotly's
   SVG is not laid out as expected (a plotly upgrade) it uses plotly's own updates instead, at most a third of the
   time. A line in pieces (a box's edge values: NaN between them, which plotly draws as one path per piece) is drawn
@@ -948,6 +983,7 @@ Simulations offered: `viewer.json`'s `sims` (`gkview.SIMS`). Shot and equilibriu
 | `movie_widget.py` | the browser-side movie (anywidget: the payload from the cache, and the canvas player in JavaScript), and LivePlot: the tab charts that follow it |
 | `pgkyl_cmd.py` | the pgkyl command equivalent to each curve, cell and map the page draws (click it) |
 | `pgkyl_cells.py` | run in the pgkyl environment: postgkyl's `gk_cell_values` of a sum of drifts, saved for the viewer (Drift arrows) |
+| `pgkyl_dtlimits.py` | run in the pgkyl environment: postgkyl's `gk_dt_limits` for the frames a run's cache lacks, merged into the cache (What sets the time step) |
 | `viewer_state.py` | where the viewer opens: the view keys, state files, the `./view.sh` line, the blocks syntax |
 | `run_options.py` | the Options tab: the driver's options read from its source, the run's values, its jobs, its start-up report |
 | `thomson.py` | measured profiles of the run's shot from `runs/flux/<shot>.h5`: Thomson (MPTS) n_e and T_e, CHERS T_i, TRANSP T_i and n_D; the beam flattop, the averaging window, the placement |
@@ -1466,8 +1502,8 @@ profiles carry Thomson points on both sides. 11-03 run without --browser: 14/14 
   line within 0.05 px; measured 0.0); a click on the movie's strips probes that cell; Save figure writes its file;
   a reload comes back to the frame, probe and tab;
 - a LivePlot alone in a page: a λq line hides at a frame where λq is undefined (no run has one yet), in the SVG path
-  and in plotly's own drawing; a frame past the y axes (Sim 2's heat burst) says so under the chart, the frame shown
-  fits; the plotly fallback (forced with spline curves) follows the frames while the page keeps ≥ 30 frames/s
+  and in plotly's own drawing; a frame past the y axes (Sim 2's heat burst) says so under the chart while the movie
+  plays, and stopped there, the axes fit it and the note goes; the plotly fallback (forced with spline curves) follows the frames while the page keeps ≥ 30 frames/s
   (measured 47-49).
 - Not in the suite (run by hand 11-02, scratchpad): the same page-against-plotly comparison on every live tab, for
   Sim 1 and Sim 2, at the launch frame, the last frame and frame 0: within 0.005 px everywhere.

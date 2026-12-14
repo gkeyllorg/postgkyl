@@ -1591,25 +1591,24 @@ def _summary_one(run, fr, t, fr0):
 
 CACHES = {
     'summary': ('', CACHE_VERSION),
-    'dt': ('dt__', 1
-           )  # bump when a time-step limit's definition changes (dt_limits_one)
+    # bump when pgkyl_dtlimits.py's rows change (2: postgkyl's gk_dt_limits)
+    'dt': ('dt__', 2),
 }  # per-frame cache files of a run: kind -> (name part, version)
 
 
 def cache_path(run_path, kind='summary', ext='npz'):
   """The per-frame cache file of one kind (CACHES) of the run at run_path (named by its place under base: the same
-    on a mirror); ext 'json': the settings file kept beside it (dt_limits)."""
+    on a mirror)."""
   rel = os.path.relpath(run_path, BASE).replace(os.sep, '__')
   part, version = CACHES[kind]
   return os.path.join(CACHE_DIR, f'{rel}__{part}v{version}.{ext}')
 
 
 def cache_files(run_path):
-  """Every cache file the run at run_path may have: each kind's per-frame file, the time-step limits' settings, and
-    the drifts' (drift_cache_path) present."""
-  return [cache_path(run_path, k)
-          for k in CACHES] + [cache_path(run_path, 'dt', 'json')] + sorted(
-              glob.glob(drift_cache_path(run_path, ('*', ), None)))
+  """Every cache file the run at run_path may have: each kind's per-frame file and the drifts' (drift_cache_path)
+    present."""
+  return [cache_path(run_path, k) for k in CACHES] + sorted(
+      glob.glob(drift_cache_path(run_path, ('*', ), None)))
 
 
 def frame_cache(run, path, one, progress=None):
@@ -2254,468 +2253,98 @@ def field_energy(run):
 
 
 # ------------------------------------------------------------------------------------------------ time-step limits
-# What sets the time step, rebuilt from the frames the way the library takes it (gyrokinetic.c gyrokinetic_rhs,
-# gk_species_kinetic.c): per block and species dt = min(cfl_frac / max cflrate, cfl_frac_omegaH / omega_H), the step
-# the smallest over all of them. cflrate sums, per phase-space cell, each term's rate:
-#   x and z (ker/gk_collisionless_flux surfx, surfy): 3 / dx max |xdot| over the Gauss nodes of the cell's lower face
-#     (v_par at its 3, mu at its 2). z: v_par b.grad z (streaming), with the drifts also (m v_par^2 / q) (curl b / B)^z
-#     (curvature) - (b_y / q J B) mu d_x B (grad B) - (b_y / J B) d_x phi (E x B); x: the drifts with d_z (signs
-#     flipped), no streaming;
-#   v_par (surfvpar, interior faces): 5 / dv_par (the narrower cell of the two) max |v_par dot| at the volume Gauss
-#     nodes: -(b.grad z / m) (q d_z phi (E_par) + mu d_z B (mirror force)); with the drifts also -(v_par / q) (curl b /
-#     B).grad H, their energy exchange, counted with the magnetic drifts;
-#   BGK collisions (vlasov/zero/bgk_collisions.c): the cell average of nu_sum;
-#   anomalous diffusion (ker/gk_anomalous_diffusion vol): 2 c0(D g^xx J) (2 / dx)^2.
-# A direction's rate is split among its terms by their sizes at its fastest node (they add inside one |.|).
-# omega_H = |q| sqrt(n_max / m) gf (gk_species_kinetic_omegaH_dt), n_max the block's largest cell-average density, gf
-# the largest cell average of (cmag J_tot^-1 2 pi / dz) (k_x^2 W g^xx J)^-1/2 (gyrokinetic.c omegaH_init), k_x = pi /
-# the block's x extent, W = sum_s n_pol,s m_s / B_ref^2 the polarization weight. The runs do not write W: it is the
-# block's field energy over 1/2 int g^xx J (d_x phi)^2 (the field energy is 1/2 int W g^xx J (d_x phi)^2,
-# gkyl_array_integrate_op_eps_gradperp_sq).
-DT_TERMS = ('streaming', 'exb', 'magnetic', 'epar', 'mirror', 'collisions',
-            'diffusion')
-LIB_CFL_FRAC, LIB_CFL_FRAC_OMEGAH = 1.0, 1.7  # the library's, for an input of 0 (gyrokinetic.c)
-LIB_DT_STICK = 0.01  # gyrokinetic_rhs keeps the step it was given when the new limit is less than 1 % below it
-GAUSS2 = 1 / np.sqrt(3)
-GAUSS3 = np.sqrt(0.6)
-
-
-@dataclass(frozen=True)
-class DtSetup:
-  """What a run's time step is made of, fixed for the run (dt_setup)."""
-  cfl: float  # cfl_frac
-  cfl_H: float  # cfl_frac_omegaH
-  drifts: bool  # the magnetic and E x B drifts (GKYL_GK_COLLISIONLESS_ES), else none (ES_NO_BY)
-  species: tuple  # the charged species (each one's own limits)
-  geo: dict  # block -> geometry (_dt_geometry)
-  vel: dict  # (block, species) -> (v_par0, v_par1, mu0, mu1): each velocity cell's map, centre + slope x eta
-  D: dict  # (block, species) -> per cell c0 of D g^xx J (the diffusion's rate), or None
-  gf: dict  # block -> the omega_H geometric factor (nan: W unknown)
-  notes: tuple  # where each setting came from
-
-
 def _data(path):
   return np.asarray(read_gkyl(path)['data'])
 
 
-def _at(c, x, y):
-  """p = 1 modal fields c (..., 4) at (x, y) of each cell."""
-  return c[..., :4] @ ser_phi(x, y)
-
-
-def _ddx(c, y, dx):
-  """d/dx of p = 1 modal fields c at the cells' y (their x derivative is the same at every x)."""
-  return 2 / dx * (np.sqrt(3) / 2 * c[..., 1] + 1.5 * c[..., 3] * y)
-
-
-def _ddz(c, x, dz):
-  return 2 / dz * (np.sqrt(3) / 2 * c[..., 2] + 1.5 * c[..., 3] * x)
-
-
-def _project(f):
-  """The p = 1 expansion of f(x, y) from its values at the 2 x 2 Gauss nodes (as the library projects)."""
-  return sum(
-      np.multiply.outer(f(x, y), ser_phi(x, y)) for x in (-GAUSS2, GAUSS2)
-      for y in (-GAUSS2, GAUSS2))
-
-
-def _weak_mul(a, b):
-  return np.einsum('kij,...i,...j->...k', SER_T, a, b)
-
-
-def _dt_geometry(run, b):
-  """Block b's geometry the rates use: modal fields (nx, nz, 4) by name, b.grad z as 'bz' (B3overB, or B3 / bmag
-    where the run wrote no B3overB), the Hamiltonian's |B| as 'Bh' (geo_corn_bmag, gk_collisionless_flux.c), and its
-    cell sizes dx, dz and x extent Lx."""
-  g = {
-      w: _data(run.f(b, f'geo_int_{w}'))
-      for w in ('gxxj', 'cmag', 'jacobtot_inv', 'bmag', 'dualcurlbhatoverB',
-                'bioverJB')
-  }
-  g['Bh'] = _data(run.f(b, 'geo_corn_bmag'))
-  p = run.f(b, 'geo_int_B3overB')
-  if os.path.exists(p):
-    g['bz'] = _data(p)
-  else:
-    B3 = _data(run.f(b, 'geo_int_B3'))
-    g['bz'] = _project(lambda x, y: _at(B3, x, y) / _at(g['bmag'], x, y))
-  d = read_gkyl(run.f(b, 'geo_int_gxxj'))
-  g['dx'], g['dz'] = (d['upper'] - d['lower']) / np.array(d['cells'])
-  g['Lx'] = d['upper'][0] - d['lower'][0]
-  return g
-
-
-def _dt_velocity(run, b, s):
-  """(v_par centre, v_par slope, mu centre, mu slope) of each velocity cell: v_par = centre + slope eta in the cell
-    (its map, <s>_mapc2p_vel: p = 1 along each velocity direction)."""
-  vm = _data(run.f(b, f'{s}_mapc2p_vel'))
-  return (vm[:, 0, 0] / np.sqrt(2), vm[:, 0, 1] * np.sqrt(1.5),
-          vm[0, :, 2] / np.sqrt(2), vm[0, :, 3] * np.sqrt(1.5))
-
-
-def _energy_over_W(g, phi):
-  """The block's field energy over its polarization weight W: 1/2 int g^xx J (d_x phi)^2 (the library's integral,
-    gkyl_array_integrate_op_eps_gradperp_sq_2x_ser_p1, cell volume dx dz / 4)."""
-  c1, c3, G = phi[..., 1], phi[..., 3], g['gxxj']
-  return float(
-      np.sum(6 / g['dx']**2 * 0.5 *
-             (G[..., 0] * (c1**2 + c3**2) + 2 * G[..., 2] * c1 * c3) * g['dx'] *
-             g['dz'] / 4))
-
-
-def polarization_weight(run, b, geo):
-  """(W, frame) of block b from its field energy at the first frame after the first whose potential gives it (the
-    energy sampled at the frame's time); (nan, None) when none does."""
-  p = run.f(b, 'field_energy')
-  if not os.path.exists(p):
-    return np.nan, None
-  t, E = read_dynvec(p)
-  frames = run.frames()
-  for k in frames[1:4] or frames[:1]:
-    tk = run.time(k)
-    i = np.where(np.isclose(t, tk, rtol=1e-9, atol=0))[0]
-    K = _energy_over_W(geo, _data(run.f(b, 'field', k)))
-    if len(i) and K > 0:
-      return float(E[i[-1], 0] / K), k
-  return np.nan, None
-
-
-def _omegaH_gf(g, W):
-  par = _weak_mul(g['cmag'], g['jacobtot_inv']) * (2 * np.pi / g['dz'])
-  perp = (np.pi / g['Lx'])**2 * W * g['gxxj']
-  with np.errstate(invalid='ignore'):
-    inv = _project(lambda x, y: _at(perp, x, y)**-0.5)
-  return float(np.nanmax(_weak_mul(par, inv)[..., 0] / 2))
-
-
-def _direction(pieces, factor):
-  """One direction's rate per phase-space cell (nx, nz, nv, nmu): factor max |sum of pieces| over the nodes (the
-    last axis), split among the pieces by their sizes at that node: {term: its part}; and {term: factor max |piece|}
-    per cell (the term's own rate in this direction)."""
-  shape = np.broadcast_shapes(*[np.shape(p) for p in pieces.values()])
-  P = {n: np.broadcast_to(p, shape) for n, p in pieces.items()}
-  a = np.abs(sum(P.values()))
-  i = np.argmax(a, -1)[..., None]
-  rate = factor * np.take_along_axis(a, i, -1)[..., 0]
-  size = {n: np.abs(np.take_along_axis(p, i, -1)[..., 0]) for n, p in P.items()}
-  tot = sum(size.values())
-  with np.errstate(invalid='ignore', divide='ignore'):
-    parts = {n: np.where(tot > 0, rate * v / tot, 0.0) for n, v in size.items()}
-  own = {n: factor * np.abs(p).max(-1) for n, p in P.items()}
-  return parts, own
-
-
-def _rates(geo, vel, q, m, phi, drifts):
-  """The CFL rate of the collisionless terms per phase-space cell (nx, nz, nv, nmu): {term: its part of the rate},
-    {term: its own rate}, both summed over the directions."""
-  vp0, vp1, mu0, mu1 = vel
-  VQ = np.stack([vp0 + vp1 * e for e in (-GAUSS3, 0.0, GAUSS3)],
-                -1)[None, None, :, None, :, None]  # (1, 1, nv, 1, 3, 1)
-  MQ = np.stack([mu0 + mu1 * e for e in (-GAUSS2, GAUSS2)],
-                -1)[None, None, None, :, None, :]  # (1, 1, 1, nmu, 1, 2)
-  c = lambda a: a[:, :, None, None, None, None
-                  ]  # noqa: E731  a conf field (nx, nz) against the velocity nodes
-  dx, dz, bz, Bh = geo['dx'], geo['dz'], geo['bz'], geo['Bh']
-  cx, cz = geo['dualcurlbhatoverB'][..., 0:4], geo['dualcurlbhatoverB'][...,
-                                                                        8:12]
-  by = geo['bioverJB'][..., 4:8]
-  flat = lambda a: a.reshape(a.shape[:4] + (-1, )
-                             )  # noqa: E731  (v_par, mu) nodes as one axis
-  dirs = []
-  z = {'streaming': [], 'magnetic': [], 'exb': []}
-  for x in (-GAUSS2, GAUSS2):  # the lower z face
-    z['streaming'].append(flat(VQ * c(_at(bz, x, -1)) + 0 * MQ))
-    if drifts:
-      z['magnetic'].append(
-          flat(m * VQ**2 / q * c(_at(cz, x, -1)) -
-               c(_at(by, x, -1) * _ddx(Bh, -1, dx)) / q * MQ))
-      z['exb'].append(flat(-c(_at(by, x, -1) * _ddx(phi, -1, dx)) +
-                           0 * VQ * MQ))
-  dirs.append(({n: np.concatenate(v, -1) for n, v in z.items() if v}, 3 / dz))
-  if drifts:  # the lower x face
-    xs = {'magnetic': [], 'exb': []}
-    for y in (-GAUSS2, GAUSS2):
-      xs['magnetic'].append(
-          flat(m * VQ**2 / q * c(_at(cx, -1, y)) +
-               c(_at(by, -1, y) * _ddz(Bh, -1, dz)) / q * MQ))
-      xs['exb'].append(
-          flat(c(_at(by, -1, y) * _ddz(phi, -1, dz)) + 0 * VQ * MQ))
-    dirs.append(({n: np.concatenate(v, -1) for n, v in xs.items()}, 3 / dx))
-  # v_par faces: each cell's lower one (none for the first cell), at the volume nodes
-  VS = (vp0 - vp1)[None, None, :, None, None]  # v_par on the face
-  M2 = MQ[..., 0, :]  # (1, 1, 1, nmu, 2)
-  cv = lambda a: a[:, :, None, None, None]  # noqa: E731
-  v = {'epar': [], 'mirror': [], 'magnetic': []}
-  for x in (-GAUSS2, GAUSS2):
-    for y in (-GAUSS2, GAUSS2):
-      b_z = _at(bz, x, y)
-      v['epar'].append(cv(-b_z * q * _ddz(phi, x, dz) / m) + 0 * VS * M2)
-      v['mirror'].append(-cv(b_z * _ddz(Bh, x, dz) / m) * M2 + 0 * VS)
-      if drifts:
-        v['magnetic'].append(
-            -VS / q * (cv(_at(cx, x, y)) *
-                       (cv(q * _ddx(phi, y, dx)) + cv(_ddx(Bh, y, dx)) * M2) +
-                       cv(_at(cz, x, y)) *
-                       (cv(q * _ddz(phi, x, dz)) + cv(_ddz(Bh, x, dz)) * M2)))
-  dv = np.zeros(len(vp0))
-  dv[1:] = 2 * np.minimum(vp1[1:],
-                          vp1[:-1])  # the narrower of the two cells' widths
-  fv = np.divide(5.0, dv, out=np.zeros_like(dv), where=dv > 0)[None, None, :,
-                                                               None]
-  dirs.append(({n: np.concatenate(a, -1) for n, a in v.items() if a}, fv))
-  parts, own = {}, {}
-  for pieces, factor in dirs:
-    p, o = _direction(pieces, factor)
-    for n in p:
-      parts[n] = parts.get(n, 0) + p[n]
-      own[n] = own.get(n, 0) + o[n]
-  return parts, own
-
-
-def _diffusion_rate(run, b, s, geo):
-  """c0 of D g^xx J per cell (nx, nz) of block b, species s: the anom_diff_0 file, else the uniform D the run records
-    times geo_int_gxxj; None without diffusion on record."""
-  p = run.f(b, f'{s}_anom_diff', 0)
-  if os.path.exists(p):
-    return _data(p)[..., 0]
-  D, _ = recorded_uniform_D(run)
-  return D * geo['gxxj'][..., 0] if D is not None else None
-
-
-def _dt_one(run, st, k, drifts=None):
-  """Frame k's limits: {'t', 'dt_cfl', 'dt_H', 'cfl_at' (block, species index, i, j, i_vpar, i_mu of the cell whose
-    rate sets dt_cfl, the files' own indices), 'H_at' (block, species index), 'v_at' (v_par, mu at that cell's
-    centre), 'share|<term>' (each term's part of that cell's rate), 'alone|<term>' (cfl over the term's own largest
-    rate)}. drifts: st's, or the one given (dt_setup's choice)."""
-  drifts = st.drifts if drifts is None else drifts
-  best = (0.0, None)  # (rate, (b, si, idx, parts at idx))
-  own_max = dict.fromkeys(DT_TERMS, 0.0)
-  dtH, H_at = np.inf, (np.nan, np.nan)
-
-  def block(b):
-    phi = _data(run.f(b, 'field', k))
-    res = []
-    for si, s in enumerate(st.species):
-      q, m = run.charge[s], run.mass[s]
-      parts, own = _rates(st.geo[b], st.vel[(b, s)], q, m, phi, drifts)
-      shape = next(iter(parts.values())).shape
-      p = run.f(b, f'{s}_bgk_nu_sum', k)
-      if os.path.exists(p):
-        parts['collisions'] = own['collisions'] = np.broadcast_to(
-            (_data(p)[..., 0] / 2)[:, :, None, None], shape)
-      if st.D[(b, s)] is not None:
-        parts['diffusion'] = own['diffusion'] = np.broadcast_to(
-            (2 * st.D[(b, s)] * (2 / st.geo[b]['dx'])**2)[:, :, None,
-                                                          None], shape)
-      R = sum(parts.values())
-      idx = np.unravel_index(np.argmax(R), R.shape)
-      n_max = float((_data(run.f(b, f'{s}_M0', k))[..., 0] / 2).max())
-      om = abs(q) * np.sqrt(max(n_max, 0.0) / m) * st.gf[b]
-      res.append((si, float(R[idx]), idx, {
-          n: float(v[idx])
-          for n, v in parts.items()
-      }, {
-          n: float(v.max())
-          for n, v in own.items()
-      }, st.cfl_H / om if om > 0 else np.inf))
-    return b, res
-
-  with ThreadPoolExecutor(4) as ex:
-    for b, res in ex.map(block, range(run.nb)):
-      for si, rate, idx, at, own, dth in res:
-        if rate > best[0]:
-          best = (rate, (b, si, idx, at))
-        for n, v in own.items():
-          own_max[n] = max(own_max[n], v)
-        if dth < dtH:
-          dtH, H_at = dth, (b, si)
-  rate, (b, si, idx, at) = best
-  vp0, vp1, mu0, _ = st.vel[(b, st.species[si])]
-  if len(
-      st.species
-  ) < 2:  # an adiabatic or Boltzmann closure: the library applies no omega_H limit
-    dtH = np.inf
-  elif not all(np.isfinite(v)
-               for v in st.gf.values()):  # no polarization weight: not rebuilt
-    dtH = np.nan
-  out = {
-      't': run.time(k),
-      'dt_cfl': st.cfl / rate,
-      'dt_H': dtH,
-      'cfl_at': np.array((b, si) + tuple(idx), float),
-      'H_at': np.array(H_at, float),
-      'v_at': np.array([vp0[idx[2]], mu0[idx[3]]])
-  }
-  for n in DT_TERMS:
-    out[f'share|{n}'] = at.get(n, 0.0) / rate
-    out[f'alone|{n}'] = st.cfl / own_max[n] if own_max[n] > 0 else np.inf
-  return out
-
-
-def taken_after(run, t):
-  """The step the run took from each time t (its -dt file: the first step written after t); nan past its end."""
-  td, vd = dt_history(run)
-  i = np.searchsorted(td, t, side='right')
-  return np.where(i < len(vd), vd[np.minimum(i, len(vd) - 1)], np.nan)
-
-
-_DT_SETUP = {}
-
-
-def dt_setup(run):
-  """The run's DtSetup, or (None, why) when its files cannot give one. cfl_frac and cfl_frac_omegaH: its launch
-    options, else the library's defaults; the drifts: its 'drifts' option, else the choice (with or without) whose
-    rebuilt step at its second frame is the nearer the step it took."""
-  if run.path in _DT_SETUP:
-    return _DT_SETUP[run.path]
-  if not run.nb or not run.frames():
-    return None, 'no frames'
+def dt_settings(run):
+  """postgkyl gk_dt_limits' settings for the run: its cfl_frac and cfl_frac_omegaH (its launch options; None: the
+    library's defaults), whether it had the drifts (its 'drifts' option, else 'auto': postgkyl's choice, the one
+    whose rebuilt step at its second frame is the nearer the step it took), and the uniform D it records (for a run
+    that wrote no anom_diff file; None: none)."""
   opts = launch_options(run)
-  notes = []
-
-  def frac(key, lib):
-    v = float(opts.get(key, 0) or 0)
-    notes.append(f'{key} {v:g} (its options)' if v > 0 else
-                 f'{key} {lib:g} (the library\'s default: none in its options)')
-    return v if v > 0 else lib
-
-  cfl, cfl_H = frac('cfl_frac', LIB_CFL_FRAC), frac('cfl_frac_omegaH',
-                                                    LIB_CFL_FRAC_OMEGAH)
-  species = tuple(s for s in run.species if run.charge[s] != 0)
-  if len(species) < len(run.species):
-    notes.append('the neutral species\' own limit is not rebuilt')
-  try:
-    geo = {b: _dt_geometry(run, b) for b in range(run.nb)}
-    vel = {
-        (b, s): _dt_velocity(run, b, s)
-        for b in range(run.nb)
-        for s in species
-    }
-  except FileNotFoundError as e:
-    out = (None, f'the run wrote no {os.path.basename(e.filename)}')
-    _DT_SETUP[run.path] = out
-    return out
-  D = {
-      (b, s): _diffusion_rate(run, b, s, geo[b])
-      for b in range(run.nb)
-      for s in species
-  }
-  gf, Ws = {}, []
-  for b in range(run.nb):
-    W, kW = polarization_weight(run, b,
-                                geo[b]) if len(species) > 1 else (np.nan, None)
-    gf[b] = _omegaH_gf(geo[b], W) if np.isfinite(W) else np.nan
-    Ws.append(W)
-  if len(species) < 2:
-    notes.append(
-        'one charged species (adiabatic or Boltzmann closure): no omega_H limit'
-    )
-  elif not np.isfinite(Ws).all():
-    notes.append(
-        'omega_H not rebuilt: no field energy at a frame\'s time to give the polarization weight'
-    )
-  else:
-    notes.append(
-        f'polarization weight W = {np.median(Ws):.4g} kg m^-3 T^-2 from the field energy (blocks agree to '
-        f'{(max(Ws) - min(Ws)) / np.median(Ws):.1e})')
-  st = DtSetup(cfl, cfl_H, False, species, geo, vel, D, gf, ())
-  if 'drifts' in opts:
-    drifts = opts['drifts'].lower() in ('1', 'true', 'yes')
-    notes.append(f'drifts {"on" if drifts else "off"} (its options)')
-  else:  # not on record: the choice that rebuilds the step it took
-    frames = run.frames()
-    k = frames[1] if len(frames) > 1 else frames[0]
-    taken = float(taken_after(run, run.time(k)))
-    gap = {}
-    for d in (True, False):
-      r = _dt_one(run, st, k, d)
-      gap[d] = abs(taken / np.nanmin([r['dt_cfl'], r['dt_H']]) - 1)
-    if np.isfinite(taken):
-      drifts = gap[True] <= gap[False]
-      notes.append(
-          f'drifts {"on" if drifts else "off"}: not in its options; the rebuild at frame {k} is '
-          f'{gap[True]:.1%} from the step taken with them, {gap[False]:.1%} without'
-      )
-    else:
-      drifts = True
-      notes.append(
-          'drifts on: neither in its options nor a step taken to choose by')
-  out = (DtSetup(cfl, cfl_H, drifts, species, geo, vel, D, gf,
-                 tuple(notes)), '')
-  _DT_SETUP[run.path] = out
-  return out
+  frac = lambda key: float(opts[key]) if float(opts.get(key, 0) or 0
+                                               ) > 0 else None  # noqa: E731
+  drifts = 'auto' if 'drifts' not in opts else 'on' if opts['drifts'].lower(
+  ) in ('1', 'true', 'yes') else 'off'
+  return dict(cfl_frac=frac('cfl_frac'),
+              cfl_frac_omegaH=frac('cfl_frac_omegaH'),
+              drifts=drifts,
+              diffusivity=recorded_uniform_D(run)[0])
 
 
-class _NoLimits(Exception):
-  """dt_setup found no setup (its reason the message)."""
+def dt_spec(run):
+  """pgkyl_dtlimits.py's spec for the run, without its count: postgkyl's gk_dt_limits arguments (dt_settings), every
+    frame written with its stamp, the cache file."""
+  frames = run.frames()
+  return dict(name=run.stem,
+              species=list(run.species),
+              path=run.path,
+              settings=dt_settings(run),
+              frames=[int(k) for k in frames],
+              stamps=[int(run.stamp(k)) for k in frames],
+              cache=cache_path(run.path, 'dt'))
 
 
-def _dt_info(st):
-  """What the note on the limits needs of a DtSetup: the charged species, each '<block>|<species>' velocity grid's
-    cells [n_vpar, n_mu], where each setting came from (JSON)."""
-  return {
-      'species': list(st.species),
-      'vel_cells': {
-          f'{b}|{s}': [len(v[0]), len(v[2])]
-          for (b, s), v in st.vel.items()
-      },
-      'notes': list(st.notes)
-  }
+def _dt_view(z):
+  """pgkyl_dtlimits.py's arrays as the viewer reads them: its JSON entries parsed, its scalars plain, 'why' ''."""
+  out = {k: z[k] for k in z}
+  for k in ('species', 'vel_cells', 'notes'):
+    out[k] = json.loads(str(z[k]))
+  out['agreement'] = tuple(float(v) for v in z['agreement'])
+  out['reproduced'], out['drifts'] = bool(z['reproduced']), bool(z['drifts'])
+  out['terms'] = [str(n) for n in z['terms']]
+  out['done'], out['total'] = int(z['done']), int(z['total'])
+  return out | {'why': ''}
 
 
-def dt_limits(run, progress=None):
-  """Per-frame time-step limits (_dt_one's entries, key -> [n_frames, ...]) over every frame written, cached on disk
-    (frame_cache, cache kind 'dt'), with 'taken' (the step the run took from each frame), _dt_info's entries (kept
-    beside the cache, so that a run whose frames are all cached reads no geometry) and 'why' (why there are none:
-    '' when there are). The setup (dt_setup) is built only for frames to compute or a missing settings file."""
+def _dt_cache(spec):
+  """The arrays of spec's cache file where it was made with spec's settings for the frames spec names, as written
+    now (each stamp the same); else None."""
+  if not os.path.exists(spec['cache']):
+    return None
+  with np.load(spec['cache']) as f:
+    if (str(f['settings']) == json.dumps(spec['settings'], sort_keys=True)
+        and np.array_equal(f['frames'], spec['frames'])
+        and np.array_equal(f['stamps'], spec['stamps'])):
+      return {k: f[k] for k in f.files}
+  return None
+
+
+def dt_kept(run):
+  """dt_limits' result where the run's cache file already holds every frame as written now (no postgkyl to run);
+    else None."""
+  if not run.nb or not run.frames():
+    return None
+  z = _dt_cache(dt_spec(run))
+  return _dt_view(z) if z is not None and int(z['done']) == int(
+      z['total']) else None
+
+
+def dt_limits(run, progress=None, stop=None):
+  """What sets the run's time step at every frame written: postgkyl's gk_dt_limits (pgkyl_dtlimits.py's arrays),
+    from the cache file where it holds every frame as written now with these settings; else the frames it lacks are
+    rebuilt a chunk at a time (one frame, then twice as many each time: the first answer at once, postgkyl's setup
+    paid a few times), the file rewritten after each. progress(done, total) after each chunk; stop(): no more
+    chunks (the frames done stay in the file). {'why': ...} where there are none.
+
+    Raises:
+      RuntimeError: postgkyl failed (its message's end).
+  """
   if not run.nb or not run.frames():
     return {'why': 'no frames'}
-  built = {}
-
-  def setup():
-    if 'st' not in built:
-      st, why = dt_setup(run)
-      if st is None:
-        raise _NoLimits(why)
-      built['st'] = st
-    return built['st']
-
-  info_path = cache_path(run.path, 'dt', 'json')
-  try:
-    out = dict(
-        frame_cache(run, cache_path(run.path, 'dt'),
-                    lambda k: _dt_one(run, setup(), k), progress))
-    info = None
-    if not built and os.path.exists(info_path):
-      with open(info_path) as f:
-        info = json.load(f)
-    if info is None:
-      info = _dt_info(setup())
-      os.makedirs(CACHE_DIR, exist_ok=True)
-      with open(info_path + '.tmp', 'w') as f:
-        json.dump(info, f)
-      os.replace(info_path + '.tmp', info_path)
-  except _NoLimits as e:
-    return {'why': str(e)}
-  out.update(info, taken=taken_after(run, out['t']), why='')
-  return out
-
-
-def dt_agreement(lim):
-  """(median, smallest, largest) of the step taken over the rebuilt one, from the second frame on (the first step
-    starts from the initial condition); nans without two such frames."""
-  r = lim['taken'][1:] / np.fmin(
-      lim['dt_cfl'][1:],
-      np.where(np.isnan(lim['dt_H'][1:]), np.inf, lim['dt_H'][1:]))
-  r = r[np.isfinite(r)]
-  return (float(np.median(r)), float(r.min()),
-          float(r.max())) if len(r) else (np.nan, ) * 3
-
-
-def dt_reproduced(lim):
-  """Whether the rebuild reproduces the run's steps: the median ratio (dt_agreement) within twice the library's
-    keep-the-step margin (LIB_DT_STICK) of 1."""
-  return abs(dt_agreement(lim)[0] - 1) <= 2 * LIB_DT_STICK
+  spec = dt_spec(run)
+  z = _dt_cache(spec)
+  count = 1
+  while z is None or int(z['done']) < int(z['total']):
+    if stop and stop():
+      break
+    z = pgkyl_bridge('pgkyl_dtlimits.py', dict(spec, count=count),
+                     'gk_dt_limits')
+    if progress:
+      progress(int(z['done']), int(z['total']))
+    count *= 2
+  return _dt_view(z) if int(z['done']) else {'why': 'stopped before a frame'}
 
 
 # --------------------------------------------------------------------------------------------------- frame ranges

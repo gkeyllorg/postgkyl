@@ -4536,7 +4536,7 @@ CATEGORICAL = (('#2a78d6', '#3987e5'), ('#eb6834', '#d95926'),
                ('#1baf7a', '#199e70'), ('#eda100', '#c98500'),
                ('#e87ba4', '#d55181'), ('#008300', '#0ca30c'), ('#6250d6',
                                                                 '#9085e9'))
-# each term's colour, by gkview.DT_TERMS order: the palette's slots in order (the stacked shares sit in that order)
+# each term's colour, in postgkyl's DT_TERMS order: the palette's slots in order (the stacked shares sit in that order)
 DT_TERM_COLOUR = dict(
     zip(('streaming', 'exb', 'magnetic', 'epar', 'mirror', 'collisions',
          'diffusion'), CATEGORICAL))
@@ -4560,11 +4560,11 @@ def dt_term_colour(pal, n):
 
 
 def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
-  """What sets the time step (gkview.dt_limits): above, the step the run took (every step) with the two limits rebuilt
-    at its frames, the CFL condition's and omega_H's (the step is the smaller), and each term of the CFL rate alone;
-    below, each term's share of the CFL rate in the phase-space cell that sets it. A rebuild that does not reproduce
-    the steps taken (gkview.dt_reproduced) says so over the chart."""
-  t = lim['t']
+  """What sets the time step (gkview.dt_limits: postgkyl's gk_dt_limits): above, the step the run took (every step)
+    with the two limits rebuilt at its frames, the CFL condition's and omega_H's (the step is the smaller), and each
+    term of the CFL rate alone; below, each term's share of the CFL rate in the phase-space cell that sets it. A
+    rebuild that does not reproduce the steps taken (postgkyl's reproduced) says so over the chart."""
+  t = lim['time']
   ts, tu = time_unit(t)
   fig = subplots(rows=2,
                  cols=1,
@@ -4587,7 +4587,7 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
                            meta=dict(pgkyl=pc.dt(run), curve=tag)),
                 row=1,
                 col=1)
-  none = dict(pgkyl=pc.NONE['dtlim'], curve=tag)
+  none = dict(pgkyl=pc.dt_limits(run, lim), curve=tag)
   fig.add_trace(go.Scatter(x=t * ts,
                            y=lim['dt_cfl'],
                            mode='lines',
@@ -4597,10 +4597,10 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
                            meta=none),
                 row=1,
                 col=1)
-  if np.isfinite(lim['dt_H']).any():
+  if np.isfinite(lim['dt_omegaH']).any():
     fig.add_trace(go.Scatter(
         x=t * ts,
-        y=lim['dt_H'],
+        y=lim['dt_omegaH'],
         mode='lines',
         line=dict(color=pal.ink, width=1.5, dash='dash'),
         name='ω<sub>H</sub> limit',
@@ -4609,7 +4609,7 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
                   row=1,
                   col=1)
   top = [vd, lim['dt_cfl']]
-  for n in gv.DT_TERMS:
+  for n in lim['terms']:
     alone, share = lim[f'alone|{n}'], lim[f'share|{n}']
     if not np.isfinite(alone).any():
       continue  # not in this run
@@ -4651,8 +4651,8 @@ def dtlimits_figure(run, lim, dt, t_now, pal=LOOKS['dark']):
                    col=1)
   fig.update_yaxes(range=[0, 100], title_text='share (%)', row=2, col=1)
   fig.update_xaxes(title_text=tl.html(f'$t$ ({tu})'), row=2, col=1)
-  if not gv.dt_reproduced(lim):
-    med, a, b = gv.dt_agreement(lim)
+  if not lim['reproduced']:
+    med, a, b = lim['agreement']
     fig.add_annotation(
         text=
         f'not reproduced: the step taken is {med:.3g} of the rebuilt one ({a:.3g}–{b:.3g}); <br>the run has a '
@@ -4673,20 +4673,20 @@ def dtlimits_note(run, lim, k):
     the limit that binds, the cell (block, region, R, Z, the velocity cell) and the terms' shares there; how well
     the rebuild reproduces the steps taken; the settings it read (markdown)."""
   i = max(int(np.searchsorted(lim['frames'], k, side='right')) - 1, 0)
-  b, si, ix, iz, iv, im = (int(v) for v in lim['cfl_at'][i])
+  b, si, ix, iz, iv, im = (int(v) for v in lim['cfl_cell'][i])
   s = lim['species'][si]
-  dc, dh, taken = lim['dt_cfl'][i], lim['dt_H'][i], lim['taken'][i]
+  dc, dh, taken = lim['dt_cfl'][i], lim['dt_omegaH'][i], lim['taken'][i]
   nd = run.nodes[b]
   r = run.file_row(b, ix)
   R, Z = nd[r:r + 2, iz:iz + 2].reshape(-1, 2).mean(0)
   nv, nm = lim['vel_cells'][f'{b}|{s}']
   vpar, mu = lim['v_at'][i]
-  shares = sorted(((lim[f'share|{n}'][i], n) for n in gv.DT_TERMS),
+  shares = sorted(((lim[f'share|{n}'][i], n) for n in lim['terms']),
                   reverse=True)
   parts = ', '.join(f'{100 * v:.0f} % {DT_TERM_NAME[n]}' for v, n in shares
                     if v >= DT_SHARE_FLOOR)
   if np.isfinite(dh) and dh < dc:
-    hb, hsi = (int(v) for v in lim['H_at'][i])
+    hb, hsi = (int(v) for v in lim['omegaH_at'][i])
     hs = gv.species_tag(lim['species'][hsi])[0]
     sets = (
         f'the **ω<sub>H</sub> limit** ({dh:.4g} s, the {hs}s in block {hb}; the CFL '
@@ -4700,20 +4700,20 @@ def dtlimits_note(run, lim, k):
       f'the {gv.species_tag(s)[0]}s\' cell in block {b} ({REGION_NAME[run.layout.region[b]]}, R = {R:.3f} m, Z = '
       f'{Z:.3f} m), v∥ cell {iv + 1} of {nv} (v∥ = {vpar:.3g} m/s at its centre), μ cell {im + 1} of {nm}'
   )
-  med, a, c = gv.dt_agreement(lim)
-  verdict = ('reproduces'
-             if gv.dt_reproduced(lim) else '**does not reproduce**')
+  med, a, c = lim['agreement']
+  verdict = 'reproduces' if lim['reproduced'] else '**does not reproduce**'
   return '\n\n'.join([
       f'**Frame {lim["frames"][i]}:** the step taken, {taken:.4g} s, is set by {sets}. The CFL rate peaks in {where}: '
       f'{parts}.',
       f'The rebuild {verdict} this run\'s steps: taken / rebuilt {med:.4f} (from {a:.4f} to {c:.4f}) over its '
       'frames after the first.' +
-      ('' if gv.dt_reproduced(lim) else
+      ('' if lim['reproduced'] else
        ' A term the files do not record (an LBO collision operator, a diffusion with no D on record) or a CFL '
        'fraction set inside the input file would do this: read the limits as indicative.'
        ),
-      '<small>Rebuilt from the frames as the library takes its step (gkview.dt_limits): each term\'s rate from '
-      'the potential, the densities, ν and D at that frame and the written geometry and velocity grid. '
+      '<small>Rebuilt from the frames as the library takes its step (postgkyl\'s gk_dt_limits: click a curve '
+      'for its command): each term\'s rate from the potential, the densities, ν and D at that frame and the '
+      'written geometry and velocity grid. '
       'Settings: ' + '; '.join(lim['notes']) + '.</small>'
   ])
 
@@ -5805,6 +5805,18 @@ def box_note(run, bts, pal=LOOKS['dark']):
   )
 
 
+def page_png(fig):
+  """A matplotlib figure as the notebook shows one (marimo's own rendering: twice its dpi, cut to what it draws), and
+    its width on the page in px (100 per inch, as marimo sizes it): for mo.image, which the page fetches once as a
+    file instead of the whole picture inside each output that shows it."""
+  import io
+  buf = io.BytesIO()
+  dpi = fig.dpi * 2
+  fig.savefig(buf, format='png', bbox_inches='tight', dpi=dpi)
+  png = buf.getvalue()
+  return png, round(int.from_bytes(png[16:20], 'big') * 100 / dpi)
+
+
 # --------------------------------------------------------------------------------------------------- exports
 def save_figure(fig, path, dpi=200):
   """Write a matplotlib figure by the path's extension (png / pdf / svg; a slide's PNG at SLIDE_DPI); the SVG names
@@ -5968,15 +5980,30 @@ def mark_off_scale(fig, key):
                          font=dict(color=tr.marker.color, size=9))
 
 
+def _live_range(lo, hi, other, extra, tozero, points):
+  """A live axis's range: the frames' span lo..hi, widened to hold the axis's other curves, extra (one frame's
+    values) and the measured points (_measured_span), and to 0 (tozero); padded 5 %, but at a 0 it reaches."""
+  o = np.r_[np.ravel(other), np.ravel(extra)]
+  o = o[np.isfinite(o)]
+  if len(o):
+    lo, hi = min(lo, float(o.min())), max(hi, float(o.max()))
+  lo, hi = _measured_span(lo, hi, points)
+  if tozero:
+    lo, hi = min(lo, 0.0), max(hi, 0.0)
+  pad = 0.05 * (hi - lo) if hi > lo else max(abs(hi) * 0.05, 1e-30)
+  return [lo if (tozero and lo == 0) else lo - pad, hi + pad]
+
+
 def live_spec(fig, summ, frames=None, shown=None):
   """What a LivePlot (movie_widget.py) changes per frame while the movie plays, read from the figure's tags:
     traces with meta {'live': a per-frame summary key, 'scale'} (their y at every frame), shapes named 'cursor-x' /
     'cursor-y' (the frame's time, in the figure's unit layout.meta.tscale) and 'lam|<target>' (its lambda_q; drawn
     at op, transparent where undefined). So that the axes hold still while the curves and lines move (modifies fig):
     each axis a live trace is on gets a fixed range spanning it over frames (the movie's; default every frame),
-    leaving out frames that stand far out (_far_out_kept), the frame shown (paused there, all of it is seen) and the
-    axis's other curves (the first frame dotted; the measured points, but a too uncertain one is marked at the
-    axis's end: _measured_span, mark_off_scale); over[j]: frame j runs past such an axis. Each axis a live shape moves along, where some frame's position lies
+    leaving out frames that stand far out (_far_out_kept), and the axis's other curves (the first frame dotted; the
+    measured points, but a too uncertain one is marked at the axis's end: _measured_span, mark_off_scale): base, by
+    axis; over[j]: frame j runs past such an axis, fit[j] (str(j)): the ranges that hold it too, which the page sets
+    while paused there (the figure is drawn with those of the frame shown). Each axis a live shape moves along, where some frame's position lies
     outside the curves (plotly's autorange counts shapes, so that frame's figure would have other axes), gets one
     spanning the curves and every position."""
   import base64
@@ -6015,6 +6042,9 @@ def live_spec(fig, summ, frames=None, shown=None):
       else:
         other.setdefault(key, []).append(y)
   over = np.zeros(len(allf), dtype=bool)
+  base, fit = {}, {}
+  at = allf.index(
+      int(shown)) if shown is not None and int(shown) in allf else None
   for key, Ys in live.items():
     ax = fig.layout[key]
     if ax.range is not None or not span:  # (no frame at all, the empty run: nothing to span)
@@ -6028,27 +6058,24 @@ def live_spec(fig, summ, frames=None, shown=None):
       if log:
         A, o = np.where(A > 0, np.log10(A), np.nan), np.log10(o[o > 0])
       hi_f, lo_f = np.nanmax(A[span], axis=1), np.nanmin(A[span], axis=1)
-    hi_f, lo_f, o = hi_f[np.isfinite(hi_f)], lo_f[np.isfinite(lo_f)], o[
-        np.isfinite(o)]
+    hi_f, lo_f = hi_f[np.isfinite(hi_f)], lo_f[np.isfinite(lo_f)]
     if not len(hi_f):
       continue
-    lo, hi = _far_out_kept(lo_f, upper=False), _far_out_kept(hi_f, upper=True)
-    if shown is not None and int(shown) in allf:
-      o = np.r_[o, A[allf.index(int(shown))]]
-      o = o[np.isfinite(o)]
-    if len(o):
-      lo, hi = min(lo, float(o.min())), max(hi, float(o.max()))
-    if not log:  # (a log axis's measured points stay the chart's own to place)
-      lo, hi = _measured_span(lo, hi, measured.get(key, ()))
-    if tozero and not log:
-      lo, hi = min(lo, 0.0), max(hi, 0.0)
-    pad = 0.05 * (hi - lo) if hi > lo else max(abs(hi) * 0.05, 1e-30)
-    rng = [lo if (tozero and lo == 0) else lo - pad, hi + pad]
-    fig.layout[key].update(range=rng, autorange=False)
+    frames_span = (_far_out_kept(lo_f,
+                                 upper=False), _far_out_kept(hi_f, upper=True))
+    pts = () if log else measured.get(
+        key, ())  # (a log axis's measured points stay the chart's own to place)
+    rng = base[key] = _live_range(*frames_span, o, (), tozero and not log, pts)
+    with np.errstate(invalid='ignore'):
+      past = ((A < rng[0]) | (A > rng[1])).any(axis=1)
+    for j in np.flatnonzero(past):
+      fit.setdefault(str(j), {})[key] = _live_range(*frames_span, o, A[j],
+                                                    tozero and not log, pts)
+    over |= past
+    shown_rng = fit.get(str(at), {}).get(key, rng)
+    fig.layout[key].update(range=shown_rng, autorange=False)
     if key in measured:
       mark_off_scale(fig, key)
-    with np.errstate(invalid='ignore'):
-      over |= ((A < rng[0]) | (A > rng[1])).any(axis=1)
   moves = {}
   for i, sh in enumerate(fig.layout.shapes or ()):
     if sh.name in ('cursor-x', 'cursor-y'):
@@ -6104,4 +6131,6 @@ def live_spec(fig, summ, frames=None, shown=None):
               traces=traces,
               shapes=shapes,
               over=[int(v) for v in over],
+              base=base,
+              fit=fit,
               cmp_frames=cmp_frames)

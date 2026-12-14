@@ -391,6 +391,24 @@ def balance(run, energy=False):
       ]) for s in run.species)
 
 
+def dt_limits(run, lim):
+  """postgkyl's rebuild of what sets the run's time step (gk_dt_limits) with the settings the viewer gave it
+    (lim: gkview.dt_limits; its drifts as chosen), at the frame shown; ':' for every frame."""
+  st = json.loads(str(lim['settings']))
+  opts = ''.join([
+      f' -c {st["cfl_frac"]:g}' if st['cfl_frac'] else '',
+      f' --cfl_frac_omegaH {st["cfl_frac_omegaH"]:g}'
+      if st['cfl_frac_omegaH'] else '',
+      f' --diffusivity {st["diffusivity"]:g}' if st['diffusivity'] else '',
+      f' -d {"on" if lim["drifts"] else "off"}'
+  ])
+  return _cmd(run, [
+      f'gk_dt_limits -n {run.stem} -s {q(json.dumps(list(run.species)))} -p ./ -f {{frame}}{opts}'
+  ], [
+      f'{run.name}: what sets the time step, rebuilt from the frames (-f : for every frame; the chart: all of them)'
+  ])
+
+
 def _d_loads(run, b, s, sel=''):
   """D x g^xx J and g^xx J of block b (b: a number, or '$b' in a shell loop)."""
   return [('Dg', _file(run, b, f'{s}_anom_diff', 0), sel),
@@ -451,8 +469,6 @@ NONE = {
     'no pgkyl equivalent: TRANSP T_i / n_D from Flux (thomson.py, flux_transp.py), not simulation output',
     'sheath':
     'no pgkyl equivalent: the plate-face moments and the sheath cutoff of the run\'s files (gkview.sheath_profiles)',
-    'dtlim':
-    'no pgkyl equivalent: rebuilt from the frames as the library takes its step (gkview.dt_limits)',
     'lambda':
     'λq has no pgkyl command (gkview.target_heat_flux: 63 % of the plate\'s q_par); click a point for '
     'the plate\'s q_par at that frame',

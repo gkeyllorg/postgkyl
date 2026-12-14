@@ -41,6 +41,23 @@ def _b64(a):
   return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode('ascii')
 
 
+def _f4(o):
+  """The page's copy of a figure's JSON (plotly's: numpy arrays as {'dtype', 'bdata'}), each float64 array as
+    float32 where float32 holds every value to its full 7 digits (each finite one 0 or within float32's normal
+    range): half the bytes, more digits than a chart or its 4-digit hover shows."""
+  if isinstance(o, list):
+    return [_f4(v) for v in o]
+  if not isinstance(o, dict):
+    return o
+  if o.get('dtype') == 'f8' and isinstance(o.get('bdata'), str):
+    a = np.frombuffer(base64.b64decode(o['bdata']), '<f8')
+    m, f4 = np.abs(a[np.isfinite(a) & (a != 0)]), np.finfo(np.float32)
+    if len(m) and (m.min() < f4.tiny or m.max() > f4.max):
+      return o
+    return dict(o, dtype='f4', bdata=_b64(a.astype('<f4')))
+  return {k: _f4(v) for k, v in o.items()}
+
+
 # The pgkyl box (pgkyl_cmd.py): under a chart or the movie, the commands for what was clicked, each with a Copy
 # button; shared by Movie and LivePlot. Colours from marimo's own variables, so it follows the page's theme.
 CMD_CSS = """
@@ -1113,7 +1130,7 @@ function render({ model, el }) {
     scrub.value = i0;
     if (!n) { tlab.textContent = 'no frames (no run)'; return; }   // the empty run: nothing to play
     if (D.frames[i0] !== lastSent) {   // the tabs' live charts (LivePlot) follow, in the page
-      lastSent = D.frames[i0];
+      lastSent = window.__gkvFrame = D.frames[i0];   // (__gkvFrame: for a chart drawn later, to start from)
       window.dispatchEvent(new CustomEvent('gkv:frame', { detail: { frame: lastSent } }));
     }
     const t = D.tnum[i0] + (a ? (D.tnum[i1] - D.tnum[i0]) * a : 0);
@@ -1460,12 +1477,22 @@ function render({ model, el }) {
     for (const name of names) button(name, list, 'menuitem');
     box.append(head, list); el.append(box); menus.push({ box, head, label, names });
   }
+  // the open tab, on the page as well (html[data-gkv-tab]): the tabs' column (the notebook's at_charts) holds every
+  // tab built so far, and shows the one it names at once, before the kernel has heard of the click; each tab keeps
+  // its own scroll in that column; 'gkv:tab' tells the charts of a tab shown again to catch up
+  const scrolls = {};
+  const column = () => document.querySelector('.marimo-cell[data-cell-name=at_charts]');
   function show() {
-    const now = model.get('value');
+    const now = model.get('value'), root = document.documentElement, was = root.dataset.gkvTab, col = column();
     for (const b of all) { const on = b.dataset.tab === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     for (const m of menus) { const on = m.names.includes(now);
       m.head.textContent = `${on ? now : m.label} ▾`; m.head.classList.toggle('on', on); }
     el.dataset.open = now;   // for the checks
+    if (was === now) return;
+    if (col && was !== undefined) scrolls[was] = col.scrollTop;
+    root.dataset.gkvTab = now;
+    if (col) col.scrollTop = scrolls[now] || 0;
+    window.dispatchEvent(new CustomEvent('gkv:tab', { detail: { tab: now } }));
   }
   const outside = e => { if (!e.composedPath().some(n => menus.some(m => m.box === n))) close(); };
   const esc = e => { if (e.key === 'Escape') close(); };
@@ -1880,7 +1907,7 @@ function exportButtons(model, gd, picks) {
     click: async () => {
       try {
         const a = document.createElement('a'), sp = sized(await picks.spec(size, spec), gd);
-        a.href = await slideImage(gd, sp); a.download = sp.file;
+        a.href = await slideImage(gd, sp); a.download = sp.file.replaceAll('{frame}', String(gd.__gkvShown ?? ''));
         document.body.appendChild(a); a.click(); a.remove();
       } catch (e) { picks.say(`Not downloaded: ${(e && e.message) || e}`); console.error('gkv: download', e); }
     },
@@ -2010,13 +2037,19 @@ async function render({ model, el }) {
   const Fg = model.get('fig'), L = model.get('live');
   const traces = L.traces.map(t => ({ index: t.index, n: t.n, y: new Float32Array(bytes(t.y).buffer) }));
   const idxs = traces.map(t => t.index);
+  // the axes' frame: fit (live_spec) holds the frame it names (j), base those spanning the movie's frames
+  let fitted = -1;
   const tell = j => {   // a frame running past the y axes says so (they span the movie's frames, far-out ones left out)
-    note.textContent = L.over && L.over[j] ? 'This frame runs past the y axes: they span the movie\'s frames, leaving out '
+    note.textContent = L.over && L.over[j] && fitted !== j ? 'This frame runs past the y axes: they span the movie\'s frames, leaving out '
       + 'the few far from the rest (pause here to see all of it).' : '';
   };
   // plotted: the frame plotly's own data holds; shown: the frame drawn; last: the frame last asked for.
   // data-frame / data-updates / data-path (svg | plotly) / data-ms / data-error: for the tests
   let plotted = model.get('frame'), shown = plotted, last = plotted, want = null;
+  fitted = L.frames.indexOf(shown);   // (the kernel drew the axes for it)
+  Object.defineProperty(div, '__gkvShown', { get: () => shown, configurable: true });   // (the downloads' names)
+  // a chart in a tab not shown follows nothing (the frame it is asked for is kept) until its tab is shown: 'gkv:tab'
+  const hidden = () => !el.getClientRects().length;
   let F = null, sched = false, busy = false, updates = 0, nextOK = 0, idle = null;
   async function plotlyTo(j, frame) {   // plotly's own data and drawing to frame j
     plotted = frame;
@@ -2036,7 +2069,7 @@ async function render({ model, el }) {
   function request(frame) { if (held) return; want = last = frame; schedule(); }
   async function apply() {   // on the page's next animation frame, after the movie has drawn
     sched = false;
-    if (held) return;
+    if (held || hidden()) return;
     if (want === null || want === shown) return;
     const wait = nextOK - performance.now();
     if (!F && wait > 0) { sched = true; setTimeout(() => requestAnimationFrame(apply), wait); return; }
@@ -2059,17 +2092,31 @@ async function render({ model, el }) {
       clearTimeout(idle); idle = setTimeout(settle, 600);
     }
   }
-  async function settle() {   // playback stopped: plotly's data to the shown frame (hover, resize)
-    if (gone || held || busy || shown === plotted) return;
+  async function settle() {   // playback stopped: plotly's data to the shown frame (hover, resize), its axes (fit)
+    if (gone || held || busy || hidden() || (shown === plotted && fitted === L.frames.indexOf(shown))) return;
     const j = L.frames.indexOf(shown);
     if (j < 0) return;
     busy = true;
-    try { await plotlyTo(j, shown); } catch (e) { el.dataset.error = String((e && e.message) || e); }
+    try { if (shown !== plotted) await plotlyTo(j, shown); await fit(j); tell(j); }
+    catch (e) { el.dataset.error = String((e && e.message) || e); }
     finally { busy = false; if (want !== null && want !== shown) schedule(); }
   }
+  // paused at frame j: the y axes to its ranges (live_spec's fit[j] where it runs past them, else base), but an
+  // axis zoomed or panned on the page; BASE then names them, so that they are not taken for a zoom
+  async function fit(j) {
+    if (!L.base || fitted === j) return;
+    const z = div.__gkvZoomed(), to = { ...L.base, ...((L.fit || {})[j] || {}) }, lay = {};
+    for (const [k, r] of Object.entries(to)) {
+      if (z[k] || !BASE[k] || (BASE[k][0] === r[0] && BASE[k][1] === r[1])) continue;
+      BASE[k] = r.slice(); lay[`${k}.range`] = r;
+    }
+    fitted = j;
+    if (Object.keys(lay).length) await within(Plotly.relayout(div, lay), 3000);
+  }
   const sl = model.get('slides') || {};
-  // each axis's range as the kernel drew it (plotly takes Fg.layout itself and changes it as the page zooms): an axis
-  // with a range of its own is zoomed while its range differs; one plotly ranges itself, while it does not
+  // each axis's range as the kernel drew it (plotly takes Fg.layout itself and changes it as the page zooms), or as
+  // fit set it since: an axis with a range of its own is zoomed while its range differs; one plotly ranges itself,
+  // while it does not
   const AXES = Object.keys(Fg.layout).filter(k => /^[xy]axis\d*$/.test(k));
   const BASE = Object.fromEntries(AXES.map(k => { const a = Fg.layout[k] || {};
     return [k, Array.isArray(a.range) && a.autorange !== true ? a.range.slice() : null]; }));
@@ -2227,8 +2274,19 @@ async function render({ model, el }) {
   const onFrame = e => request(e.detail.frame);
   window.addEventListener('gkv:frame', onFrame);
   model.on('change:frame', () => request(model.get('frame')));
+  // its tab shown again: its width as the column's now (the window may have changed meanwhile), then the frame it
+  // was asked for while hidden
+  const onTab = () => {
+    if (gone || held || hidden()) return;
+    const w = div._fullLayout && div._fullLayout.width;
+    if (w && Math.abs(div.clientWidth - w) > 0.5) Plotly.Plots.resize(div).catch(() => {});
+    schedule();
+  };
+  window.addEventListener('gkv:tab', onTab);
   el.dataset.frame = shown;
   tell(L.frames.indexOf(shown));
+  // drawn after the movie moved on (the notebook's frame is set when it stops): to the movie's frame
+  if (window.__gkvFrame != null && window.__gkvFrame !== shown) request(window.__gkvFrame);
   let heightRaf = 0;
   const colRO = H0 && col ? new ResizeObserver(() => {
     cancelAnimationFrame(heightRaf);
@@ -2241,7 +2299,7 @@ async function render({ model, el }) {
   }) : null;
   if (colRO) colRO.observe(col);
   stop = () => { clearTimeout(idle); cancelAnimationFrame(heightRaf); if (colRO) colRO.disconnect();
-    window.removeEventListener('gkv:frame', onFrame); };
+    window.removeEventListener('gkv:frame', onFrame); window.removeEventListener('gkv:tab', onTab); };
   if (clicked.length) showCmd();
   return leave;
 }
@@ -2263,7 +2321,7 @@ def live_plot(fig, summ, frame, frames=None, pal=None, name='chart', chart=''):
       for size in vp.EXPORT_NAMES
   }
   refs = vp.subplot_refs(fig)
-  return LivePlot(fig=json.loads(fig.to_json()),
+  return LivePlot(fig=_f4(json.loads(fig.to_json())),
                   live=live,
                   frame=-1 if frame is None else int(frame),
                   slides=slides,

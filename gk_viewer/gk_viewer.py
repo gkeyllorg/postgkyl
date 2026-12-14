@@ -37,6 +37,60 @@ def _():
 
 
 @app.cell
+def _():
+  import contextlib as _contextlib
+
+  def _running():
+    """The cell running now and marimo's registry of what each cell owns (closed when it runs again: a widget's
+    link to the page, a file it serves, a thread's go-ahead); (None, None) outside marimo's kernel (app.run(): the
+    checks)."""
+    try:
+      from marimo._runtime.context import get_context
+      _ctx = get_context()
+      return _ctx.cell_id, _ctx.cell_lifecycle_registry
+    except Exception:  # (no kernel, or a marimo without these: what is made stays the running cell's)
+      return None, None
+
+  def this_cell():
+    """The id of the cell running now (None outside marimo's kernel)."""
+    return _running()[0]
+
+  @_contextlib.contextmanager
+  def owned_by(cell):
+    """What is made inside belongs to cell, not to the cell running now: marimo closes a widget, or tells a thread to
+    stop, when the cell that was running as it was made runs again."""
+    _now, _reg = _running()
+    _move = _reg is not None and None not in (_now, cell) and _now != cell
+    _had = set(_reg.registry.get(_now, ())) if _move else set()
+    try:
+      yield
+    finally:
+      if _move:
+        for _item in set(_reg.registry.get(_now, ())) - _had:
+          _reg.registry[_now].discard(_item)
+          _reg.inject(cell, _item)
+
+  class Lazy:
+    """What build() returns, built the first time it is asked for (a call), then kept: a tab's contents, a chart. A
+    cell that makes one runs again when what it reads changes, making a new one (built when next asked for). What the
+    build makes belongs to that cell (owned_by), not to the one that asked (at_charts, which runs again at each tab
+    switch): a chart kept for its tab would stop following the movie."""
+
+    def __init__(self, build):
+      self._build, self._out, self.built = build, None, False
+      self._cell = this_cell()
+
+    def __call__(self):
+      if not self.built:
+        with owned_by(self._cell):
+          self._out = self._build()
+        self.built = True
+      return self._out
+
+  return Lazy, owned_by, this_cell
+
+
+@app.cell
 def at_shell_loaders(mm, mo):
   # plotly.js for the tabs' live charts, put into the page once (hidden): marimo does not expose its own copy; and
   # the themes' tracked fonts (fonts/), registered with the page; what the header's buttons do
@@ -1082,27 +1136,42 @@ def _(frame_pick, frames, gv, np, now, prefs, run):
 
 
 @app.cell
-def _(cmp_hist, cmp_run, cmp_summ, gv, k, np, summ, vp):
-  # the overlay at the shown frame: its frame nearest in time (none where it has no frame within half a frame
-  # spacing), and the first run's summary with its entries next to it ('cmp|<key>') for the live charts
-  cmp, live_summ = None, summ
+def _(cmp_hist, cmp_run, cmp_summ, gv, np, summ, vp):
+  # the overlay: its frame nearest in time to each of the first run's (none where it has no frame within half a
+  # frame spacing), and the first run's summary with its entries next to it ('cmp|<key>') for the live charts.
+  # cmp_at(k): the overlay at frame k (None: no overlay)
+  live_summ, _idx = summ, None
   if cmp_run is not None:
     _idx = gv.match_frames(summ['t'], cmp_summ['t'])
+    live_summ = gv.Compared(summ, cmp_summ, _idx)
+
+  def cmp_at(k):
+    """The overlay (a viewer_plots.Cmp) at the first run's frame k: its matched frame, that frame's fields, the
+    time between them."""
+    if cmp_run is None:
+      return None
     _row = [int(f) for f in summ['frames']].index(k)
     _j = int(_idx[_row])
     _kb = int(cmp_summ['frames'][_j]) if _j >= 0 else -1
-    cmp = vp.Cmp(cmp_run,
-                 cmp_summ,
-                 f'{cmp_run.sim} · {cmp_run.name}',
-                 fr=gv.frame(cmp_run, _kb) if _kb >= 0 else None,
-                 fr0=gv.frame(cmp_run, int(cmp_summ['frames'][0])),
-                 k=_kb,
-                 dt=float(cmp_summ['t'][_j] -
-                          summ['t'][_row]) if _j >= 0 else np.nan,
-                 hist=cmp_hist,
-                 idx=_idx)
-    live_summ = gv.Compared(summ, cmp_summ, _idx)
-  return cmp, live_summ
+    return vp.Cmp(cmp_run,
+                  cmp_summ,
+                  f'{cmp_run.sim} · {cmp_run.name}',
+                  fr=gv.frame(cmp_run, _kb) if _kb >= 0 else None,
+                  fr0=gv.frame(cmp_run, int(cmp_summ['frames'][0])),
+                  k=_kb,
+                  dt=float(cmp_summ['t'][_j] -
+                           summ['t'][_row]) if _j >= 0 else np.nan,
+                  hist=cmp_hist,
+                  idx=_idx)
+
+  return cmp_at, live_summ
+
+
+@app.cell
+def _(cmp_at, k):
+  # the overlay at the shown frame (the header's numbers)
+  cmp = cmp_at(k) if k is not None else None
+  return (cmp, )
 
 
 @app.cell
@@ -1382,19 +1451,45 @@ def _(frames, gv, mo, run):
 
 
 @app.cell
-def _(frames, gv, mo, run):
-  _ = frames  # new frames only on reload
-  try:  # what sets the time step (gkview.dt_limits): a failure is a note in the Time traces tab, not a broken page
-    dtlim = gv.dt_limits(run,
-                         progress=lambda it, n: mo.status.progress_bar(
-                             it,
-                             total=n,
-                             title='Rebuilding what sets the time step',
-                             subtitle=f'{n} frames not cached yet',
-                             remove_on_exit=True))
-  except Exception as _e:
-    dtlim = {'why': f'{type(_e).__name__}: {_e}', 'setup': None}
-  return (dtlim, )
+def _(frames, gv, mo, owned_by, run, this_cell):
+  # what sets the time step (gkview.dt_limits: postgkyl's gk_dt_limits), rebuilt in the background once the Time
+  # traces tab asks for it (dt_start), the other tabs working meanwhile: get_dtlim() -> {'why': ..., 'running':
+  # (done, total) or None} while there are none, then the limits. A new run, or new frames on reload: a new job (the
+  # old one stops after its chunk; the frames done stay in its cache file)
+  _ = frames
+  _kept = gv.dt_kept(run)  # every frame already kept: no job
+  get_dtlim, set_dtlim = mo.state(_kept or {
+      'why': 'not rebuilt yet',
+      'running': (0, len(frames))
+  })
+  _job, _cell = {'thread': None} if _kept else {}, this_cell()
+
+  def _work():
+    _me = mo.current_thread()
+
+    def _progress(done, total):
+      if done < total and not _me.should_exit:
+        set_dtlim({
+            'why': f'rebuilding: {done} of {total} frames',
+            'running': (done, total)
+        })
+
+    try:
+      _lim = gv.dt_limits(run, progress=_progress, stop=lambda: _me.should_exit)
+    except Exception as _e:
+      _lim = {'why': f'{type(_e).__name__}: {_e}', 'running': None}
+    if not _me.should_exit:
+      set_dtlim(_lim)
+
+  def dt_start():
+    """The rebuild started, once: its thread belongs to this cell, which runs again only for a new run or new frames
+    (not to the tab that asked, made again as the rebuild goes)."""
+    if 'thread' not in _job:
+      with owned_by(_cell):
+        _job['thread'] = mo.Thread(target=_work, daemon=True)
+      _job['thread'].start()
+
+  return dt_start, get_dtlim
 
 
 @app.cell
@@ -1867,94 +1962,30 @@ def _(
 
 
 @app.cell
-def _(
-    bg_shown,
-    blocks,
-    box_tr,
-    cmp,
-    curves_pick,
-    curves_shown,
-    dt_hist,
-    dtlim,
-    export_size,
-    fenergy,
-    fetch_btn,
-    fetch_log,
-    fig_download,
-    fig_fmt,
-    fig_msg,
-    fig_name,
-    flux_cm,
-    fr,
-    fr0,
-    frames,
-    get_probe,
-    glob,
-    grid_export,
-    gv,
-    HERE,
-    html,
-    integ,
-    ions_solid_pick,
-    k,
-    layers_shown,
-    live_summ,
-    make_movie_btn,
-    mirror_on,
-    mm,
-    mo,
-    mode_pick,
-    movie_fps,
-    movie_frames,
-    movie_msg,
-    movie_name,
-    os,
-    pal,
-    pc,
-    qty_pick,
-    ro,
-    run,
-    rz_box,
-    save_fig_btn,
-    save_view_btn,
-    scale_pick,
-    state_name,
-    static_btn,
-    static_figure,
-    static_pick,
-    subprocess,
-    summ,
-    t_now,
-    th,
-    th_note,
-    th_pick,
-    traceback,
-    view_cmd,
-    view_msg,
-    vp,
-    x_pick,
-    zoom_pick,
-):
-
-  # each tab's contents, built the first time it is opened (tab_page, at the end) and kept until something they show
-  # changes
-  def _row(*parts):
-    # a tab's line of controls: UI elements and folds (_fold), side by side
+def _(cmp_at, curves_shown, frames, gv, html, live_summ, mm, mo, movie_frames,
+      now, np, pal, run, static_pick, summ, traceback, vp):
+  # what the tabs are made of. Their charts follow the movie in the page, so each is built at the frame shown when it
+  # is made (shown_now, read from `now`: no cell here re-runs when the frame changes) and kept while the movie moves;
+  # only what shows one frame alone (the sheath, the cells' table, the static figure, a note on the frame) is made
+  # again for a new frame, in the cells that read k
+  def tab_row(*parts):
+    """A tab's line of controls: UI elements and folds (tab_fold), side by side."""
     return mo.Html('<div class="gkv-row">' +
                    ''.join(_x if isinstance(_x, str) else mo.as_html(_x).text
                            for _x in parts) + '</div>')
 
-  def _fold(label, body, about=False):
-    # a chip that opens what it holds, across the line
+  def tab_fold(label, body, about=False):
+    """A chip that opens what it holds, across the line."""
     return (
         f'<details class="gkv-fold{" gkv-about" if about else ""}"><summary class="gkv-chip">{label}</summary>'
         f'{mo.as_html(body).text}</details>')
 
-  def _about(text):
-    return _fold('about', mo.md(f'<small>{text}</small>'), True)
+  def tab_about(text):
+    return tab_fold('about', mo.md(f'<small>{text}</small>'), True)
 
-  def _safe(build):
-    # a tab that fails says why, the traceback folded away, instead of breaking the page
+  def tab_safe(build):
+    """build, but a tab that fails says why, the traceback folded away, instead of breaking the page."""
+
     def _run_it():
       try:
         return build()
@@ -1967,10 +1998,12 @@ def _(
 
     return _run_it
 
-  def _clickable(fig, cmd):
-    # a matplotlib figure that, clicked, shows its pgkyl command under it (no script: a <details>, the image its
-    # summary; one click on the command selects all of it)
-    _img = mo.as_html(fig).text
+  def clickable(fig, cmd):
+    """A matplotlib figure that, clicked, shows its pgkyl command under it (no script: a <details>, the image its
+    summary; one click on the command selects all of it). The image is a file the page fetches once (at_charts sends
+    the tabs again as they change: their pictures stay where they are)."""
+    _png, _w = vp.page_png(fig)
+    _img = mo.image(_png, width=_w).text
     return mo.Html(
         '<details class="gkv-pg"><summary style="list-style: none; cursor: pointer" title="click: the pgkyl '
         f'command for this figure">{_img}</summary><div style="margin: 6px 0; font-size: 12px; opacity: 0.85">'
@@ -1979,26 +2012,51 @@ def _(
         f'solid var(--border, #8888); user-select: all">{html.escape(cmd)}</pre></details>'
     )
 
-  def _live(fig, chart, extra=None):
-    # a chart that follows the movie in the page (its profiles, target curves and time cursors), the kernel idle;
-    # its y axes span the movie's frames; its toolbar downloads it for a slide (<run>_<chart>_frame<k>_slide_*.png);
-    # a zoom on it is kept by the next chart of its kind (chart). Its curves: those the sidebar's switches show
-    # (viewer_plots.shown_curves), the slides too; none, a note. extra: per-frame entries the summary does not hold
-    # (the box's profiles), on its frames
+  def shown_now():
+    """(k, its fields, the first frame's, its time, the overlay there): the frame the notebook shows now, which a
+    chart is drawn at first (it follows the movie after)."""
+    _k = now['k']
+    if _k is None:  # the empty run
+      return None, {}, {}, np.nan, None
+    return _k, gv.frame(run, _k), gv.frame(run,
+                                           frames[0]), run.time(_k), cmp_at(_k)
+
+  def live_chart(fig, chart, extra=None):
+    """A chart that follows the movie in the page (its profiles, target curves and time cursors), the kernel idle;
+    its y axes span the movie's frames; its toolbar downloads it for a slide (<run>_<chart>_frame<k>_slide_*.png,
+    k the frame it shows); a zoom on it is kept by the next chart of its kind (chart). Its curves: those the
+    settings' switches show (viewer_plots.shown_curves), the slides too; none, a note. extra: per-frame entries the
+    summary does not hold (the box's profiles), on its frames."""
     _shown = vp.shown_curves(fig, curves_shown)
     if _shown is None:
       return mo.callout(mo.md(
           f'Nothing to draw here: {vp.hidden_note(fig, curves_shown)} among the curves.'
       ),
                         kind='neutral')
-    _name = f"{run.sim.replace(' ', '').lower()}_{run.name}_{chart}_frame{k}"
+    _name = f"{run.sim.replace(' ', '').lower()}_{run.name}_{chart}_frame{{frame}}"
     _summ = gv.WithEntries(live_summ, extra) if extra else live_summ
     return mo.ui.anywidget(
-        mm.live_plot(_shown, _summ, k, movie_frames, pal, _name, chart))
+        mm.live_plot(_shown, _summ, now['k'], movie_frames, pal, _name, chart))
 
-  def _fetch():
-    # the Fetch button where the shot has no Flux copy yet (no data, the workflow's copy without beam power, or a
-    # copy fetched before TRANSP was added)
+  # static (the settings' switch): the profile charts draw every movie frame (the summary's), coloured by time
+  over_frames = vp.static_frames(summ,
+                                 movie_frames) if static_pick.value else None
+  static_note = [
+      mo.md(f'<small>Static: {vp.static_note(over_frames)}.</small>')
+  ] if over_frames is not None else []
+  # each tab's contents last shown (tab name -> HTML), for at_charts to keep in its place while it is made again
+  tab_kept = {}
+  return (clickable, live_chart, over_frames, shown_now, static_note, tab_about,
+          tab_fold, tab_kept, tab_row, tab_safe)
+
+
+@app.cell
+def _(fetch_btn, fetch_log, flux_cm, gv, HERE, mo, os, run, subprocess, th,
+      th_note):
+
+  def fetch_items():
+    """The Fetch button where the shot has no Flux copy yet (no data, the workflow's copy without beam power, or a
+    copy fetched before TRANSP was added)."""
     _items = []
     if fetch_log is not None:
       _rc, _out = fetch_log
@@ -2030,72 +2088,137 @@ def _(
         f'{run.shot}`.')
     return _items + [mo.callout(mo.md(f'{_why} {_how}'), kind='neutral')]
 
-  # static (the sidebar's switch): the profile charts draw every movie frame (the summary's), coloured by time
-  _over_frames = vp.static_frames(summ,
-                                  movie_frames) if static_pick.value else None
-  _static_note = [
-      mo.md(f'<small>Static: {vp.static_note(_over_frames)}.</small>')
-  ] if _over_frames is not None else []
+  return (fetch_items, )
 
-  def _profiles():
-    _measured, _top, _chips = None, _fetch(), [curves_pick, x_pick]
-    if th is not None:  # the measured profiles: on the sidebar's experiment switch, as every curve of theirs
-      _t0, _t1 = (th.frame_time(v / 1e3) for v in th_pick.value)
-      _measured = (th, _t0, _t1)
+
+@app.cell
+def _(th, th_pick):
+  # the measured profiles' window: (th, t0, t1) on the times th_pick gives; none without measured profiles
+  measured = None
+  if th is not None:
+    _t0, _t1 = (th.frame_time(v / 1e3) for v in th_pick.value)
+    measured = (th, _t0, _t1)
+  return (measured, )
+
+
+@app.cell
+def _(Lazy, live_chart, measured, pal, run, vp):
+
+  def _build():
+    _th, _t0, _t1 = measured
+    return live_chart(
+        vp.thomson_timeline(_th, _t0, _t1, run.eq_ms / 1e3, pal=pal), 'thomson')
+
+  chart_thomson = Lazy(_build)
+  return (chart_thomson, )
+
+
+@app.cell
+def _(blocks, ions_solid_pick, Lazy, live_chart, measured, over_frames, pal,
+      run, shown_now, vp, x_pick):
+
+  def _build():
+    _k, _fr, _fr0, _, _cmp = shown_now()
+    return live_chart(
+        vp.profiles_figure(run,
+                           _fr,
+                           _fr0,
+                           f'frame {_k}',
+                           x_pick.value,
+                           pal=pal,
+                           measured=measured,
+                           cmp=_cmp,
+                           blocks=blocks,
+                           static=over_frames,
+                           ions_solid=ions_solid_pick.value),
+        'midplane_profiles')
+
+  chart_profiles = Lazy(_build)
+  return (chart_profiles, )
+
+
+@app.cell
+def _(Lazy, live_chart, mode_pick, pal, qty_pick, run, shown_now, summ, vp,
+      x_pick):
+
+  def _build():
+    return live_chart(
+        vp.history_figure(run,
+                          summ,
+                          qty_pick.value,
+                          mode_pick.value,
+                          shown_now()[3],
+                          x_pick.value,
+                          pal=pal), 'midplane_history')
+
+  chart_history = Lazy(_build)
+  return (chart_history, )
+
+
+@app.cell
+def _(chart_history, chart_profiles, chart_thomson, curves_pick, fetch_items,
+      Lazy, measured, mo, run, shown_now, static_note, tab_about, tab_fold,
+      tab_row, tab_safe, th_pick, vp, x_pick):
+
+  def _build():
+    _chips = [curves_pick, x_pick]
+    if measured is not None:  # the measured profiles: on the settings' experiment switch, as every curve of theirs
+      _th, _t0, _t1 = measured
       _chips = [
-          _fold(
-              f'measured: {_t0 * 1e3:.0f}–{_t1 * 1e3:.0f} ms',
-              mo.vstack([
-                  th_pick,
-                  _live(
-                      vp.thomson_timeline(th,
-                                          _t0,
-                                          _t1,
-                                          run.eq_ms / 1e3,
-                                          pal=pal), 'thomson')
-              ])), *_chips,
-          _about(vp.measured_note(run, fr, th, _t0, _t1))
+          tab_fold(f'measured: {_t0 * 1e3:.0f}–{_t1 * 1e3:.0f} ms',
+                   mo.vstack([th_pick, chart_thomson()])), *_chips,
+          tab_about(vp.measured_note(run,
+                                     shown_now()[1], _th, _t0, _t1))
       ]
-    return mo.vstack(_top + [
-        _row(*_chips),
-        _live(
-            vp.profiles_figure(run,
-                               fr,
-                               fr0,
-                               f'frame {k}',
-                               x_pick.value,
-                               pal=pal,
-                               measured=_measured,
-                               cmp=cmp,
-                               blocks=blocks,
-                               static=_over_frames,
-                               ions_solid=ions_solid_pick.value),
-            'midplane_profiles'),
-        *_static_note,
-        _live(
-            vp.history_figure(run,
-                              summ,
-                              qty_pick.value,
-                              mode_pick.value,
-                              t_now,
-                              x_pick.value,
-                              pal=pal), 'midplane_history'),
+    return mo.vstack(fetch_items() + [
+        tab_row(*_chips),
+        chart_profiles(),
+        *static_note,
+        chart_history(),
     ])
 
-  def _targets():
+  tab_profiles = Lazy(tab_safe(_build))
+  return (tab_profiles, )
+
+
+@app.cell
+def _(blocks, Lazy, live_chart, over_frames, pal, run, shown_now, summ, vp):
+
+  def _build():
+    _, _fr, _, _t, _cmp = shown_now()
+    return live_chart(
+        vp.targets_figure(run,
+                          _fr,
+                          summ,
+                          _t,
+                          pal=pal,
+                          cmp=_cmp,
+                          blocks=blocks,
+                          static=over_frames), 'targets')
+
+  chart_targets = Lazy(_build)
+  return (chart_targets, )
+
+
+@app.cell
+def _(blocks, chart_targets, curves_pick, gv, k, Lazy, live_chart, mo, pal, run,
+      static_note, tab_about, tab_row, tab_safe, vp):
+  # the sheath entrance is of one frame (the shown one's, or the last before it with the files): made again for each
+  def _build():
     _sh = gv.sheath_profiles(
         run,
         k)  # the sheath entrance at the plates (Churchill 2017, Figs. 5 and 6)
     _sheath = [
-        _live(vp.sheath_figure(run, _sh, pal=pal, blocks=blocks), 'sheath'),
+        live_chart(vp.sheath_figure(run, _sh, pal=pal, blocks=blocks),
+                   'sheath'),
         mo.md(vp.sheath_note(run, _sh))
     ] if _sh['frame'] is not None else [
         mo.callout(mo.md(vp.sheath_note(run, _sh)), kind='neutral')
     ]
     return mo.vstack([
-        _row(
+        tab_row(
             curves_pick,
-            _about(
+            tab_about(
                 'λq: the midplane width holding 63 % of the parallel heat flux reaching the target, each SOL '
                 'flux surface placed at its midplane radius (DPP 2025 definition, as on the progress posters). '
                 'Heat flux: q_par = sum over species of m (M3par + M3perp) / 2, cell average in the plate cell. '
@@ -2103,45 +2226,87 @@ def _(
                 (' Where a leg\'s SOL never reaches Z = 0, its surfaces sit at their distance along the plate from '
                  'its inner corner (no λq there).' if vp.
                  targets_along(run, blocks) else ''))),
-        _live(
-            vp.targets_figure(run,
-                              fr,
-                              summ,
-                              t_now,
-                              pal=pal,
-                              cmp=cmp,
-                              blocks=blocks,
-                              static=_over_frames), 'targets'),
-        *_static_note,
+        chart_targets(),
+        *static_note,
         mo.md('#### The sheath entrance'),
         *_sheath,
     ])
 
-  def _traces():
+  tab_targets = Lazy(tab_safe(_build))
+  return (tab_targets, )
+
+
+@app.cell
+def _(blocks, dt_hist, fenergy, integ, Lazy, live_chart, pal, run, shown_now,
+      summ, vp):
+
+  def _build():
+    _, _, _, _t, _cmp = shown_now()
+    return live_chart(
+        vp.timetraces_figure(run,
+                             summ,
+                             dt_hist,
+                             integ,
+                             fenergy,
+                             _t,
+                             pal=pal,
+                             cmp=_cmp,
+                             blocks=blocks), 'time_traces')
+
+  chart_traces = Lazy(_build)
+  return (chart_traces, )
+
+
+@app.cell
+def _(dt_hist, get_dtlim, Lazy, live_chart, pal, run, shown_now, vp):
+
+  def _build():
+    return live_chart(
+        vp.dtlimits_figure(run, get_dtlim(), dt_hist, shown_now()[3], pal=pal),
+        'dt_limits')
+
+  chart_dtlim = Lazy(_build)
+  return (chart_dtlim, )
+
+
+@app.cell
+def _(chart_dtlim, chart_traces, curves_pick, dt_start, get_dtlim, k, Lazy, mo,
+      run, tab_about, tab_row, tab_safe, vp):
+  # the note on what sets the step is of the shown frame: made again for each; the limits, rebuilt in the background
+  # (dt_start), as they come
+  def _build():
+    dt_start()
+    _lim = get_dtlim()
+    if not _lim['why']:
+      _dt = [chart_dtlim(), mo.md(vp.dtlimits_note(run, _lim, k))]
+    elif _lim['running'] is not None:
+      _dt = [
+          mo.callout(mo.md(
+              f'Rebuilding what sets the time step at each frame (postgkyl\'s gk_dt_limits), in the background: '
+              f'{_lim["running"][0]} of {_lim["running"][1]} frames so far, kept for the next time. The other '
+              'tabs work meanwhile.'),
+                     kind='neutral')
+      ]
+    else:
+      _dt = [mo.callout(mo.md(f'Not rebuilt: {_lim["why"]}.'), kind='neutral')]
     return mo.vstack([
-        _row(
+        tab_row(
             curves_pick,
-            _about(
+            tab_about(
                 'Region changes, relative to the first frame: the density\'s volume mean over the region, and the '
                 'temperature\'s mean over its particles.')),
-        _live(
-            vp.timetraces_figure(run,
-                                 summ,
-                                 dt_hist,
-                                 integ,
-                                 fenergy,
-                                 t_now,
-                                 pal=pal,
-                                 cmp=cmp,
-                                 blocks=blocks), 'time_traces'),
+        chart_traces(),
         mo.md('#### What sets the time step'),
-        *([
-            _live(vp.dtlimits_figure(run, dtlim, dt_hist, t_now, pal=pal),
-                  'dt_limits'),
-            mo.md(vp.dtlimits_note(run, dtlim, k))
-        ] if not dtlim['why'] else
-          [mo.callout(mo.md(f'Not rebuilt: {dtlim["why"]}.'), kind='neutral')]),
+        *_dt,
     ])
+
+  tab_traces = Lazy(tab_safe(_build))
+  return (tab_traces, )
+
+
+@app.cell
+def _(box_tr, curves_pick, get_probe, gv, Lazy, live_chart, mo, over_frames,
+      pal, run, shown_now, static_note, summ, tab_row, tab_safe, vp):
 
   def _box():
     # the boxes of cells' profiles along psi and theta (postgkyl's: one box, or several compared), over the probed
@@ -2167,13 +2332,15 @@ def _(
       _extra.update(_bt.on(summ['frames'], gv.box_tag(_n)))
     return _out + [
         _note,
-        _live(vp.box_figure(run, _trs, k, pal=pal, static=_over_frames),
-              'box',
-              extra=_extra), *_static_note
+        live_chart(vp.box_figure(
+            run, _trs, shown_now()[0], pal=pal, static=over_frames),
+                   'box',
+                   extra=_extra), *static_note
     ]
 
-  def _probe():
+  def _build():
     _cs = get_probe()
+    _, _, _, _t, _cmp = shown_now()
     if not _cs:
       return mo.vstack(_box() + [
           mo.callout(mo.md(
@@ -2184,12 +2351,22 @@ def _(
           ),
                      kind='neutral')
       ])
-    return mo.vstack([_row(curves_pick)] + _box() + [
-        mo.md(vp.probe_note(run, _cs, cmp, pal)),
-        _live(vp.probe_figure(run, summ, _cs, t_now, pal=pal, cmp=cmp), 'probe')
+    return mo.vstack([tab_row(curves_pick)] + _box() + [
+        mo.md(vp.probe_note(run, _cs, _cmp, pal)),
+        live_chart(vp.probe_figure(run, summ, _cs, _t, pal=pal, cmp=_cmp),
+                   'probe')
     ])
 
-  def _balance():
+  tab_probe = Lazy(tab_safe(_build))
+  return (tab_probe, )
+
+
+@app.cell
+def _(curves_pick, gv, Lazy, live_chart, mo, pal, run, shown_now, summ, tab_row,
+      tab_safe, vp):
+
+  def _build():
+    _, _, _, _t, cmp = shown_now()
     try:
       _B = gv.balance(run, summ['t'])
       _Bb = gv.balance(cmp.run, cmp.summ['t']) if cmp is not None else None
@@ -2202,11 +2379,11 @@ def _(
                         kind='neutral')
     _cfig, _cnotes = vp.conservation_figure(run,
                                             _B,
-                                            t_now,
+                                            _t,
                                             pal=pal,
                                             cmp=cmp,
                                             B_cmp=_Bb)
-    _fig = vp.balance_figure(run, _B, t_now, pal=pal, cmp=cmp, B_cmp=_Bb)[0]
+    _fig = vp.balance_figure(run, _B, _t, pal=pal, cmp=cmp, B_cmp=_Bb)[0]
     # the last sample (none: the empty run, no numbers to give)
     _i = len(_B['E']['t']) - 1
     _tg = ', '.join(f"{name} {v['power'][-1] * 2 * vp.np.pi / 1e6:.3g} MW"
@@ -2214,17 +2391,17 @@ def _(
     _share = sum(v['power'][-1] for v in _B['targets'].values()
                  ) / _B['E']['out'][_i] * 100 if _i >= 0 else vp.np.nan
     return mo.vstack([
-        _row(curves_pick),
+        tab_row(curves_pick),
         mo.
         md('#### Conservation: the particle and energy budgets over each interval between frames'
            ),
-        _live(_cfig, 'conservation'),
+        live_chart(_cfig, 'conservation'),
         mo.
         md(f"Imbalance (sources − boundary losses − content gained, of the largest), typical (median, signed) "
            f"and largest over the run: {'; '.join(_cnotes)}.")
         if _cnotes else mo.md(''),
         mo.md('#### The budgets\' terms, and the power to each target'),
-        _live(_fig, 'balance'),
+        live_chart(_fig, 'balance'),
         mo.
         md(f"At {_B['E']['t'][_i] * vp.time_unit(_B['t'])[0]:.4g} {vp.time_unit(_B['t'])[1]}: source "
            f"{_B['E']['src'][_i] * gv.full_device(run) / 1e6:.3g} MW (whole device); targets: {_tg} "
@@ -2253,7 +2430,91 @@ def _(
                    kind='neutral'),
     ])
 
-  def _options():
+  tab_balance = Lazy(tab_safe(_build))
+  return (tab_balance, )
+
+
+@app.cell
+def _(bg_shown, blocks, clickable, curves_pick, gv, layers_shown, Lazy,
+      live_chart, mirror_on, mo, pal, pc, run, rz_box, shown_now, tab_row,
+      tab_safe, vp, x_pick, zoom_pick):
+
+  def _build():
+    # the anomalous diffusivity the run used (gkview.diffusivity): at the midplane, and in every cell
+    cmp = shown_now()[4]
+    _D = gv.diffusivity(run)
+    _Db = gv.diffusivity(cmp.run) if cmp is not None else None
+    _items = [
+        tab_row(curves_pick, x_pick),
+        mo.
+        md(f'**{run.name}:** {"D from " if _D["kind"] == "file" else "a uniform D, from " if _D["kind"] else ""}'
+           f'{_D["source"]}.')
+    ] if run.nb else []  # (the empty run: no D, the chart's places below)
+    if _Db is not None:
+      _items.append(
+          mo.
+          md(f'**{cmp.label}** (overlay): {"D from " if _Db["kind"] == "file" else "a uniform D, from " if _Db["kind"] else ""}{_Db["source"]}.'
+             ))
+    if run.nb and not _D['kind'] and not (_Db and _Db['kind']):
+      return mo.vstack(_items + [
+          mo.callout(mo.md(
+              'Nothing to draw. A driver that writes the diffusivity (`anomalous_diffusion.write_diagnostics = '
+              'true`: one `<species>_anom_diff_0.gkyl` per block) puts the D it used in the run\'s own files.'
+          ),
+                     kind='neutral')
+      ])
+    try:
+      _items.append(
+          live_chart(
+              vp.diffusivity_figure(run,
+                                    _D,
+                                    x_pick.value,
+                                    pal=pal,
+                                    cmp=cmp,
+                                    D_cmp=_Db,
+                                    blocks=blocks), 'diffusivity'))
+    except ValueError as _e:
+      _items.append(mo.callout(mo.md(str(_e)), kind='neutral'))
+    if _D['kind']:
+      for _s in (list(_D['species'])[:1]
+                 if _D['same'] else list(_D['species'])):
+        _fig = vp.diffusivity_map(run,
+                                  _D,
+                                  zoom_pick.value,
+                                  pal=pal,
+                                  blocks=blocks,
+                                  box=rz_box,
+                                  species=_s,
+                                  background=bg_shown,
+                                  mirror=mirror_on,
+                                  layers=layers_shown)
+        _items.append(
+            clickable(
+                _fig,
+                pc.diffusivity_maps(run, _s, blocks)
+                if _D['kind'] == 'file' else
+                f'# no pgkyl equivalent: no anom_diff file, a uniform D ({_D["source"]})'
+            ))
+        vp.plt.close(_fig)
+    _items.append(
+        mo.
+        md('<small>D is the driver\'s `D_profile` at each cell corner (a node), as the solver used it. Where the run '
+           'wrote `anom_diff` (D × gˣˣJ, the library\'s product of the two p = 1 expansions), it is divided back per '
+           'cell here; the corner values then agree between neighbouring cells '
+           + (f'(largest disagreement {_D["gap"]:.1e} of D)' if _D['kind'] ==
+              'file' else '') +
+           '. The midplane curve: those node values at Z = 0, core then SOL; the map: cell averages.</small>'
+           ))
+    return mo.vstack(_items)
+
+  tab_diffusivity = Lazy(tab_safe(_build))
+  return (tab_diffusivity, )
+
+
+@app.cell
+def _(Lazy, mo, os, pal, ro, run, shown_now, tab_safe, vp):
+
+  def _build():
     # the options the run was started with, read with the driver's own source (run_options.py)
     if not run.path:  # the empty run: no files to read
       return mo.callout(mo.md(
@@ -2262,6 +2523,7 @@ def _(
           'by side, its jobs and what the driver reported while setting it up.'
       ),
                         kind='neutral')
+    cmp = shown_now()[4]
     _v = ro.options_view(run)
     _items = []
     _bin = _v['binary']
@@ -2381,97 +2643,14 @@ def _(
       _items.append(mo.accordion(_acc, multiple=True))
     return mo.vstack(_items)
 
-  def _cells():
-    return mo.ui.table(vp.cell_rows(run, fr, fr0, qty_pick.value,
-                                    blocks=blocks),
-                       page_size=20,
-                       selection=None)
+  tab_options = Lazy(tab_safe(_build))
+  return (tab_options, )
 
-  def _diffusivity():
-    # the anomalous diffusivity the run used (gkview.diffusivity): at the midplane, and in every cell
-    _D = gv.diffusivity(run)
-    _Db = gv.diffusivity(cmp.run) if cmp is not None else None
-    _items = [
-        _row(curves_pick, x_pick),
-        mo.
-        md(f'**{run.name}:** {"D from " if _D["kind"] == "file" else "a uniform D, from " if _D["kind"] else ""}'
-           f'{_D["source"]}.')
-    ] if run.nb else []  # (the empty run: no D, the chart's places below)
-    if _Db is not None:
-      _items.append(
-          mo.
-          md(f'**{cmp.label}** (overlay): {"D from " if _Db["kind"] == "file" else "a uniform D, from " if _Db["kind"] else ""}{_Db["source"]}.'
-             ))
-    if run.nb and not _D['kind'] and not (_Db and _Db['kind']):
-      return mo.vstack(_items + [
-          mo.callout(mo.md(
-              'Nothing to draw. A driver that writes the diffusivity (`anomalous_diffusion.write_diagnostics = '
-              'true`: one `<species>_anom_diff_0.gkyl` per block) puts the D it used in the run\'s own files.'
-          ),
-                     kind='neutral')
-      ])
-    try:
-      _items.append(
-          _live(
-              vp.diffusivity_figure(run,
-                                    _D,
-                                    x_pick.value,
-                                    pal=pal,
-                                    cmp=cmp,
-                                    D_cmp=_Db,
-                                    blocks=blocks), 'diffusivity'))
-    except ValueError as _e:
-      _items.append(mo.callout(mo.md(str(_e)), kind='neutral'))
-    if _D['kind']:
-      for _s in (list(_D['species'])[:1]
-                 if _D['same'] else list(_D['species'])):
-        _fig = vp.diffusivity_map(run,
-                                  _D,
-                                  zoom_pick.value,
-                                  pal=pal,
-                                  blocks=blocks,
-                                  box=rz_box,
-                                  species=_s,
-                                  background=bg_shown,
-                                  mirror=mirror_on,
-                                  layers=layers_shown)
-        _items.append(
-            _clickable(
-                _fig,
-                pc.diffusivity_maps(run, _s, blocks)
-                if _D['kind'] == 'file' else
-                f'# no pgkyl equivalent: no anom_diff file, a uniform D ({_D["source"]})'
-            ))
-        vp.plt.close(_fig)
-    _items.append(
-        mo.
-        md('<small>D is the driver\'s `D_profile` at each cell corner (a node), as the solver used it. Where the run '
-           'wrote `anom_diff` (D × gˣˣJ, the library\'s product of the two p = 1 expansions), it is divided back per '
-           'cell here; the corner values then agree between neighbouring cells '
-           + (f'(largest disagreement {_D["gap"]:.1e} of D)' if _D['kind'] ==
-              'file' else '') +
-           '. The midplane curve: those node values at Z = 0, core then SOL; the map: cell averages.</small>'
-           ))
-    return mo.vstack(_items)
 
-  def _static():
-    _fig = static_figure()
-    _m = mode_pick.value
-    _ref = None if _m == 'value' or k is None else frames[
-        0] if _m == 'change' else frames[max(frames.index(k) - 1, 0)]
-    _out = _clickable(
-        _fig,
-        pc.blocks_maps(run, qty_pick.value, k, blocks, _m, _ref)
-        if run.nb else '# no run: no files to load')
-    vp.plt.close(_fig)
-    return mo.vstack([
-        scale_pick,
-        mo.md('<small>Click the figure for its pgkyl command.' +
-              ('' if rz_box is None else ' ' + vp.zoom_note(rz_box)) +
-              '</small>'), _out
-    ])
+@app.cell
+def _(glob, gv, Lazy, mo, os, run, tab_safe, vp):
 
-  def _run():
+  def _build():
     if not run.path:  # the empty run: no files to read
       return mo.callout(mo.md(
           'No run. Here: its directory, block layout (each block\'s region, role, cells, R and Z), targets, '
@@ -2560,73 +2739,148 @@ def _(
       _items.append(mo.accordion(_logs))
     return mo.vstack(_items)
 
-  _export = lambda: mo.vstack(
-      [  # noqa: E731
-          mo.md('#### The view'),
-          view_cmd,
-          mo.hstack([state_name, save_view_btn], align='end', justify='start'),
-          view_msg,
-          mo.
-          md('#### The figure, the grid and a movie, laid out for the page or a slide'
-             ),
-          export_size,
-          mo.
-          md('_A slide: 16:9, text 16 pt or more and lines 2 pt or more at the size given (full width 12 in, half '
-             'width 6.2 in: the figure\'s poloidal plane alone, the grid\'s plane and its key); PNG at 300 dpi; an '
-             'SVG names the theme\'s fonts. The charts of the other tabs: the two slide buttons in each chart\'s '
-             'toolbar (top right)._'),
-          mo.
-          md('#### The figure (the Static figure tab\'s map of the shown frame)'
-             ),
-          mo.hstack(
-              [fig_name, fig_fmt, save_fig_btn], align='end', justify='start'),
-          fig_msg,
-          fig_download,
-          mo.
-          md("#### The grid (the run's cells, each block in its region's colour)"
-             ),
-          grid_export,
-          mo.
-          md('#### The static picture (the shown quantity at the outboard midplane over the settings\' movie '
-             'frames, coloured by time; the toolbar\'s static switch)'
-             if static_pick.value else
-             '#### A movie (the map over the settings\' movie frames, one colour scale)'
-             ),
-          mo.hstack([movie_name, static_btn] if static_pick.value else
-                    [movie_name, movie_fps, make_movie_btn],
-                    align='end',
-                    justify='start'),
-          movie_msg,
-      ],
-      gap=0.6)
-  _tabs = {
-      'Midplane profiles': _profiles,
-      'Targets': _targets,
-      'Time traces': _traces,
-      'Probe': _probe,
-      'Balance & power': _balance,
-      'Diffusivity': _diffusivity,
-      'Options': _options,
-      'Cells': _cells,
-      'Static figure': _static,
-      'Save & export': _export,
-      'Run': _run
-  }
-
-  _pages = {}
-
-  def tab_page(name):
-    """The contents of the tab of that name."""
-    if name not in _pages:
-      _pages[name] = _safe(_tabs[name])()
-    return _pages[name]
-
-  return (tab_page, )
+  tab_run = Lazy(tab_safe(_build))
+  return (tab_run, )
 
 
 @app.cell
-def at_charts(open_tab, tab_page):
+def _(blocks, fr, fr0, Lazy, mo, qty_pick, run, tab_safe, vp):
+  # the cells' table is of the shown frame: made again for each
+  def _build():
+    return mo.ui.table(vp.cell_rows(run, fr, fr0, qty_pick.value,
+                                    blocks=blocks),
+                       page_size=20,
+                       selection=None)
+
+  tab_cells = Lazy(tab_safe(_build))
+  return (tab_cells, )
+
+
+@app.cell
+def _(blocks, clickable, frames, k, Lazy, mo, mode_pick, pc, qty_pick, run,
+      rz_box, scale_pick, static_figure, tab_safe, vp):
+  # the static figure is of the shown frame: made again for each
+  def _build():
+    _fig = static_figure()
+    _m = mode_pick.value
+    _ref = None if _m == 'value' or k is None else frames[
+        0] if _m == 'change' else frames[max(frames.index(k) - 1, 0)]
+    _out = clickable(
+        _fig,
+        pc.blocks_maps(run, qty_pick.value, k, blocks, _m, _ref)
+        if run.nb else '# no run: no files to load')
+    vp.plt.close(_fig)
+    return mo.vstack([
+        scale_pick,
+        mo.md('<small>Click the figure for its pgkyl command.' +
+              ('' if rz_box is None else ' ' + vp.zoom_note(rz_box)) +
+              '</small>'), _out
+    ])
+
+  tab_static = Lazy(tab_safe(_build))
+  return (tab_static, )
+
+
+@app.cell
+def _(export_size, fig_download, fig_fmt, fig_msg, fig_name, grid_export, Lazy,
+      make_movie_btn, mo, movie_fps, movie_msg, movie_name, save_fig_btn,
+      save_view_btn, state_name, static_btn, static_pick, tab_safe, view_cmd,
+      view_msg):
+  # Save & export shows the view (its command line) and the shown frame's figure: made again as they change
+  def _build():
+    return mo.vstack([
+        mo.md('#### The view'),
+        view_cmd,
+        mo.hstack([state_name, save_view_btn], align='end', justify='start'),
+        view_msg,
+        mo.
+        md('#### The figure, the grid and a movie, laid out for the page or a slide'
+           ),
+        export_size,
+        mo.
+        md('_A slide: 16:9, text 16 pt or more and lines 2 pt or more at the size given (full width 12 in, half '
+           'width 6.2 in: the figure\'s poloidal plane alone, the grid\'s plane and its key); PNG at 300 dpi; an '
+           'SVG names the theme\'s fonts. The charts of the other tabs: the two slide buttons in each chart\'s '
+           'toolbar (top right)._'),
+        mo.
+        md('#### The figure (the Static figure tab\'s map of the shown frame)'),
+        mo.hstack(
+            [fig_name, fig_fmt, save_fig_btn], align='end', justify='start'),
+        fig_msg,
+        fig_download,
+        mo.md(
+            "#### The grid (the run's cells, each block in its region's colour)"
+        ),
+        grid_export,
+        mo.
+        md('#### The static picture (the shown quantity at the outboard midplane over the settings\' movie '
+           'frames, coloured by time; the toolbar\'s static switch)'
+           if static_pick.value else
+           '#### A movie (the map over the settings\' movie frames, one colour scale)'
+           ),
+        mo.hstack([movie_name, static_btn] if static_pick.value else
+                  [movie_name, movie_fps, make_movie_btn],
+                  align='end',
+                  justify='start'),
+        movie_msg,
+    ],
+                     gap=0.6)
+
+  tab_export = Lazy(tab_safe(_build))
+  return (tab_export, )
+
+
+@app.cell
+def _(tab_balance, tab_cells, tab_diffusivity, tab_export, tab_options,
+      tab_probe, tab_profiles, tab_run, tab_static, tab_targets, tab_traces):
+  # each tab's contents (a Lazy: built the first time the tab is opened, then kept until what it shows changes, when
+  # its cell makes a new one)
+  tab_pages = {
+      'Midplane profiles': tab_profiles,
+      'Targets': tab_targets,
+      'Time traces': tab_traces,
+      'Probe': tab_probe,
+      'Balance & power': tab_balance,
+      'Diffusivity': tab_diffusivity,
+      'Options': tab_options,
+      'Cells': tab_cells,
+      'Static figure': tab_static,
+      'Save & export': tab_export,
+      'Run': tab_run
+  }
+
+  def tab_page(name):
+    """The contents of the tab of that name (built now if they are not yet)."""
+    return tab_pages[name]()
+
+  return tab_page, tab_pages
+
+
+@app.cell
+def at_charts(html, json, mo, open_tab, tab_kept, tab_page, tab_pages, TABS):
+  # every tab built so far, each in its place, the open one shown: the tab bar shows a tab at once (it sets the page's
+  # data-gkv-tab, which the rule here follows), with no kernel work and nothing sent for one built before. A tab whose
+  # contents are made again (what it shows changed) keeps its last ones, dimmed, until it is opened and built anew:
+  # the page leaves the parts that are the same as they are (its charts are not drawn again). A tab opened for the
+  # first time is built here, its place saying so meanwhile
   tab_page(open_tab)
+  _css = (
+      '.gkv-tabpage { display: none; } .gkv-tabpage.gkv-stale { opacity: 0.5; }'
+      + ''.join(
+          f'html[data-gkv-tab={json.dumps(_t)}] .gkv-tabpage[data-gkv-page={json.dumps(_t)}] {{ display: block; }}'
+          for _t in TABS))
+  _slots = []
+  for _t in TABS:
+    _old = not tab_pages[_t].built
+    if not _old:
+      tab_kept[_t] = mo.as_html(tab_pages[_t]()).text
+    _slots.append(
+        f'<div class="gkv-tabpage{" gkv-stale" if _old else ""}" data-gkv-page="{html.escape(_t)}">'
+        + tab_kept.get(
+            _t,
+            f'<p class="gkv-building"><small>Drawing the {html.escape(_t)} tab…</small></p>'
+        ) + '</div>')
+  mo.Html(f'<style>{_css}</style>' + ''.join(_slots))
   return
 
 
