@@ -279,84 +279,118 @@ def _omegaH_gf(g: dict, W: float) -> float:
 
 
 # ------------------------------------------------------------------- rates
-def _direction(pieces: dict, factor) -> tuple[dict, dict]:
-  """One direction's rate per phase-space cell: ``factor max |sum|`` over
-  the nodes (last axis), split among the pieces by their sizes at that
-  node; and each piece's own rate ``factor max |piece|``."""
-  shape = np.broadcast_shapes(*[np.shape(p) for p in pieces.values()])
-  P = {n: np.broadcast_to(p, shape) for n, p in pieces.items()}
-  a = np.abs(sum(P.values()))
-  i = np.argmax(a, -1)[..., None]
-  rate = factor * np.take_along_axis(a, i, -1)[..., 0]
-  size = {n: np.abs(np.take_along_axis(p, i, -1)[..., 0]) for n, p in P.items()}
-  tot = sum(size.values())
-  with np.errstate(invalid="ignore", divide="ignore"):
-    parts = {n: np.where(tot > 0, rate * v / tot, 0.0) for n, v in size.items()}
-  own = {n: factor * np.abs(p).max(-1) for n, p in P.items()}
-  return parts, own
+# A direction's pieces are arrays broadcastable to (nx, nz, nv, nmu, *nodes):
+# the phase-space cell, then its nodes on the direction's face (conf node,
+# v_par node, mu node), in the kernels' order.
+_NODES = (-3, -2, -1)
+
+
+def _pick(a, cell: tuple[int, ...]):
+  """An array broadcastable to the phase-space cells (and nodes) at one
+  cell."""
+  return np.asarray(a)[tuple(i if n > 1 else 0
+                             for i, n in zip(cell, np.shape(a)))]
+
+
+def _direction(pieces: dict, factor):
+  """One direction: its rate per phase-space cell ``factor max |sum|`` over
+  the nodes; each piece's own rate ``factor max |piece|``; and ``parts(cell)``,
+  the rate at that cell split among the pieces by their sizes at its fastest
+  node (they add inside one ``|.|``)."""
+  a = np.abs(sum(pieces.values()))
+  rate = factor * a.max(_NODES)
+  own = {n: factor * np.abs(p).max(_NODES) for n, p in pieces.items()}
+
+  def parts(cell: tuple[int, ...]) -> dict[str, float]:
+    at = np.broadcast_to(
+        _pick(a, cell),
+        np.broadcast_shapes(
+            *[np.shape(_pick(p, cell)) for p in pieces.values()]))
+    node = np.unravel_index(np.argmax(at), at.shape)
+    r = float(_pick(factor, cell) * at[node])
+    size = {
+        n: abs(float(np.broadcast_to(_pick(p, cell), at.shape)[node]))
+        for n, p in pieces.items()
+    }
+    tot = sum(size.values())
+    return {n: r * v / tot if tot > 0 else 0.0 for n, v in size.items()}
+
+  return rate, own, parts
 
 
 def _rates(g: dict, vel: tuple, q: float, m: float, phi: np.ndarray,
-           drifts: bool) -> tuple[dict, dict]:
-  """The collisionless CFL rate per phase-space cell ``(nx, nz, nv, nmu)``:
-  ``{term: its part of the rate}`` and ``{term: its own rate}``, summed over
-  the directions."""
+           drifts: bool):
+  """The collisionless CFL rate per phase-space cell ``(nx, nz, nv, nmu)``,
+  summed over the directions; ``{term: its own rate}`` per cell, summed over
+  the directions it appears in; and ``parts(cell)``: ``{term: its part of the
+  rate at that cell}``."""
   vp0, vp1, mu0, mu1 = vel
-  VQ = np.stack([vp0 + vp1 * e for e in _G3], -1)[None, None, :, None, :, None]
-  MQ = np.stack([mu0 + mu1 * e for e in _G2], -1)[None, None, None, :, None, :]
-  c = lambda a: a[:, :, None, None, None, None]  # noqa: E731
+  VQ = np.stack([vp0 + vp1 * e for e in _G3], -1)[None, None, :, None, None, :,
+                                                  None]
+  MQ = np.stack([mu0 + mu1 * e for e in _G2], -1)[None, None, None, :, None,
+                                                  None, :]
+
+  def c(fields):  # one field per node, in the pieces' shape
+    return np.stack(fields, -1)[:, :, None, None, :, None, None]
+
   dx, dz, bz, Bh = g["dx"], g["dz"], g["bz"], g["Bh"]
   cx, cz = g["dualcurlbhatoverB"][..., 0:4], g["dualcurlbhatoverB"][..., 8:12]
   by = g["bioverJB"][..., 4:8]
-  flat = lambda a: a.reshape(a.shape[:4] + (-1, ))  # noqa: E731
   dirs = []
-  z = {"streaming": [], "magnetic": [], "exb": []}
-  for x in _G2:  # the lower z face
-    z["streaming"].append(flat(VQ * c(_at(bz, x, -1)) + 0 * MQ))
-    if drifts:
-      z["magnetic"].append(
-          flat(m * VQ**2 / q * c(_at(cz, x, -1)) -
-               c(_at(by, x, -1) * _ddx(Bh, -1, dx)) / q * MQ))
-      z["exb"].append(flat(-c(_at(by, x, -1) * _ddx(phi, -1, dx)) +
-                           0 * VQ * MQ))
-  dirs.append(({n: np.concatenate(v, -1) for n, v in z.items() if v}, 3 / dz))
-  if drifts:  # the lower x face
-    xs = {"magnetic": [], "exb": []}
-    for y in _G2:
-      xs["magnetic"].append(
-          flat(m * VQ**2 / q * c(_at(cx, -1, y)) +
-               c(_at(by, -1, y) * _ddz(Bh, -1, dz)) / q * MQ))
-      xs["exb"].append(
-          flat(c(_at(by, -1, y) * _ddz(phi, -1, dz)) + 0 * VQ * MQ))
-    dirs.append(({n: np.concatenate(v, -1) for n, v in xs.items()}, 3 / dx))
-  # v_par faces: each cell's lower one (none for the first), at volume nodes
-  VS = (vp0 - vp1)[None, None, :, None, None]
-  M2 = MQ[..., 0, :]
-  cv = lambda a: a[:, :, None, None, None]  # noqa: E731
-  v = {"epar": [], "mirror": [], "magnetic": []}
-  for x in _G2:
-    for y in _G2:
-      b_z = _at(bz, x, y)
-      v["epar"].append(cv(-b_z * q * _ddz(phi, x, dz) / m) + 0 * VS * M2)
-      v["mirror"].append(-cv(b_z * _ddz(Bh, x, dz) / m) * M2 + 0 * VS)
-      if drifts:
-        v["magnetic"].append(
-            -VS / q * (cv(_at(cx, x, y)) *
-                       (cv(q * _ddx(phi, y, dx)) + cv(_ddx(Bh, y, dx)) * M2) +
-                       cv(_at(cz, x, y)) *
-                       (cv(q * _ddz(phi, x, dz)) + cv(_ddz(Bh, x, dz)) * M2)))
+  # the lower z face, at its x nodes
+  z = {"streaming": VQ * c([_at(bz, x, -1) for x in _G2])}
+  if drifts:
+    z["magnetic"] = (m * VQ**2 / q * c([_at(cz, x, -1) for x in _G2]) -
+                     c([_at(by, x, -1) * _ddx(Bh, -1, dx)
+                        for x in _G2]) / q * MQ)
+    z["exb"] = -c([_at(by, x, -1) * _ddx(phi, -1, dx) for x in _G2])
+  dirs.append((z, 3 / dz))
+  if drifts:  # the lower x face, at its z nodes
+    dirs.append(({
+        "magnetic":
+        m * VQ**2 / q * c([_at(cx, -1, y) for y in _G2]) +
+        c([_at(by, -1, y) * _ddz(Bh, -1, dz) for y in _G2]) / q * MQ,
+        "exb":
+        c([_at(by, -1, y) * _ddz(phi, -1, dz) for y in _G2])
+    }, 3 / dx))
+  # v_par faces: each cell's lower one (none for the first), at the volume
+  # nodes (x, z) and mu
+  VS = (vp0 - vp1)[None, None, :, None, None, None, None]
+  xz = [(x, y) for x in _G2 for y in _G2]
+  b_z = [_at(bz, x, y) for x, y in xz]
+  v = {
+      "epar": c([-b * q * _ddz(phi, x, dz) / m for b, (x, _) in zip(b_z, xz)]),
+      "mirror": -c([b * _ddz(Bh, x, dz) / m for b, (x, _) in zip(b_z, xz)]) * MQ
+  }
+  if drifts:
+    v["magnetic"] = -VS / q * (
+        c([_at(cx, x, y) for x, y in xz]) *
+        (c([q * _ddx(phi, y, dx)
+            for _, y in xz]) + c([_ddx(Bh, y, dx) for _, y in xz]) * MQ) +
+        c([_at(cz, x, y) for x, y in xz]) *
+        (c([q * _ddz(phi, x, dz)
+            for x, _ in xz]) + c([_ddz(Bh, x, dz) for x, _ in xz]) * MQ))
   dv = np.zeros(len(vp0))
   dv[1:] = 2 * np.minimum(vp1[1:], vp1[:-1])  # the narrower cell's width
   fv = np.divide(5.0, dv, out=np.zeros_like(dv), where=dv > 0)[None, None, :,
                                                                None]
-  dirs.append(({n: np.concatenate(a, -1) for n, a in v.items() if a}, fv))
-  parts, own = {}, {}
+  dirs.append((v, fv))
+  rate, own, splits = 0, {}, []
   for pieces, factor in dirs:
-    p, o = _direction(pieces, factor)
-    for n in p:
-      parts[n] = parts.get(n, 0) + p[n]
+    r, o, split = _direction(pieces, factor)
+    rate = rate + r
+    for n in o:
       own[n] = own.get(n, 0) + o[n]
-  return parts, own
+    splits.append(split)
+
+  def parts(cell: tuple[int, ...]) -> dict[str, float]:
+    out = {}
+    for split in splits:
+      for n, p in split(cell).items():
+        out[n] = out.get(n, 0) + p
+    return out
+
+  return rate, own, parts
 
 
 def _limits_at(prefixes: tuple[str, ...], st: _Setup, k: int,
@@ -372,27 +406,30 @@ def _limits_at(prefixes: tuple[str, ...], st: _Setup, k: int,
     res = []
     for si, s in enumerate(st.species):
       q, m = st.charge[s], st.mass[s]
-      parts, own = _rates(st.geo[b], st.vel[(b, s)], q, m, phi, drifts)
-      shape = next(iter(parts.values())).shape
+      R, own, parts = _rates(st.geo[b], st.vel[(b, s)], q, m, phi, drifts)
+      per_cell = {}  # the terms with one rate per configuration-space cell
       nu = f"{prefix}-{s}_bgk_nu_sum_{k}.gkyl"
       if os.path.exists(nu):
-        parts["collisions"] = own["collisions"] = np.broadcast_to(
-            dg.modal.cell_means(_read(nu), 2, 4)[..., 0][:, :, None, None],
-            shape)
+        per_cell["collisions"] = dg.modal.cell_means(_read(nu), 2,
+                                                     4)[..., 0][:, :, None,
+                                                                None]
       if st.diff[(b, s)] is not None:
-        parts["diffusion"] = own["diffusion"] = np.broadcast_to(
-            (2 * st.diff[(b, s)] * (2 / st.geo[b]["dx"])**2)[:, :, None,
-                                                             None], shape)
-      R = sum(parts.values())
+        per_cell["diffusion"] = (2 * st.diff[(b, s)] *
+                                 (2 / st.geo[b]["dx"])**2)[:, :, None, None]
+      for n, v in per_cell.items():
+        R = R + v
+        own[n] = v
       idx = np.unravel_index(np.argmax(R), R.shape)
+      at = parts(idx)
+      at.update({
+          n: float(np.broadcast_to(v, R.shape)[idx])
+          for n, v in per_cell.items()
+      })
       n_max = float(
           dg.modal.cell_means(_read(f"{prefix}-{s}_M0_{k}.gkyl"), 2, 4).max())
       om = abs(q) * np.sqrt(max(n_max, 0.0) / m) * st.gf[b]
-      res.append((si, float(R[idx]), idx, {
-          n: float(v[idx])
-          for n, v in parts.items()
-      }, {
-          n: float(v.max())
+      res.append((si, float(R[idx]), idx, at, {
+          n: float(np.max(v))
           for n, v in own.items()
       }, st.cfl_H / om if om > 0 else np.inf))
     return b, res
@@ -426,9 +463,9 @@ def _limits_at(prefixes: tuple[str, ...], st: _Setup, k: int,
   return out
 
 
-def _taken_after(dt_file: str, t: np.ndarray) -> np.ndarray:
-  """The step the run took from each time (its ``-dt`` file: the first step
-  written after t); ``nan`` past its end."""
+def steps_taken(dt_file: str, t: np.ndarray) -> np.ndarray:
+  """The step a run took from each time t: the first step its ``-dt`` file
+  writes after t; ``nan`` past its end (or without the file)."""
   if not os.path.exists(dt_file):
     return np.full(np.shape(t), np.nan)
   td, vd = utils.read_time_trace(dt_file)
@@ -437,12 +474,24 @@ def _taken_after(dt_file: str, t: np.ndarray) -> np.ndarray:
   return np.where(i < len(vd), vd[np.minimum(i, len(vd) - 1)], np.nan)
 
 
-def _agreement(taken, dt_cfl, dt_omegaH) -> tuple[float, float, float]:
+def agreement(taken: np.ndarray, dt_cfl: np.ndarray,
+              dt_omegaH: np.ndarray) -> tuple[float, float, float]:
+  """``(median, smallest, largest)`` of the step taken over the rebuilt one
+  (the smaller limit; an omega_H not rebuilt counts as none) from the second
+  frame on: the first step starts from the initial condition. ``nan``
+  without two such frames."""
   r = taken[1:] / np.fmin(
       dt_cfl[1:], np.where(np.isnan(dt_omegaH[1:]), np.inf, dt_omegaH[1:]))
   r = r[np.isfinite(r)]
   return (float(np.median(r)), float(r.min()),
           float(r.max())) if len(r) else (np.nan, ) * 3
+
+
+def reproduced(agreed: tuple[float, float, float]) -> bool:
+  """Whether a rebuild reproduces the steps taken: the median of
+  :func:`agreement` within twice the library's keep-the-step margin
+  (``LIB_DT_STICK``) of 1."""
+  return bool(abs(agreed[0] - 1) <= 2 * LIB_DT_STICK)
 
 
 def dt_limits(
@@ -561,7 +610,7 @@ def dt_limits(
   if drifts == "auto":
     k = all_frames[1] if len(all_frames) > 1 else all_frames[0]
     t_k = _frame_time(f"{prefixes[0]}-{charged[0]}_M0_{k}.gkyl")
-    taken = float(_taken_after(dt_file, np.array([t_k]))[0])
+    taken = float(steps_taken(dt_file, np.array([t_k]))[0])
     gap = {}
     for d in (True, False):
       r = _limits_at(prefixes, st, k, d)
@@ -582,13 +631,13 @@ def dt_limits(
   rows = [_limits_at(prefixes, st, k, use_drifts) for k in frames]
   col = lambda key: np.array([r[key] for r in rows])  # noqa: E731
   time = col("time")
-  taken = _taken_after(dt_file, time)
+  taken = steps_taken(dt_file, time)
   dt_cfl, dt_H = col("dt_cfl"), col("dt_omegaH")
   share = {n: col(f"share|{n}") for n in DT_TERMS}
   binding = tuple("omega_H" if dt_H[i] <
                   dt_cfl[i] else max(DT_TERMS, key=lambda n: share[n][i])
                   for i in range(len(rows)))
-  agreement = _agreement(taken, dt_cfl, dt_H)
+  agreed = agreement(taken, dt_cfl, dt_H)
   return DtLimits(frames=np.array(frames),
                   time=time,
                   taken=taken,
@@ -601,8 +650,8 @@ def dt_limits(
                   share=share,
                   alone={n: col(f"alone|{n}")
                          for n in DT_TERMS},
-                  agreement=agreement,
-                  reproduced=bool(abs(agreement[0] - 1) <= 2 * LIB_DT_STICK),
+                  agreement=agreed,
+                  reproduced=reproduced(agreed),
                   species=charged,
                   vel_cells={
                       f"{b}|{s}": (len(v[0]), len(v[2]))

@@ -229,15 +229,35 @@ def test_binding_cfl_term(run):
   assert lim.binding == ("epar", ) * 3
 
 
+def _cell_nodes(values, cells=(1, 1, 1, 1)):
+  """Values at a face's nodes (the first node axis) of phase-space cells."""
+  return np.asarray(values, float).reshape(cells + (-1, 1, 1))
+
+
 def test_direction_splits_by_size_at_the_fastest_node():
-  a = np.array([[1.0, -3.0]])
-  b = np.array([[2.0, 1.0]])
-  parts, own = dtl._direction({"a": a, "b": b}, 10.0)
+  a = _cell_nodes([1.0, -3.0])
+  b = _cell_nodes([2.0, 1.0])
+  rate, own, parts = dtl._direction({"a": a, "b": b}, 10.0)
   # |a + b| = (3, 2): the first node is the fastest, where |a|:|b| = 1:2.
-  np.testing.assert_allclose(parts["a"], [10.0])
-  np.testing.assert_allclose(parts["b"], [20.0])
-  np.testing.assert_allclose(own["a"], [30.0])
-  np.testing.assert_allclose(own["b"], [20.0])
+  np.testing.assert_allclose(rate, np.full((1, 1, 1, 1), 30.0))
+  assert parts((0, 0, 0, 0)) == pytest.approx({"a": 10.0, "b": 20.0})
+  np.testing.assert_allclose(own["a"], np.full((1, 1, 1, 1), 30.0))
+  np.testing.assert_allclose(own["b"], np.full((1, 1, 1, 1), 20.0))
+
+
+def test_direction_pieces_spanning_fewer_axes():
+  # a varies with mu (two mu cells), b does not; the factor varies with v_par
+  # (two v_par cells), as the v_par faces' does.
+  a = _cell_nodes([[1.0, -3.0], [4.0, 0.5]], (1, 1, 1, 2))
+  b = _cell_nodes([2.0, 1.0])
+  factor = np.array([10.0, 100.0])[None, None, :, None]
+  rate, own, parts = dtl._direction({"a": a, "b": b}, factor)
+  # mu cell 0: |a + b| = (3, 2); mu cell 1: (6, 1.5), the first node again.
+  np.testing.assert_allclose(rate, [[[[30.0, 60.0], [300.0, 600.0]]]])
+  # v_par cell 1, mu cell 1: |a|:|b| = 4:2 at the first node.
+  assert parts((0, 0, 1, 1)) == pytest.approx({"a": 400.0, "b": 200.0})
+  np.testing.assert_allclose(own["a"], [[[[30.0, 40.0], [300.0, 400.0]]]])
+  np.testing.assert_allclose(own["b"], [[[[20.0], [200.0]]]])
 
 
 @needs_gkeyll
