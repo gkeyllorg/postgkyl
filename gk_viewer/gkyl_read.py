@@ -76,25 +76,41 @@ def unpack_meta(buf):
 
 
 def read_gkyl(path):
-  """Read v1 fields/topology; reject partial, overlapping or truncated ranges."""
+  """Read v1 fields/topology; reject partial, overlapping or truncated ranges.
+
+  Bytes after the data are accepted, as postgkyl accepts them, and counted: "extra_bytes" in the result, 0 for a
+  normal file. Gkeyll's parallel writer (core/zero/mpi_comm.c) opens a file without emptying it, so a file it writes
+  over a longer one keeps the old file's last bytes: a restart run whose files were copied from a run built with a
+  longer version stamp keeps them in every file the restart writes again (2026-12-11: 6 bytes in run E's restarts
+  with the positivity shift). The serial writer empties the file (fopen "w"). A file that ends before its own header
+  or data does is refused, by name."""
   buf = Path(path).read_bytes()
+
+  def need(off, n):
+    if off + n > len(buf):
+      raise ValueError(
+          "truncated file (%d bytes, its contents need at least %d): %s" %
+          (len(buf), off + n, path))
+
   if buf[:5] != b"gkyl0":
     raise ValueError("not a Gkeyll file: %s" % path)
+  need(5, 24)
   version, kind, msize = struct.unpack_from("<QQQ", buf, 5)
-  if version != 1 or 29 + msize > len(buf):
-    raise ValueError("unsupported version or truncated header: %s" % path)
+  if version != 1:
+    raise ValueError("unsupported version %d: %s" % (version, path))
+  need(29, msize)
   meta = unpack_meta(buf[29:29 + msize]) if msize else {}
   off = 29 + msize
   if kind == 4:
-    if off != len(buf):
-      raise ValueError("unexpected topology payload")
-    return {"meta": meta, "kind": kind}
+    return {"meta": meta, "kind": kind, "extra_bytes": len(buf) - off}
   if kind not in (1, 3):
     raise ValueError("unsupported field file type %s" % kind)
+  need(off, 16)
   real, ndim = struct.unpack_from("<QQ", buf, off)
   off += 16
   if ndim != 2 or real != 2:
     raise ValueError("only 2D float64 fields are supported")
+  need(off, 64)
   cells = struct.unpack_from("<2Q", buf, off)
   lower = np.array(struct.unpack_from("<2d", buf, off + 16))
   upper = np.array(struct.unpack_from("<2d", buf, off + 32))
@@ -104,15 +120,18 @@ def read_gkyl(path):
     raise ValueError("invalid field dimensions")
   ncomp = esznc // 8
   if kind == 1:
+    need(off, size * esznc)
     data = np.frombuffer(buf, dtype="<f8", count=size * ncomp, offset=off)
     off += size * esznc
     data = data.reshape(cells + (ncomp, ))
   else:
+    need(off, 8)
     nranges = struct.unpack_from("<Q", buf, off)[0]
     off += 8
     data = np.empty(cells + (ncomp, ))
     covered = np.zeros(cells, dtype=bool)
     for _ in range(nranges):
+      need(off, 40)
       lo = struct.unpack_from("<2Q", buf, off)
       up = struct.unpack_from("<2Q", buf, off + 16)
       rsize = struct.unpack_from("<Q", buf, off + 32)[0]
@@ -124,6 +143,7 @@ def read_gkyl(path):
       sl = tuple(slice(l - 1, u) for l, u in zip(lo, up))
       if covered[sl].any():
         raise ValueError("overlapping field ranges")
+      need(off, rsize * esznc)
       data[sl] = np.frombuffer(buf,
                                dtype="<f8",
                                count=rsize * ncomp,
@@ -132,8 +152,6 @@ def read_gkyl(path):
       off += rsize * esznc
     if not covered.all():
       raise ValueError("incomplete field ranges")
-  if off != len(buf):
-    raise ValueError("truncated or trailing field payload")
   return {
       "data": data,
       "cells": cells,
@@ -141,5 +159,6 @@ def read_gkyl(path):
       "upper": upper,
       "ncomp": ncomp,
       "meta": meta,
-      "kind": kind
+      "kind": kind,
+      "extra_bytes": len(buf) - off
   }

@@ -88,8 +88,11 @@
     (--browser): a chart's zoom kept by the next chart, set aside while its axis is titled otherwise, drawn by the
     downloads, reset by a double-click; every tab's charts and their downloads clear of text overlaps at 1680 and
     1280 px windows.
+21. (2026-12-14) reader (part_reader, on files it writes itself): a file gkeyll's parallel writer wrote over a longer
+    one (in place: a restart's copied files) reads as the file alone, its extra bytes counted; a file cut short is
+    refused by name.
 --parts a,b: only those parts (headless, thomson, measured, exports, labels, pgkyl, themes, devices, fonts, sync,
-machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, screen, drifts, zoom, box,
+machine, poloidal, lines, grid, blank, species, dtlimits, fluxsheath, path, discover, reader, screen, drifts, zoom, box,
 compare, outliers, charts, browser, layout, liveplot, picks).
 Exit status: the number of failures.
 """
@@ -106,6 +109,7 @@ import json
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -4265,6 +4269,86 @@ def _fits(s):
   return bad
 
 
+def part_reader():
+  """The viewer's .gkyl reader (2026-12-14), on files written here (no run data needed): a whole field, a ranged
+  field and a block topology file written over a longer copy of themselves the way gkeyll's parallel writer does it
+  (in place, not emptied first: its version stamp 6 bytes shorter) read as the file alone does, and say they carry 6
+  extra bytes; each file cut short at any byte past its 'gkyl0' is refused, the message naming the file."""
+  from gkyl_read import read_gkyl
+
+  def msgpack_str(s):  # MessagePack fixstr: at most 31 bytes
+    return bytes([0xa0 | len(s)]) + s.encode()
+
+  def gkyl(kind, body, changeset):  # metadata {'changeset': ..., 'time': 5e-4}
+    m = (b'\x82' + msgpack_str('changeset') + msgpack_str(changeset) +
+         msgpack_str('time') + b'\xcb' + struct.pack('>d', 5e-4))
+    return b'gkyl0' + struct.pack('<QQQ', 1, kind, len(m)) + m + body
+
+  cells, ncomp = (3, 2), 4
+  lower, upper = (0.0, -1.0), (1.0, 1.0)
+  data = np.arange(np.prod(cells) * ncomp, dtype='<f8')
+  data = data.reshape(cells + (ncomp, ))
+  grid = struct.pack('<QQ2Q2d2dQQ', 2, 2, *cells, *lower, *upper, 8 * ncomp,
+                     np.prod(cells))
+
+  def ranges(*spans):  # (lower, upper) cell indices, 1-based and inclusive
+    out = struct.pack('<Q', len(spans))
+    for lo, up in spans:
+      sub = data[lo[0] - 1:up[0], lo[1] - 1:up[1]]
+      out += struct.pack('<2Q2QQ', *lo, *up, sub.shape[0] * sub.shape[1])
+      out += np.ascontiguousarray(sub).tobytes()
+    return out
+
+  files = {
+      'whole field': (1, grid + data.tobytes()),
+      'ranged field': (3, grid + ranges(((1, 1), (1, 2)), ((2, 1), (3, 2)))),
+      'topology': (4, b''),
+  }
+  old, new = 'fe381fa7a3cc-0123456', 'fe381fa7a3cc-0'
+  with tempfile.TemporaryDirectory() as tmp:
+    alone = os.path.join(tmp, 'alone.gkyl')
+    over = os.path.join(tmp, 'over.gkyl')
+    for name, (kind, body) in files.items():
+      with open(alone, 'wb') as f:
+        f.write(gkyl(kind, body, new))
+      with open(over, 'wb') as f:
+        f.write(gkyl(kind, body, old))
+      with open(over, 'r+b') as f:  # in place, not emptied: MPI_File_open
+        f.write(gkyl(kind, body, new))
+      try:
+        a, b = read_gkyl(alone), read_gkyl(over)
+      except Exception as e:  # anything but a named refusal fails
+        check(False, f'reader, {name}: refused ({e})')
+      else:
+        check(
+            a['extra_bytes'] == 0 and b['extra_bytes'] == len(old) - len(new),
+            f'reader, {name}: extra bytes {a["extra_bytes"]} alone, '
+            f'{b["extra_bytes"]} written over a longer file')
+        same = a['meta'] == b['meta'] == {'changeset': new, 'time': 5e-4}
+        if kind != 4:
+          same = same and all(
+              np.array_equal(r['data'], data) and r['cells'] == cells
+              and np.array_equal(r['lower'], lower)
+              and np.array_equal(r['upper'], upper) for r in (a, b))
+        check(same,
+              f'reader, {name}: written over a longer file, read as alone')
+
+      whole, kept = gkyl(kind, body, new), []
+      for n in range(5, len(whole)):
+        with open(alone, 'wb') as f:
+          f.write(whole[:n])
+        try:
+          read_gkyl(alone)
+          kept.append(n)
+        except Exception as e:  # anything but a named refusal fails
+          if 'truncated' not in str(e) or alone not in str(e):
+            kept.append(n)
+      check(
+          not kept, f'reader, {name}: cut short at each of the '
+          f'{len(whole) - 5} lengths, refused by name' +
+          (f' (not at {kept[:5]})' if kept else ''))
+
+
 def part_screen(chrome=None, shots=None):
   """The page (2026-11-29, 2026-12-10), on this data directory's own simulations: a fresh launch opens the simulation
   whose newest run began last (gkview.newest_run), on that run; the choices of one of a few are dropdowns (theme, show,
@@ -6519,10 +6603,10 @@ def part_browser(chrome, shots):
   k0 = fs[len(fs) // 5]
   # the movie played, at 30 frames/s, for no more than half the frames left: at the last one it stops
   secs = min(3, 0.5 * (len(fs) - len(fs) // 5) / 30)
-  with served(chrome, [
-      '--sim', lab, '--run', dflt, '--frame',
-      str(k0), '--qty', 'T_elc'
-  ]) as (url, dbg):
+  with served(
+      chrome,
+      ['--sim', lab, '--run', dflt, '--frame',
+       str(k0), '--qty', 'T_elc']) as (url, dbg):
     check(url is not None, 'view.sh serves the page')
     if url is not None:
       asyncio.run(drive(url, dbg, shots, k0, secs))
@@ -6993,6 +7077,7 @@ if __name__ == '__main__':
       'fluxsheath': part_fluxsheath,
       'path': lambda: part_path(a.browser),
       'discover': part_discover,
+      'reader': part_reader,
       'screen': lambda: part_screen(a.browser, a.shots),
       'drifts': lambda: part_drifts(a.browser, a.shots),
       'zoom': lambda: part_zoom(a.browser, a.shots),
