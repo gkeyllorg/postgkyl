@@ -72,6 +72,92 @@ class TestFft:
       operations.fft(d)
 
 
+# ========================================== operations.fourier, complex_part
+class TestFourier:
+  """``cos(2 dk x)`` times ``(1 + y)`` on x edges [0.4, 2.4], N = 8: the
+  coefficient at k = +-2 dk is (1 + y)/2 (numerics' tests cover the
+  transform itself; these check the dataset around it)."""
+
+  N, LENGTH, START = 8, 2.0, 0.4
+
+  def _data(self):
+    edges = self.START + np.linspace(0.0, self.LENGTH, self.N + 1)
+    x = 0.5 * (edges[:-1] + edges[1:])
+    y_edges = np.array([0.0, 1.0, 3.0])  # non-uniform: not transformed
+    y = 0.5 * (y_edges[:-1] + y_edges[1:])
+    dk = 2 * np.pi / self.LENGTH
+    values = (np.cos(2 * dk * x)[:, None] * (1 + y))[:, :, None]
+    return _make([edges, y_edges], values), dk, y
+
+  def test_forward_gives_re_im_pairs_on_wavenumber_edges(self):
+    d, dk, y = self._data()
+    out = operations.fourier(d, "0")
+    # k = 0 .. 4 dk (N/2 + 1 modes), as cell edges.
+    k_edges = out.get_grid()[0]
+    np.testing.assert_allclose(k_edges,
+                               dk * (np.arange(6) - 0.5),
+                               rtol=0,
+                               atol=1e-12)
+    np.testing.assert_array_equal(out.get_grid()[1], d.get_grid()[1])
+    values = out.get_values()
+    assert values.shape == (self.N // 2 + 1, 2, 2)
+    expected = np.zeros((self.N // 2 + 1, 2))
+    expected[2] = (1 + y) / 2  # k = 2 dk
+    np.testing.assert_allclose(values[..., 0], expected, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(values[..., 1], 0.0, rtol=0, atol=1e-12)
+
+  def test_inverse_of_the_re_im_pairs_is_the_real_field(self):
+    d, dk, y = self._data()
+    back = operations.fourier(operations.fourier(d, 0), [0], inverse=True)
+    assert back.get_values().shape == (self.N, 2, 1)
+    x = 0.5 * (back.get_grid()[0][:-1] + back.get_grid()[0][1:])
+    np.testing.assert_allclose(x[0], -self.LENGTH / 2, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(back.get_values()[..., 0],
+                               np.cos(2 * dk * x)[:, None] * (1 + y),
+                               rtol=0,
+                               atol=1e-12)
+
+  def test_inverse_refuses_an_odd_number_of_components(self):
+    d, _, _ = self._data()
+    with pytest.raises(ValueError, match="even number"):
+      operations.fourier(d, 0, inverse=True)
+
+  def test_refuses_a_non_uniform_axis(self):
+    d, _, _ = self._data()
+    with pytest.raises(ValueError, match="uniform"):
+      operations.fourier(d, "1")
+
+  def test_inplace_tag_and_label(self):
+    d, _, _ = self._data()
+    out = operations.fourier(d, "0", tag="spec", label="lbl")
+    assert (out.get_tag(), out.get_label()) == ("spec", "lbl")
+    assert operations.fourier(d, "0", inplace=True) is d
+
+
+class TestComplexPart:
+
+  def _pairs(self):
+    # Two complex components per point: 3 + 4i and -1 + 0i.
+    return _make([np.linspace(0.0, 1.0, 3)],
+                 np.array([[3.0, 4.0, -1.0, 0.0]] * 2))
+
+  @pytest.mark.parametrize("part, expected", [
+      ("re", [3.0, -1.0]),
+      ("im", [4.0, 0.0]),
+      ("abs", [5.0, 1.0]),
+      ("abs2", [25.0, 1.0]),
+      ("phase", [np.arctan2(4.0, 3.0), np.pi]),
+  ])
+  def test_each_pair_becomes_one_component(self, part, expected):
+    out = operations.complex_part(self._pairs(), part=part)
+    np.testing.assert_allclose(out.get_values(), [expected] * 2, rtol=1e-15)
+
+  def test_refuses_an_odd_number_of_components(self):
+    with pytest.raises(ValueError, match="even number"):
+      operations.complex_part(_make([np.linspace(0.0, 1.0, 3)], np.ones(
+          (2, 3))))
+
+
 # ============================================================ operations.magsq
 class TestMagsq:
 

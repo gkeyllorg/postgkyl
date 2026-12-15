@@ -221,6 +221,51 @@ class TestBuildChain:
     assert steps == (gp.Step.of("load", file_name=str(M0_3X)),
                      gp.Step.of("local_poly", npoints=3))
 
+  def test_fourier_and_complex_part_follow_the_transform(self):
+    steps = gp.build_chain(
+        _file_settings(fourier="forward",
+                       fourier_dims="0, 2",
+                       part="re",
+                       average=(1, ),
+                       select=((2, 0.5), )))
+    assert _verbs(steps) == [
+        "load", "average", "interpolate", "fourier", "complex_part", "select"
+    ]
+    # Averaging dimension 1 moves dimension 2 to index 1, as for select.
+    assert steps[3].kwargs == {"dims": "0,1"}
+    assert steps[4].kwargs == {"part": "re"}
+
+  def test_an_inverse_transform_has_no_complex_part(self):
+    steps = gp.build_chain(
+        _file_settings(fourier="inverse", fourier_dims="0,1", transform="none"))
+    assert steps[1:] == (gp.Step.of("fourier", dims="0,1", inverse=True), )
+    with pytest.raises(ValueError, match="no complex part"):
+      gp.build_chain(
+          _file_settings(fourier="inverse", fourier_dims="0,1", part="abs"))
+
+  def test_a_forward_transform_states_only_its_choices(self):
+    steps = gp.build_chain(
+        _file_settings(fourier="forward", fourier_dims="1", transform="none"))
+    assert steps[1:] == (gp.Step.of("fourier", dims="1"), )
+
+  def test_the_probe_includes_the_fourier_transform(self):
+    steps = gp.build_chain(_file_settings(fourier="forward",
+                                          fourier_dims="1",
+                                          average=(1, )),
+                           probe_only=True)
+    assert _verbs(steps) == ["load", "interpolate", "fourier"]
+    assert steps[2].kwargs == {"dims": "1"}
+
+  @pytest.mark.parametrize("dims, message", [
+      ("", "choose the dimensions"),
+      ("x", "not comma-separated"),
+      ("1", "averaged before the transform"),
+  ])
+  def test_fourier_dims_are_checked(self, dims, message):
+    with pytest.raises(ValueError, match=message):
+      gp.build_chain(
+          _file_settings(fourier="forward", fourier_dims=dims, average=(1, )))
+
   @pytest.mark.parametrize("transform", gp.GEOMETRY_TRANSFORMS)
   def test_geometry_transforms_refuse_averages(self, transform):
     with pytest.raises(ValueError, match="full configuration space"):
@@ -377,6 +422,17 @@ class TestRun:
     direct = pg.load(str(M0_3X))
     for step in steps[1:]:
       direct = getattr(direct, step.verb)(**step.kwargs)
+    np.testing.assert_array_equal(data.values, direct.values)
+
+  def test_a_spectrum_along_y_runs_as_fourier_then_complex_part(self):
+    steps = gp.build_chain(
+        _file_settings(fourier="forward",
+                       fourier_dims="1",
+                       part="abs",
+                       select=((2, 0.0), )))
+    (data, ) = gp.run(steps).datasets
+    direct = pg.load(str(M0_3X)).interpolate().fourier("1").complex_part(
+        part="abs").select(z2=0.0)
     np.testing.assert_array_equal(data.values, direct.values)
 
   def test_radial_samples_are_the_flux_surfaces_map_to_torus_phitheta_accepts(

@@ -197,7 +197,16 @@ def _(gp, initial, mo):
                                label="toroidal angle (degrees)",
                                show_value=True, include_input=True,
                                full_width=True)
-    return interp_pts, phi_tor_deg, transform
+    # Fourier transform and complex part, after the transform.
+    fourier = mo.ui.dropdown(options=list(gp.FOURIER),
+                             value=initial("fourier", "none", gp.FOURIER),
+                             label="Fourier")
+    fourier_dims = mo.ui.text(value=initial("fourier_dims", ""),
+                              label="dims", placeholder="0,1")
+    part = mo.ui.dropdown(options=list(gp.PARTS),
+                          value=initial("part", "none", gp.PARTS),
+                          label="complex part")
+    return fourier, fourier_dims, interp_pts, part, phi_tor_deg, transform
 
 
 @app.cell
@@ -286,8 +295,9 @@ def _(base_settings, get_xidx, gp, mo, set_xidx, transform):
 
 @app.cell
 def _(
-    base_grid, base_settings, gp, interp_pts, math, phi_tor_deg,
-    replace, settings_error, transform, weight_path, x_idx,
+    base_grid, base_settings, fourier, fourier_dims, gp, interp_pts, math,
+    part, phi_tor_deg, replace, settings_error, transform, weight_path,
+    x_idx,
 ):
     # --- settings through the transform, and the layout they produce --------
     def _transform_settings():
@@ -303,6 +313,9 @@ def _(
             nz_interp=_points,
             phi_tor=math.radians(float(phi_tor_deg.value)),
             x_idx=int(x_idx.value),
+            fourier=fourier.value,
+            fourier_dims=fourier_dims.value,
+            part=part.value,
         )
 
     if base_settings is None:
@@ -620,11 +633,12 @@ def _(dir_input, figure_bytes, mo, os, save_button, save_name):
 def _(
     cmap, collect_chk, comp_enable, comp_slider, contour, contourf,
     destination, diverging, dir_input, direction, field_dropdown, fixaspect,
-    fluct, frame_range, frame_slider, gk_options, gp, interp_pts, legend,
-    load_mode, logx, logy, logz, mo, movie_file, movie_fixed,
-    movie_fps, movie_frames, nlevels, os, phi_tor_deg, quantity, save_name,
-    sel_enables, sel_modes, sel_sliders, showgrid, simprefix, species,
-    state_button, state_name, surface, texts, transform, x_idx,
+    fluct, fourier, fourier_dims, frame_range, frame_slider, gk_options, gp,
+    interp_pts, legend, load_mode, logx, logy, logz, mo,
+    movie_file, movie_fixed, movie_fps, movie_frames, nlevels, os, part,
+    phi_tor_deg, quantity, save_name, sel_enables, sel_modes,
+    sel_sliders, showgrid, simprefix, species, state_button, state_name,
+    surface, texts, transform, x_idx,
 ):
     # --- the GUI state: every widget's value, saved on request --------------
     gui_state = {
@@ -638,6 +652,8 @@ def _(
         "collect": collect_chk.value, "frame": frame_slider.value,
         "transform": transform.value, "interp_pts": interp_pts.value,
         "phi_tor_deg": phi_tor_deg.value,
+        "fourier": fourier.value, "fourier_dims": fourier_dims.value,
+        "part": part.value,
         "x_idx": x_idx.value, "sel_enables": list(sel_enables.value),
         "sel_values": list(sel_sliders.value),
         "sel_modes": list(sel_modes.value), "comp_enable": comp_enable.value,
@@ -710,12 +726,13 @@ def _(
 @app.cell
 def _(
     collect_chk, comp_enable, comp_slider, dir_input, direction, field_dropdown,
-    fluct, frame_range, frame_slider, gk_options, grid_info, grid_msg, header,
-    interp_pts, load_mode, mo, movie_button, movie_file,
-    movie_fixed, movie_fps, movie_frames, movie_msg, phi_tor_deg, plot_options_view,
-    plot_view, quantity, save_button, save_msg, save_name, sel_enables,
-    sel_modes, sel_sliders, simprefix, species, state_button, state_error,
-    state_msg, state_name, transform, x_idx,
+    fluct, fourier, fourier_dims, frame_range, frame_slider, gk_options,
+    grid_info, grid_msg, header, interp_pts, load_mode, mo,
+    movie_button, movie_file, movie_fixed, movie_fps, movie_frames,
+    movie_msg, part, phi_tor_deg, plot_options_view, plot_view, quantity,
+    save_button, save_msg, save_name, sel_enables, sel_modes,
+    sel_sliders, simprefix, species, state_button, state_error, state_msg,
+    state_name, transform, x_idx,
 ):
     # --- layout: controls on a resizable left pane, the figure on the right -
     if grid_info is not None:
@@ -751,6 +768,8 @@ def _(
         mo.hstack([transform, interp_pts], justify="start", gap=1),
         x_idx if transform.value == "map_to_torus_phitheta" else mo.md(""),
         phi_tor_deg if transform.value == "map_to_torus_rz" else mo.md(""),
+        mo.hstack([fourier, fourier_dims, part], justify="start", gap=1,
+                  wrap=True),
         mo.md("**select / average**: enable a dimension to slice it at the "
               "slider's coordinate, or to average over it"),
         _select_block,

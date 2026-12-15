@@ -453,6 +453,36 @@ class PostgkylSession:
             simulation subdirectory.
         """
 
+  def complex_part(self,
+                   *,
+                   part: Literal['re', 'im', 'abs', 'abs2', 'phase'] = 'abs',
+                   inplace: bool = False,
+                   tag: str | None = None,
+                   label: str | None = None) -> PostgkylSession:
+    r"""Real or imaginary part, modulus, squared modulus or phase of complex
+        values stored as (re, im) pairs of components.
+
+        The coefficients from ``fourier`` store each complex component as two
+        real ones, re then im; this turns every pair into one real component, e.g.
+        the modulus of a spectrum.
+
+        Args:
+          data: the dataset; must contain point values with an even number of
+            components.
+          part: ``re``, ``im``, ``abs`` (modulus), ``abs2`` (squared modulus) or
+            ``phase`` (in ``(-pi, pi]``).
+          inplace: mutate and return ``data`` instead of a new dataset.
+          tag: optional tag for the returned dataset.
+          label: optional label for the returned dataset.
+
+        Returns:
+          The dataset with one real component per (re, im) pair.
+
+        Raises:
+          ValueError: ``data`` is unevaluated modal coefficients, or has an odd
+            number of components.
+        """
+
   def differentiate(self,
                     *,
                     direction: int | None = None,
@@ -746,6 +776,58 @@ class PostgkylSession:
           ValueError: ``data`` (or ``weight``) is NumPy-backed or non-modal, is
             missing basis metadata, ``weight``'s grid/basis doesn't match
             ``data``'s, or ``dims`` is empty, repeated, or out of range.
+        """
+
+  def fourier(self,
+              dims: str | float,
+              *,
+              inverse: bool = False,
+              inplace: bool = False,
+              tag: str | None = None,
+              label: str | None = None) -> PostgkylSession:
+    r"""Fourier series of a real field along ``dims``, or its inverse.
+
+        For example, the spectrum along a periodic y of a turbulent field, and
+        (inverse) the field back from such a spectrum.
+
+        The convention is ``f(x) = sum_k F_k exp(i k x)`` with angular
+        wavenumbers ``k`` on the periodic box spanned by the samples, and
+        ``F_k = (1/N) sum_j f(x_j) exp(-i k x_j)``: ``cos(k x)`` has ``F = 1/2`` at
+        ``k`` and ``-k``. As the field is real, the last of ``dims`` keeps
+        ``k >= 0`` only (``F_{-k} = conj(F_k)``, as in ``numpy.fft.rfftn``); the
+        others give increasing wavenumbers. The other dimensions are unchanged.
+        Unlike ``fft`` (a frequency spectrum over every axis), this is invertible
+        and keeps the dimensions it does not transform.
+
+        The coefficients are complex, stored as (re, im) pairs of components
+        (``complex_part`` takes their modulus, phase, ...): the forward transform
+        doubles the components and the inverse halves them. The inverse samples
+        the period centred on ``x = 0`` with ``2 k_max / dk`` points along the last
+        of ``dims``, so a forward-inverse round trip returns the field on a
+        shifted window of the same period.
+
+        Args:
+          data: the dataset; must contain point values on uniform axes along
+            ``dims`` (call ``.interpolate()`` first on native modal data), real
+            values (forward) or (re, im) pairs of coefficients (inverse).
+          dims: 0-based dimension(s) to transform: an integer, an iterable of
+            integers, ``"0,1"`` or ``"0:2"``; ``--dims 1`` at the CLI.
+          inverse: from coefficients on wavenumbers (multiples of their
+            spacing, ``k >= 0`` along the last of ``dims``) to the real field,
+            instead of the field to its coefficients.
+          inplace: mutate and return ``data`` instead of a new dataset.
+          tag: optional tag for the returned dataset.
+          label: optional label for the returned dataset.
+
+        Returns:
+          The dataset on wavenumbers (forward) or positions (inverse) along
+          ``dims``.
+
+        Raises:
+          ValueError: ``data`` is unevaluated modal coefficients; an axis along
+            ``dims`` is not uniform; an inverse of an odd number of components,
+            along wavenumbers that are not multiples of their spacing, or with
+            ``k < 0`` along the last of ``dims``.
         """
 
   def frequency(self,

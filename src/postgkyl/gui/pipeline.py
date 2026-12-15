@@ -20,6 +20,7 @@ import io as _bytes_io
 import json
 import os
 import re
+import typing
 
 import numpy as np
 
@@ -278,6 +279,10 @@ TRANSFORMS = ("interpolate", "local_poly", "map", "map_to_torus_rz",
 # Transforms that need the geometry and the full configuration space.
 GEOMETRY_TRANSFORMS = ("map", "map_to_torus_rz", "map_to_torus_phitheta")
 _FLUCT_DIMS = {"y": "1", "yz": "1,2"}
+# Directions of the Fourier transform, and the parts of complex values.
+FOURIER = ("none", "forward", "inverse")
+PARTS = ("none", ) + typing.get_args(
+    typing.get_type_hints(pg.complex_part)["part"])
 
 
 @dataclass(frozen=True)
@@ -312,6 +317,10 @@ class Settings:
     nz_interp: Points per cell along z of the geometry transforms.
     x_idx: Flux surface of ``map_to_torus_phitheta``, an index among
       :func:`radial_samples`.
+    fourier: One of :data:`FOURIER`, after the transform.
+    fourier_dims: Comma-separated dimensions of the Fourier transform,
+      numbered as the probed layout.
+    part: One of :data:`PARTS`, of the (re, im) pairs, after ``fourier``.
     select: ``(dimension, coordinate)`` pairs, the coordinate a cell index
       on a curvilinear dimension.
     comp: Component to keep.
@@ -339,6 +348,9 @@ class Settings:
   phi_tor: float = 0.0
   nz_interp: int | None = None
   x_idx: int = 0
+  fourier: str = "none"
+  fourier_dims: str = ""
+  part: str = "none"
   select: tuple[tuple[int, float], ...] = ()
   comp: int | None = None
   collect: bool = False
@@ -373,9 +385,9 @@ def build_chain(settings: Settings,
                 *,
                 probe_only: bool = False) -> tuple[Step, ...]:
   """The steps computing ``settings``' data: load, fluctuation, average,
-  transform, select, collect. With ``probe_only`` they stop after the
-  transform and load the first frame only, which is what the selection
-  sliders are sized from.
+  transform, Fourier transform and complex part, select, collect. With
+  ``probe_only`` they stop after the complex part and load the first frame
+  only, which is what the selection sliders are sized from.
 
   A weighted fluctuation or average first loads the weight, then activates
   the data alone, so the weight is never transformed or plotted.
@@ -413,6 +425,7 @@ def build_chain(settings: Settings,
         Step.of("fluctuation", dims=_FLUCT_DIMS[s.fluct], weight=weight))
   if probe_only:
     steps.extend(_transform_steps(s))
+    steps.extend(_spectral_steps(s, average=()))
   else:
     average = sorted(s.average)
     if average and s.transform in GEOMETRY_TRANSFORMS:
@@ -423,10 +436,12 @@ def build_chain(settings: Settings,
       # One mean per frame, kept as a dataset so collect makes a trace.
       steps.append(Step.of("average", dims=dims, weight=weight,
                            as_dataset=True))
+      steps.extend(_spectral_steps(s, average=average))
     else:
       if average:
         steps.append(Step.of("average", dims=dims, weight=weight))
       steps.extend(_transform_steps(s))
+      steps.extend(_spectral_steps(s, average=average))
       steps.extend(_select_steps(s, average=average))
     if s.collect and len(frames) > 1:
       steps.append(Step.of("collect"))
@@ -446,9 +461,9 @@ def _file_loads(output: Output, frames) -> list[Step]:
   files = [output.file_name(f) for f in frames]
   if len(files) > 1:
     name = io.parse_output_name(files[0])
-    pattern = os.path.join(glob.escape(name.directory),
-                           f"{glob.escape(name.stem)}_[0-9]*"
-                           f"{os.path.splitext(files[0])[1]}")
+    pattern = os.path.join(
+        glob.escape(name.directory), f"{glob.escape(name.stem)}_[0-9]*"
+        f"{os.path.splitext(files[0])[1]}")
     spec = frame_spec(frames, output.frames)
     if io.select_frame_files(glob.glob(pattern), spec) == files:
       return [Step.of("load", file_name=pattern, frame=spec)]
@@ -482,6 +497,34 @@ def _transform_steps(s: Settings) -> tuple[Step, ...]:
   if s.transform == "none":
     return ()
   raise ValueError(f"unknown transform {s.transform!r}")
+
+
+def _spectral_steps(s: Settings, *, average) -> tuple[Step, ...]:
+  """The Fourier transform, then the complex part; averaging has removed
+  earlier dimensions, and must not remove a transformed one."""
+  steps = []
+  if s.fourier != "none":
+    try:
+      dims = [int(d) for d in s.fourier_dims.replace(",", " ").split()]
+    except ValueError:
+      raise ValueError(f"Fourier dims '{s.fourier_dims}' are not "
+                       "comma-separated dimensions") from None
+    if not dims:
+      raise ValueError("choose the dimensions of the Fourier transform")
+    if set(dims) & set(average):
+      raise ValueError("a dimension is averaged before the transform, so it "
+                       "cannot also be Fourier transformed")
+    shifted = [d - sum(1 for a in average if a < d) for d in dims]
+    steps.append(
+        Step.of("fourier",
+                dims=",".join(map(str, shifted)),
+                inverse=(s.fourier == "inverse") or None))
+  if s.part != "none":
+    if s.fourier == "inverse":
+      raise ValueError("the inverse Fourier transform gives the real field: "
+                       "it has no complex part")
+    steps.append(Step.of("complex_part", part=s.part))
+  return tuple(steps)
 
 
 def _select_steps(s: Settings, *, average) -> tuple[Step, ...]:

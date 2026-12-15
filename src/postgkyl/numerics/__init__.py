@@ -8,6 +8,8 @@ from .rel_change import rel_change
 from .diff_metrics import max_abs_rel_diff
 from .rotation_matrix import rotation_matrix
 from .fft import fft, init_polar, polar_isotropic
+from .fourier import (COMPLEX_PARTS, axis_edges, complex_from_pairs, fourier,
+                      pairs_from_complex, uniform_axis)
 from .fit import (
     FIT_FUNCTIONS,
     FIT_NDIM,
@@ -52,6 +54,12 @@ __all__ = [
     "fft",
     "init_polar",
     "polar_isotropic",
+    "COMPLEX_PARTS",
+    "axis_edges",
+    "complex_from_pairs",
+    "fourier",
+    "pairs_from_complex",
+    "uniform_axis",
     "FIT_FUNCTIONS",
     "FIT_NDIM",
     "RPN_OPERATORS",

@@ -40,6 +40,8 @@ from postgkyl.render import animate, plot, plotly, plotly_animate, pyvista
 from .represent import apply, represent
 
 from .fft import fft
+from .fourier import fourier
+from .complex_part import complex_part
 from .magsq import magsq
 from .units import available_units, units
 from .relchange import relchange
@@ -89,8 +91,9 @@ _TERM_ALL = CommandSpec(Section.UTILITY,
                         result=ResultPolicy.VALUE)
 
 for _function in (interpolate, local_poly, select, eval_at_coord_proj, fft,
-                  magsq, grid, differentiate, map, map_to_torus_rz,
-                  map_to_torus_3d, map_to_torus_phitheta, fluctuation):
+                  fourier, complex_part, magsq, grid, differentiate, map,
+                  map_to_torus_rz, map_to_torus_3d, map_to_torus_phitheta,
+                  fluctuation):
   command(_MAP)(_function)
 command(
     CommandSpec(Section.VERBS,
@@ -154,10 +157,10 @@ __all__ = [
     "interpolate", "local_poly", "select", "info", "print", "integrate",
     "average", "fluctuation", "eval_at_coord_proj", "plot", "animate", "plotly",
     "plotly_animate", "pyvista", "arithmetic", "represent", "apply", "fft",
-    "magsq", "units", "available_units", "relchange", "mask", "collect", "sort",
-    "activate", "grid", "val2coord", "extract_input", "fit", "differentiate",
-    "evaluate", "available_evaluate_operators", "map", "map_interp",
-    "available_maps", "growth", "frequency", "map_to_torus_rz",
+    "fourier", "complex_part", "magsq", "units", "available_units", "relchange",
+    "mask", "collect", "sort", "activate", "grid", "val2coord", "extract_input",
+    "fit", "differentiate", "evaluate", "available_evaluate_operators", "map",
+    "map_interp", "available_maps", "growth", "frequency", "map_to_torus_rz",
     "resolve_rz_projection", "map_to_torus_3d", "resolve_torus_projection",
     "map_to_torus_phitheta", "resolve_phitheta_projection", "resolve_geometry",
     "Geometry", "RzProjection", "TorusProjection", "PhiThetaProjection",

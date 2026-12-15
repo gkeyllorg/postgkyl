@@ -106,6 +106,8 @@ class GData(GDataState):
   fluctuation = operations.fluctuation
   eval_at_coord_proj = operations.eval_at_coord_proj
   fft = operations.fft
+  fourier = operations.fourier
+  complex_part = operations.complex_part
   magsq = operations.magsq
   units = operations.units
   mask = operations.mask
