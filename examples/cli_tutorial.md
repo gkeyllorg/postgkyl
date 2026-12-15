@@ -1,8 +1,9 @@
 # `pgkyl` CLI tutorial
 
 Every command below is real: it runs against fixture files under
-`tests/test_data/` -- most committed directly, a few under
-`tests/test_data/generated/` and synthesized by `tests/generate_test_data.py`
+`tests/test_data/` -- Gkeyll outputs committed in one directory per
+simulation, a few under `tests/test_data/generated/` synthesized by
+`tests/generate_test_data.py`
 (run once, or on the first `pytest` invocation, which does it automatically)
 -- and `tests/test_examples.py` replays each one (via `click.testing.CliRunner`,
 from the repository root) as a regression check. If the CLI's surface ever
@@ -24,7 +25,7 @@ modal coefficients; `info` labels that assumption as inferred. Source metadata
 describes the file at load time, even after transformations change the dataset.
 
 ```bash
-pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl info
+pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl info
 ```
 
 `print` displays stored values with 16-digit precision and singleton
@@ -53,7 +54,7 @@ name, so `no_show=False` / `--no_show False` displays a Matplotlib plot while
 PNG.
 
 ```bash
-pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl \
+pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl \
     interpolate select --comp 0 plot --no_show --saveas out.png
 ```
 
@@ -61,7 +62,7 @@ Any unambiguous command-name prefix is accepted as a spelling-only alias
 (`interp` -> `interpolate`, `sel` -> `select`):
 
 ```bash
-pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl \
+pgkyl tests/test_data/rt_gk_tcv_iwl_adapt_source_1x2v_p1/rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl \
     interp sel --comp 0 info
 ```
 
@@ -116,8 +117,8 @@ Here the electron density, tagged `weight`, weights its own y-z average
 (a density-weighted average), and only the averaged data is left:
 
 ```bash
-pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl --tag weight \
-    tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl \
+pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl --tag weight \
+    tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl \
     activate --tags default average --dims 1,2 --weight weight info
 ```
 
@@ -133,7 +134,7 @@ no manual file paths. `--name` is the simulation's *name prefix* (not a path);
 ```bash
 pgkyl gk_load_quantity --help
 pgkyl gk_load_quantity --quantity geo_int_jacobtot_inv --species "" \
-    --name rt_gk_tcv_iwl_1x2v_p1 --path tests/test_data info
+    --name rt_gk_tcv_iwl_1x2v_p1 --path tests/test_data/rt_gk_tcv_iwl_1x2v_p1 info
 ```
 
 `gk_load_distf` reconstructs a full distribution function from the saved
@@ -141,9 +142,9 @@ pgkyl gk_load_quantity --quantity geo_int_jacobtot_inv --species "" \
 the simulation name itself includes the directory):
 
 ```bash
-pgkyl gk_load_distf --name tests/test_data/rt_gk_tcv_iwl_1x2v_p1 \
+pgkyl gk_load_distf --name tests/test_data/rt_gk_tcv_iwl_1x2v_p1/rt_gk_tcv_iwl_1x2v_p1 \
     --species elc --frame 250 \
-    --jacobtot_inv_file tests/test_data/rt_gk_tcv_iwl_1x2v_p1-geo_int_jacobtot_inv.gkyl \
+    --jacobtot_inv_file tests/test_data/rt_gk_tcv_iwl_1x2v_p1/rt_gk_tcv_iwl_1x2v_p1-geo_int_jacobtot_inv.gkyl \
     info
 ```
 
@@ -156,7 +157,7 @@ field's filename, preferring nodal geometry and falling back to modal
 defaults:
 
 ```bash
-pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl \
+pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl \
     map_to_torus_rz --nz_interp 2 info
 ```
 
@@ -164,7 +165,7 @@ pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl \
 import postgkyl as pg
 
 data = pg.load(
-    "tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
+    "tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl"
 )
 mapped = pg.map_to_torus_rz(data, nz_interp=2)
 ```

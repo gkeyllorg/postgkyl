@@ -21,7 +21,7 @@ from postgkyl.cli.app import (
 
 ROOT = Path(__file__).parents[1]
 DATA = ROOT / "tests" / "test_data"
-FIELD = DATA / "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl"
+FIELD = DATA / "rt_gk_tcv_iwl_adapt_source_1x2v_p1" / "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl"
 DISTF = DATA / "generated" / "distf_p2_0.gkyl"
 ENERGY = DATA / "generated" / "energy_dynvec.gkyl"
 FIELD_3D = DATA / "generated" / "3d_ms_p1.gkyl"

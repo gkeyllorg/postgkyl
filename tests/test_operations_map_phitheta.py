@@ -17,8 +17,10 @@ from generate_test_data import TWISTED_SPANS, twisted_fields
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "test_data")
-F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
-F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+F2D = os.path.join(DATA, "gk_ltx_iwl_2x2v_p1",
+                   "gk_ltx_iwl_2x2v_p1-elc_M2par_10.gkyl")
+F3D = os.path.join(DATA, "rt_gk_tcv_nt_iwl_3x2v_p1",
+                   "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
 GENERATED = Path(DATA) / "generated"
 
 needs_gkeyll = pytest.mark.skipif(
@@ -121,7 +123,8 @@ def test_reusable_projection_contracts():
   data = pg.load(F3D)
   geometry = pg.resolve_geometry(F3D)
   with pytest.raises(ValueError, match="no toroidal-angle component"):
-    pg.resolve_phitheta_projection(data, replace(geometry, phi=None))
+    pg.resolve_phitheta_projection(
+        data, replace(geometry, phi=None, derivatives=None))
 
   projection = pg.resolve_phitheta_projection(data,
                                               geometry,

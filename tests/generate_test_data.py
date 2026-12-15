@@ -1757,6 +1757,26 @@ def generate_all(out_dir: Path | str) -> None:
                 "generation_method": ("Exact p1 modal coefficients, grouped by "
                                       "physical coordinate X, Y, Z.")
             })
+        # The map at y = 0 of (X,Y,Z) = (2+block+x, y, z): Gkeyll's tangents
+        # along x, the ignorable y, and z are the identity's columns.
+        tangents = np.zeros((4, 4, 36))
+        tangents[..., [0, 16, 32]] = 2.0  # dX/dx, dY/dy, dZ/dz
+        write_gkyl_field(
+            out_dir / f"{prefix}-geo_int_dxdz.gkyl", [4, 4], [0.0, 0.0],
+            [1.0, 1.0],
+            tangents,
+            poly_order=1,
+            basis_type="serendipity",
+            metadata={
+                "geometry_type":
+                3,
+                "description":
+                "Cartesian tangents d(X,Y,Z)/d(x,y,z) of the coordinate map.",
+                "analytic_function":
+                "dX/dx = dY/dy = dZ/dz = 1; every other component is zero.",
+                "generation_method": ("Exact p1 modal coefficients, nine "
+                                      "components of four, along x, y, z.")
+            })
 
   # --- dynvector (bare time series, e.g. a field-energy history) ---
   # Two components, each a smooth logistic growth-then-saturate curve (one

@@ -10,7 +10,7 @@ from postgkyl.cli_spec import CliType, KeyValue
 from postgkyl.dg import eval_at_points
 from postgkyl.gdatastate.gdatastate import GDataState
 from postgkyl.io import parse_output_name, read
-from postgkyl.numerics.grid_centering import sample_coordinates
+from postgkyl.numerics.grid_centering import gauss_points, sample_coordinates
 
 # Mirrors GKYL_GEOMETRY_TOKAMAK_IWL in gkyl_tok_geo_type.
 _TOKAMAK_IWL = 20
@@ -124,13 +124,12 @@ def _outboard_radius(
 
   # At fixed Z, a tensor DG field is a degree-p polynomial in each R cell.
   # Interior Gauss nodes avoid selecting the adjacent cell at a DG face.
-  eta, _ = np.polynomial.legendre.leggauss(order + 1)
   edges = np.asarray(grid[0], dtype=float)
+  nodes = gauss_points(edges, order + 1).reshape(-1, order + 1)
   polynomials = []
-  for lo, hi in zip(edges[:-1], edges[1:]):
+  for lo, hi, radii in zip(edges[:-1], edges[1:], nodes):
     if hi <= r_axis:
       continue
-    radii = (lo + hi) / 2 + (hi - lo) * eta / 2
     points = np.column_stack((radii, np.full_like(radii, z_axis)))
     flux = eval_at_points(coeffs,
                           lower,

@@ -37,7 +37,8 @@ needs_gkeyll = pytest.mark.skipif(
 
 DATA = os.path.join(ROOT, "tests", "test_data")
 F1 = os.path.join(
-    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
+    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
+    "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
 
 
 # ============================================================ numerics/idx_parser
@@ -65,6 +66,14 @@ def test_string_to_index_rejects_non_strings():
 def test_string_to_index_parses_a_float_string():
   arr = np.array([0.0, 1.0, 2.0, 3.0])
   assert ip._string_to_index("1.4", arr) == 1
+
+
+@pytest.mark.parametrize("value, expected", [(3, True), (np.int64(-1), True),
+                                             ("3", True), ("-1", True),
+                                             ("1.0", False), (1.0, False),
+                                             ("1:3", False), ("", False)])
+def test_is_index_tells_indices_from_coordinates(value, expected):
+  assert ip.is_index(value) is expected
 
 
 def test_idx_parser_slice_with_empty_start_and_stop():

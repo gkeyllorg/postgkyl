@@ -20,7 +20,7 @@ from ._mapping import (
     mapping_for,
 )
 from .map_to_torus_rz import (RzProjection, resolve_rz_projection,
-                              _toroidal_samples, _validate_projection)
+                              _field_samples, _validate_projection)
 
 _DEFAULT_NPHI = 128
 
@@ -43,13 +43,13 @@ class PhiThetaProjection:
     return self.rz.computational_grid
 
 
-def resolve_phitheta_projection(
-    first: "GDataState",
-    geo: Geometry,
-    *,
-    x_idx: int = 0,
-    nphi: int = _DEFAULT_NPHI,
-    nz_interp: int = DEFAULT_NZ_INTERP) -> PhiThetaProjection:
+def resolve_phitheta_projection(first: "GDataState",
+                                geo: Geometry,
+                                *,
+                                x_idx: int = 0,
+                                nphi: int = _DEFAULT_NPHI,
+                                nz_interp: int = DEFAULT_NZ_INTERP,
+                                no_spline: bool = False) -> PhiThetaProjection:
   """Build a (phi, theta) projection for ``first``'s grid and ``geo``.
 
   Only the computational grid and DG metadata are read from ``first``.
@@ -57,7 +57,10 @@ def resolve_phitheta_projection(
   """
   _validate_modal_data(first, "map_to_torus_phitheta", (3, ))
   nphi = _validate_positive_int(nphi, "nphi")
-  rz = resolve_rz_projection(first, geo, nz_interp=nz_interp)
+  rz = resolve_rz_projection(first,
+                             geo,
+                             nz_interp=nz_interp,
+                             no_spline=no_spline)
   return PhiThetaProjection(rz=rz,
                             x_idx=_radial_index(
                                 x_idx, rz.computational_grid[0].size - 1),
@@ -78,6 +81,7 @@ def map_to_torus_phitheta(
     x_idx: int = 0,
     nphi: int = _DEFAULT_NPHI,
     nz_interp: int = DEFAULT_NZ_INTERP,
+    no_spline: bool = False,
     comp: int = 0,
     inplace: bool = False,
     tag: str | None = None,
@@ -103,6 +107,8 @@ def map_to_torus_phitheta(
       indices count back from the outer edge.
     nphi: Number of toroidal samples over one turn.
     nz_interp: Positive parallel-direction up-sampling factor.
+    no_spline: Join geometry points with straight lines instead of following
+      Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
     comp: Zero-based physical field component to map.
     inplace: Mutate and return data instead of creating a dataset.
     tag: Optional result tag.
@@ -123,17 +129,19 @@ def map_to_torus_phitheta(
                                              geometry,
                                              x_idx=x_idx,
                                              nphi=nphi,
-                                             nz_interp=nz_interp)
+                                             nz_interp=nz_interp,
+                                             no_spline=no_spline)
   elif (mapc2p is not None or nodes_file is not None or x_idx != 0
-        or nphi != _DEFAULT_NPHI or nz_interp != DEFAULT_NZ_INTERP):
+        or nphi != _DEFAULT_NPHI or nz_interp != DEFAULT_NZ_INTERP
+        or no_spline):
     raise ValueError(
         "projection cannot be combined with geometry or sampling options; "
         "set them in resolve_phitheta_projection instead.")
   rz = projection.rz
   _validate_projection(data, rz)
   x_idx = _radial_index(projection.x_idx, rz.phi_lo.shape[0])
-  surface = _toroidal_samples(data, comp, rz, x_idx,
-                              projection.phi_tor[:, np.newaxis])
+  surface = _field_samples(data, comp, rz, x_idx,
+                           projection.phi_tor[:, np.newaxis])
   return data._result([projection.phi_tor, rz.zf],
                       surface[..., np.newaxis],
                       inplace=inplace,
@@ -149,13 +157,15 @@ def phitheta_projections(
     nodes_file: str | None = None,
     x_idx: int = 0,
     nphi: int = _DEFAULT_NPHI,
-    nz_interp: int = DEFAULT_NZ_INTERP) -> dict[str | None, PhiThetaProjection]:
+    nz_interp: int = DEFAULT_NZ_INTERP,
+    no_spline: bool = False) -> dict[str | None, PhiThetaProjection]:
   """Build one reusable (phi, theta) projection per block across fields or frames."""
   return mappings_by_geometry(datasets,
                               partial(resolve_phitheta_projection,
                                       x_idx=x_idx,
                                       nphi=nphi,
-                                      nz_interp=nz_interp),
+                                      nz_interp=nz_interp,
+                                      no_spline=no_spline),
                               mapc2p=mapc2p,
                               nodes_file=nodes_file)
 
