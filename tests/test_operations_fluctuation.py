@@ -317,6 +317,18 @@ def test_cli_weight_resolves_a_tag(tmp_path):
   assert "no dataset tagged 'nope'" in missing.output
 
 
+def test_cli_weight_accepts_a_file(tmp_path):
+  field_path = pg.save(_random(1, nfields=1, seed=12), str(tmp_path / "f.gkyl"))
+  weight_path = pg.save(_jacobian(1), str(tmp_path / "jacobian.gkyl"))
+  by_tag = _run(weight_path, "--tag", "w", field_path, "fluctuation", "--dims",
+                "1", "--weight", "w", "print")
+  by_file = _run(field_path, "fluctuation", "--dims", "1", "--weight",
+                 weight_path, "print")
+  assert by_file.exit_code == 0, by_file.output
+  # Same values, and the weight file never joins the printed datasets.
+  assert by_file.output == by_tag.output
+
+
 def test_cli_command_is_the_canonical_verb():
   """Through the generic adapter, ``--weight w`` resolves the tagged
   dataset and the result replaces the input in the working set; it is the
