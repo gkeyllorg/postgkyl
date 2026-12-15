@@ -672,6 +672,47 @@ def test_set_aside_datasets_are_skipped_but_found_by_tag():
   assert [dataset.tag for dataset in space.set_aside] == ["weight"]
 
 
+@pytest.mark.parametrize("execution",
+                         [Execution.MAP_REPLACE, Execution.MAP_APPEND])
+def test_per_dataset_commands_set_their_referenced_operand_aside(execution):
+
+  @command(CommandSpec(Section.VERBS, execution))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight.
+    """
+    return _Dataset(f"{data.tag}*{weight.tag}")
+
+  data, weight = _Dataset("data"), _Dataset("weight")
+  _, space = _invoke_pipeline(weigh, [data, weight], ["--weight", "weight"])
+  # The weight is neither mapped over nor left in the working set.
+  assert [dataset.tag for dataset in space.datasets][-1] == "data*weight"
+  assert "weight*weight" not in [dataset.tag for dataset in space.datasets]
+  assert weight not in space.datasets and space.set_aside == [weight]
+
+
+def test_per_dataset_command_without_inputs_beyond_its_operand_fails():
+
+  @command(CommandSpec(Section.VERBS, Execution.MAP_REPLACE))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight.
+    """
+    return data
+
+  result = CliRunner().invoke(build_click_command(compile_callable(weigh)),
+                              ["--weight", "weight"],
+                              obj=DataSpace([_Dataset("weight")]))
+  assert result.exit_code != 0
+  assert "no datasets selected" in result.output
+
+
 def test_dataset_reference_resolves_uniquely_and_limits_consumption():
 
   @command(CommandSpec(Section.VERBS, Execution.COMBINE, consumes_inputs=True))

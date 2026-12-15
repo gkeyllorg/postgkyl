@@ -184,6 +184,11 @@ _SCALARS = {
     Path: CodecKind.PATH,
 }
 _RESERVED_SHORT_OPTIONS = frozenset({"h"})
+# Executions that call the API once per working-set dataset.
+_PER_DATASET = frozenset({
+    Execution.MAP_REPLACE, Execution.MAP_APPEND, Execution.MAP_OR_TERMINAL_EACH,
+    Execution.TERMINAL_EACH
+})
 _BOOLEAN_LITERALS = frozenset(
     {"1", "0", "yes", "no", "true", "false", "on", "off", "t", "f", "y", "n"})
 
@@ -412,10 +417,8 @@ def compile_callable(fn, *, name: str | None = None) -> CommandModel:
         isinstance(marker, PipelineInput) for marker in markers)
     if sum(isinstance(marker, PipelineInput) for marker in markers) > 1:
       raise _error(canonical, parameter.name, "duplicate PipelineInput marker")
-    is_receiver = parameter.name == "self" or (
-        index == 0 and spec.execution
-        in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-            Execution.MAP_OR_TERMINAL_EACH, Execution.TERMINAL_EACH))
+    is_receiver = parameter.name == "self" or (index == 0 and spec.execution
+                                               in _PER_DATASET)
     is_variadic_input = parameter.kind is inspect.Parameter.VAR_POSITIONAL and (
         spec.execution
         in (Execution.COMBINE, Execution.TERMINAL_ALL, Execution.ACTIVATE))
@@ -781,9 +784,7 @@ def _call(model: CommandModel, selected: list, values: dict, ctx):
           raise click.UsageError(
               f"{model.name}: expected exactly one pipeline input")
         args.append(selected[0])
-      elif model.spec.execution in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-                                    Execution.MAP_OR_TERMINAL_EACH,
-                                    Execution.TERMINAL_EACH):
+      elif model.spec.execution in _PER_DATASET:
         args.append(selected[0])
       elif parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
                               inspect.Parameter.POSITIONAL_OR_KEYWORD):
@@ -806,18 +807,39 @@ def _call(model: CommandModel, selected: list, values: dict, ctx):
   return model.canonical(*args, **kwargs), referenced
 
 
+def _set_aside_operands(ctx, model: CommandModel, values: dict) -> None:
+  """Move the datasets a per-dataset command names by tag out of the working set.
+
+  Such a dataset (``fluctuation --weight``, ``mask``'s ``mask_data``) is an
+  operand of every call, not one of the inputs the command maps over. It
+  stays in ``set_aside``, where later tag options still find it.
+  """
+  operands = {
+      id(_resolve_tag(ctx, parameter.name, values[parameter.name]))
+      for parameter in model.parameters
+      if parameter.dataset_ref and values[parameter.name] is not None
+  }
+  ctx.obj.set_aside.extend(dataset for dataset in ctx.obj.datasets
+                           if id(dataset) in operands)
+  ctx.obj.datasets = [
+      dataset for dataset in ctx.obj.datasets if id(dataset) not in operands
+  ]
+
+
 def execute_model(ctx, model: CommandModel, values: dict):
   """Invoke one model through its generic working-set execution adapter."""
-  selected = _selected(ctx)
   execution = model.spec.execution
+  if execution in _PER_DATASET:
+    _set_aside_operands(ctx, model, values)
+  selected = _selected(ctx)
   needs_input = execution not in (Execution.LOAD, Execution.ACTIVATE)
-  if needs_input and not selected and not any(p.dataset_ref
-                                              for p in model.parameters):
+  operands_only = execution not in _PER_DATASET and any(
+      p.dataset_ref for p in model.parameters)
+  if needs_input and not selected and not operands_only:
     raise click.UsageError(f"{model.name}: no datasets selected")
 
   try:
-    if execution in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-                     Execution.MAP_OR_TERMINAL_EACH, Execution.TERMINAL_EACH):
+    if execution in _PER_DATASET:
       outputs: list[object] = []
       for dataset in selected:
         result, _ = _call(model, [dataset], values, ctx)
