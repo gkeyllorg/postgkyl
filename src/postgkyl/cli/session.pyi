@@ -365,9 +365,10 @@ class PostgkylSession:
 
         By default, every plotted quantity is collected into one combined,
         PDF, whose path is ``<out_dir>/<pdf_name>`` if ``out_dir`` was given, else
-        ``<cwd>/<pdf_name>``. Its title page lists the PDF page range for each
-        simulation. Alternatively, passing ``file_per_fig`` yields individual
-        image files.
+        ``<cwd>/<pdf_name>``. It opens with a title page (spilling onto further
+        pages, ``batch`` only, once the simulation list no longer fits one) listing
+        the PDF page range for each simulation. Alternatively, passing
+        ``file_per_fig`` yields individual image files.
 
         ``batch`` reinterprets ``path0``/``path1`` as directories with multiple
         simulations each (rather than having one simulation each): each holds one

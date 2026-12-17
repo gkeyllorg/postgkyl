@@ -834,6 +834,18 @@ class TestSimsField:
     assert report.plotted == ("field", )
     assert os.path.isfile(os.path.join(str(tmp_path / "figs"), "field.jpg"))
 
+  def test_title_names_the_file_and_frame(self, tmp_path):
+    path0 = self._field_sim(tmp_path, "baseline")
+    path1 = self._field_sim(tmp_path, "candidate", offset=0.5)
+    _only(
+        compare.sims(path0,
+                     path1,
+                     out_dir=str(tmp_path / "figs"),
+                     num_plots=1,
+                     must_include=["field"],
+                     file_per_fig=True))
+    assert plt.gcf()._suptitle.get_text() == "field_0"
+
   def _field_sim_3d(self, tmp_path, subdir, offset=0.0):
     path = str(tmp_path / subdir)
     os.makedirs(path, exist_ok=True)
@@ -1047,7 +1059,7 @@ class TestSimsBatch:
                  num_plots=1,
                  out_dir=str(tmp_path / "figs"),
                  file_per_fig=True)
-    assert plt.gcf()._suptitle.get_text() == f"{sim}: field_energy"
+    assert plt.gcf()._suptitle.get_text() == f"{sim}-field_energy"
 
   def test_compares_every_shared_subdirectory(self, tmp_path):
     base = tmp_path / "baseline"
@@ -1349,14 +1361,14 @@ class TestCombinedPdf:
         _write_dynvec(str(path), name, "many", np.arange(5), values * scale)
 
     title_texts = []
-    make_title = compare._title_page_figure
+    make_title_pages = compare._title_pages
 
     def capture_title(*args, **kwargs):
-      fig = make_title(*args, **kwargs)
-      title_texts.append(fig.texts[0].get_text())
-      return fig
+      pages = make_title_pages(*args, **kwargs)
+      title_texts.append("\n".join(page.texts[0].get_text() for page in pages))
+      return pages
 
-    monkeypatch.setattr(compare, "_title_page_figure", capture_title)
+    monkeypatch.setattr(compare, "_title_pages", capture_title)
     compare.sims(str(base),
                  str(cand),
                  batch=True,
@@ -1404,25 +1416,53 @@ class TestFilePerFig:
         os.path.join(str(tmp_path / "figs"), "postgkyl_compare_sims.pdf"))
 
 
-class TestTitlePageFigure:
+class TestTitlePages:
 
   def test_non_batch_names_both_paths(self):
-    fig = compare._title_page_figure("/a/baseline",
-                                     "/a/candidate",
-                                     batch=False,
-                                     page_ranges={"baseline": (2, 5)})
-    text = fig.texts[0].get_text()
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=False,
+                                 page_ranges={"baseline": (2, 5)})
+    assert len(pages) == 1
+    text = pages[0].texts[0].get_text()
     assert "/a/baseline" in text
     assert "/a/candidate" in text
     assert "baseline — pages 2-5" in text
 
   def test_batch_lists_every_simulation(self):
-    fig = compare._title_page_figure("/a/baseline",
-                                     "/a/candidate",
-                                     batch=True,
-                                     sim_names=["sim_a", "sim_b", "sim_c"])
-    text = fig.texts[0].get_text()
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=True,
+                                 sim_names=["sim_a", "sim_b", "sim_c"])
+    assert len(pages) == 1
+    text = pages[0].texts[0].get_text()
     assert "/a/baseline" in text
     assert "/a/candidate" in text
     for name in ("sim_a", "sim_b", "sim_c"):
       assert name in text
+
+  def test_long_batch_list_spills_onto_further_pages(self):
+    sim_names = [f"sim_{i}" for i in range(100)]
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=True,
+                                 sim_names=sim_names)
+    assert len(pages) == compare._title_page_count(True, len(sim_names))
+    assert len(pages) > 1
+    texts = [page.texts[0].get_text() for page in pages]
+    for name in sim_names:
+      assert any(name in text for text in texts)
+    # Every page after the first marks itself as a continuation rather than
+    # repeating the full header.
+    for text in texts[1:]:
+      assert "continued" in text
+      assert "Baseline directory" not in text
+
+  def test_page_count_matches_rendered_pages_for_various_sizes(self):
+    for num_sims in (0, 1, 34, 35, 68, 100):
+      sim_names = [f"sim_{i}" for i in range(num_sims)]
+      pages = compare._title_pages("/a/baseline",
+                                   "/a/candidate",
+                                   batch=True,
+                                   sim_names=sim_names)
+      assert len(pages) == compare._title_page_count(True, num_sims)
