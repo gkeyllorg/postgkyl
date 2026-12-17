@@ -468,6 +468,30 @@ class PostgkylSession:
             or native modal data lacks uniform cell edges.
         """
 
+  def discovery_avail_files(self,
+                            path: str = '.',
+                            sim_name: str | None = None,
+                            substr: str | None = None) -> PostgkylSession:
+    r"""Summarize every distinct Gkeyll diagnostic's available frames in ``path``.
+
+        Combines output discovery with :func:`available_frames` (which frames each
+        stem has) into one glance report: for every stem, the sorted frame numbers
+        found and how many files that represents. A stem with no numbered frames
+        at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
+        reported as one frame-less file rather than zero frames.
+
+        Args:
+          path: Directory to scan.
+          sim_name: If given, only include diagnostics whose parsed simulation
+            name equals this.
+          substr: If given, only include diagnostics whose stem contains this
+            substring.
+
+        Returns:
+          A dict mapping each matching stem to its :class:`DiagnosticFrames`
+          summary, in alphabetical order.
+        """
+
   def discovery_available_frames(
       self,
       stem: str,

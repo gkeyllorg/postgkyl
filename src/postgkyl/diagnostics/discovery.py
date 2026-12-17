@@ -16,8 +16,15 @@ from __future__ import annotations
 
 import glob
 import os
+from dataclasses import dataclass
 
 from postgkyl import io
+
+
+def _iter_parsed(path: str, ext: str):
+  """Yield ``parse_output_name`` for each ``path/*.ext`` file."""
+  for fn in glob.glob(f"{path}/*.{ext:s}"):
+    yield io.parse_output_name(os.path.basename(fn))
 
 
 def find_output_stems(extensions: str = "gkyl", path: str = ".") -> dict:
@@ -37,10 +44,9 @@ def find_output_stems(extensions: str = "gkyl", path: str = ".") -> dict:
   result = {}
   for ext in extensions.split(","):
     unique = []
-    for fn in glob.glob(f"{path}/*.{ext:s}"):
-      stem = io.parse_output_name(os.path.basename(fn)).stem
-      if stem not in unique:
-        unique.append(stem)
+    for parsed in _iter_parsed(path, ext):
+      if parsed.stem not in unique:
+        unique.append(parsed.stem)
     result[ext] = sorted(unique)
   return result
 
@@ -69,3 +75,102 @@ def available_frames(stem: str, *, frames: list[int] | None = None) -> set[int]:
     if suffix.isdigit():
       found.add(int(suffix))
   return found
+
+
+@dataclass(frozen=True)
+class DiagnosticFrames:
+  """One diagnostic's (stem's) available-frame summary.
+
+  Attributes:
+    frames: Sorted frame numbers found for a framed ``<stem>_<frame>.gkyl``
+      file family; empty when none were found (including the frame-less
+      and restart-only cases below).
+    frameless: True when the diagnostic is a single ``<stem>.gkyl`` file
+      carrying no frame index at all (e.g. a geometry field like
+      ``geo_int_B3``).
+  """
+
+  frames: tuple[int, ...]
+  frameless: bool = False
+
+  @property
+  def count(self) -> int:
+    """Number of files this diagnostic represents."""
+    return 1 if self.frameless else len(self.frames)
+
+
+def _format_frames(frames: tuple[int, ...]) -> str:
+  """``"0-20"`` for a contiguous run, a bare number for one frame, else the
+  frames comma-separated."""
+  if not frames:
+    return "none found"
+  if len(frames) == 1:
+    return str(frames[0])
+  if frames == tuple(range(frames[0], frames[-1] + 1)):
+    return f"{frames[0]}-{frames[-1]}"
+  return ", ".join(str(f) for f in frames)
+
+
+class _AvailFilesReport(dict):
+  """The dict ``avail_files()`` returns -- a plain ``dict[str,
+  DiagnosticFrames]`` to every Python caller, except for how it prints at
+  the CLI edge: the CLI echoes a command's return value via ``repr()``
+  (see ``postgkyl.cli.compiler._present``), and the default dict repr is
+  not the glance report this command exists for. This renders one aligned
+  line per diagnostic instead."""
+
+  def __repr__(self) -> str:
+    if not self:
+      return "(no .gkyl diagnostics found)"
+    width = max(len(stem) for stem in self)
+    lines = []
+    for stem, summary in self.items():
+      if summary.frameless:
+        lines.append(f"{stem:<{width}}  1 file")
+      else:
+        lines.append(f"{stem:<{width}}  {summary.count} frame(s): "
+                     f"{_format_frames(summary.frames)}")
+    return "\n".join(lines)
+
+
+def avail_files(path: str = ".",
+                sim_name: str | None = None,
+                substr: str | None = None) -> dict[str, DiagnosticFrames]:
+  """Summarize every distinct Gkeyll diagnostic's available frames in ``path``.
+
+  Combines output discovery with :func:`available_frames` (which frames each
+  stem has) into one glance report: for every stem, the sorted frame numbers
+  found and how many files that represents. A stem with no numbered frames
+  at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
+  reported as one frame-less file rather than zero frames.
+
+  Args:
+    path: Directory to scan.
+    sim_name: If given, only include diagnostics whose parsed simulation
+      name equals this.
+    substr: If given, only include diagnostics whose stem contains this
+      substring.
+
+  Returns:
+    A dict mapping each matching stem to its :class:`DiagnosticFrames`
+    summary, in alphabetical order.
+  """
+  stems = []
+  for parsed in _iter_parsed(path, "gkyl"):
+    if sim_name is not None and parsed.sim != sim_name:
+      continue
+    if substr is not None and substr not in parsed.stem:
+      continue
+    if parsed.stem not in stems:
+      stems.append(parsed.stem)
+
+  report = _AvailFilesReport()
+  for stem in sorted(stems):
+    frames = available_frames(os.path.join(path, f"{stem}_"))
+    if frames:
+      report[stem] = DiagnosticFrames(frames=tuple(sorted(frames)))
+    elif os.path.isfile(os.path.join(path, f"{stem}.gkyl")):
+      report[stem] = DiagnosticFrames(frames=(), frameless=True)
+    else:
+      report[stem] = DiagnosticFrames(frames=())
+  return report
