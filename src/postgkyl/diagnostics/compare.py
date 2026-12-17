@@ -876,14 +876,21 @@ def _compare_one(
   for quantity in plan.report.plotted:
     out_path = None if pdf is not None else os.path.join(
         out_dir, f"{quantity}.{format}")
+    resolved_frame = plan.frames[quantity]
+    # Mirrors the on-disk file-naming convention (``io.naming``) rather than
+    # "<sim>: <quantity>" -- a bare quantity name tells a reader neither
+    # which frame is plotted nor, once copied out of the PDF's context, which
+    # file on disk it came from.
+    frame_suffix = f"_{resolved_frame}" if resolved_frame is not None else ""
+    title = f"{title_prefix}{quantity}{frame_suffix}"
     _plot_quantity(path0,
                    path1,
                    plan.quantities0[quantity],
                    plan.quantities1[quantity],
-                   plan.frames[quantity],
+                   resolved_frame,
                    zs,
                    resolved_labels,
-                   f"{title_prefix}{quantity}",
+                   title,
                    out_path,
                    pdf,
                    fig_per_quantity=fig_per_quantity,
@@ -955,7 +962,7 @@ def _batch(
           format=format,
           frame=frame,
           pdf=pdf,
-          title_prefix=f"{name}: ",
+          title_prefix=f"{name}-",
           fig_per_quantity=fig_per_quantity,
           diff=diff,
           plan=plans[name] if plans is not None else None,
@@ -964,40 +971,27 @@ def _batch(
   }
 
 
-def _title_page_figure(path0: str,
-                       path1: str,
-                       *,
-                       batch: bool,
-                       sim_names: list[str] | None = None,
-                       page_ranges: dict[str, tuple[int, int]] | None = None):
-  """A plain text-only title page naming what a combined-PDF comparison
-  covers, so the PDF is self-contained without its filename or the command
-  that produced it."""
+# Conservative lines-per-page budget for the monospace, 12pt title/summary
+# text starting at y=0.9 of an (8.5, 11) figure -- comfortably under the ~46
+# lines the page can physically hold, leaving room for ``wrap=True`` to fold
+# a long path onto a second visual line without spilling off the bottom.
+_MAX_TITLE_LINES_PER_PAGE = 40
+
+
+def _page_label(name: str,
+                page_ranges: dict[str, tuple[int, int]] | None) -> str:
+  if page_ranges is None or name not in page_ranges:
+    return ""
+  first, last = page_ranges[name]
+  if first > last:
+    return " — no plot pages"
+  if first == last:
+    return f" — page {first}"
+  return f" — pages {first}-{last}"
+
+
+def _text_page(lines: list[str]):
   fig = plt.figure(figsize=(8.5, 11))
-  lines = ["Gkeyll simulation comparison", ""]
-
-  def page_label(name: str) -> str:
-    if page_ranges is None or name not in page_ranges:
-      return ""
-    first, last = page_ranges[name]
-    if first > last:
-      return " — no plot pages"
-    if first == last:
-      return f" — page {first}"
-    return f" — pages {first}-{last}"
-
-  if batch:
-    lines += [
-        f"Baseline directory: {path0}", f"Candidate directory: {path1}", "",
-        f"Simulations compared ({len(sim_names or [])}):"
-    ]
-    lines += [f"  - {name}{page_label(name)}" for name in sim_names or []]
-  else:
-    name = os.path.basename(os.path.normpath(path0))
-    lines += [
-        f"Baseline: {path0}", f"Candidate: {path1}", "",
-        f"Comparison: {name}{page_label(name)}"
-    ]
   fig.text(0.1,
            0.9,
            "\n".join(lines),
@@ -1007,6 +1001,82 @@ def _title_page_figure(path0: str,
            family="monospace",
            wrap=True)
   return fig
+
+
+def _title_header_lines(
+    path0: str,
+    path1: str,
+    *,
+    batch: bool,
+    num_sims: int,
+    page_ranges: dict[str, tuple[int, int]] | None = None) -> list[str]:
+  header = ["Gkeyll simulation comparison", ""]
+  if not batch:
+    name = os.path.basename(os.path.normpath(path0))
+    header += [
+        f"Baseline: {path0}", f"Candidate: {path1}", "",
+        f"Comparison: {name}{_page_label(name, page_ranges)}"
+    ]
+  else:
+    header += [
+        f"Baseline directory: {path0}", f"Candidate directory: {path1}", "",
+        f"Simulations compared ({num_sims}):"
+    ]
+  return header
+
+
+def _title_pages(path0: str,
+                 path1: str,
+                 *,
+                 batch: bool,
+                 sim_names: list[str] | None = None,
+                 page_ranges: dict[str, tuple[int, int]] | None = None):
+  """Plain text-only title/summary page(s) naming what a combined-PDF
+  comparison covers, so the PDF is self-contained without its filename or
+  the command that produced it.
+
+  Normally a single page. ``batch``'s per-simulation list continues onto as
+  many further pages as it takes (:data:`_MAX_TITLE_LINES_PER_PAGE` each) to
+  list every shared simulation -- a batch comparing many simulations would
+  otherwise run its summary off the bottom of page 1.
+  """
+  if not batch:
+    return [
+        _text_page(
+            _title_header_lines(path0,
+                                path1,
+                                batch=False,
+                                num_sims=0,
+                                page_ranges=page_ranges))
+    ]
+
+  sim_names = sim_names or []
+  header = _title_header_lines(path0,
+                               path1,
+                               batch=True,
+                               num_sims=len(sim_names))
+  items = [f"  - {name}{_page_label(name, page_ranges)}" for name in sim_names]
+  if not items:
+    return [_text_page(header)]
+
+  per_page = max(_MAX_TITLE_LINES_PER_PAGE - len(header), 1)
+  pages = [_text_page(header + items[:per_page])]
+  for start in range(per_page, len(items), per_page):
+    continued = [f"Simulations compared ({len(sim_names)}), continued:"]
+    pages.append(_text_page(continued + items[start:start + per_page]))
+  return pages
+
+
+def _title_page_count(batch: bool, num_sims: int) -> int:
+  """Number of pages :func:`_title_pages` will produce for ``num_sims``
+  simulations -- computed without building any figures, so ``sims()`` can
+  number the plot pages that follow before rendering the title page(s) whose
+  own text names those page numbers."""
+  if not batch or num_sims == 0:
+    return 1
+  header_len = len(_title_header_lines("", "", batch=True, num_sims=num_sims))
+  per_page = max(_MAX_TITLE_LINES_PER_PAGE - header_len, 1)
+  return -(-num_sims // per_page)
 
 
 def sims(
@@ -1068,9 +1138,10 @@ def sims(
 
   By default, every plotted quantity is collected into one combined,
   PDF, whose path is ``<out_dir>/<pdf_name>`` if ``out_dir`` was given, else
-  ``<cwd>/<pdf_name>``. Its title page lists the PDF page range for each
-  simulation. Alternatively, passing ``file_per_fig`` yields individual
-  image files.
+  ``<cwd>/<pdf_name>``. It opens with a title page (spilling onto further
+  pages, ``batch`` only, once the simulation list no longer fits one) listing
+  the PDF page range for each simulation. Alternatively, passing
+  ``file_per_fig`` yields individual image files.
 
   ``batch`` reinterprets ``path0``/``path1`` as directories with multiple
   simulations each (rather than having one simulation each): each holds one
@@ -1189,7 +1260,7 @@ def sims(
                  if batch else [os.path.basename(os.path.normpath(path0))])
     plans: dict[str, _ComparisonPlan] = {}
     page_ranges: dict[str, tuple[int, int]] = {}
-    next_page = 2  # The title page occupies page 1.
+    next_page = 1 + _title_page_count(batch, len(sim_names))
     zs = (z0, z1, z2, z3, z4, z5)
     for name in sim_names:
       sim_path0 = os.path.join(path0, name) if batch else path0
@@ -1207,13 +1278,13 @@ def sims(
       next_page += num_pages
     os.makedirs(pdf_dir, exist_ok=True)
     with PdfPages(pdf_path) as pdf:
-      title = _title_page_figure(path0,
-                                 path1,
-                                 batch=batch,
-                                 sim_names=sim_names if batch else None,
-                                 page_ranges=page_ranges)
-      pdf.savefig(title)
-      plt.close(title)
+      for title_page in _title_pages(path0,
+                                     path1,
+                                     batch=batch,
+                                     sim_names=sim_names if batch else None,
+                                     page_ranges=page_ranges):
+        pdf.savefig(title_page)
+        plt.close(title_page)
       return _ReportDict(_run(pdf_dir, pdf, plans), verbose=verbose)
 
   effective_out_dir = (out_dir if out_dir is not None else os.path.join(
