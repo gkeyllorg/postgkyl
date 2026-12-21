@@ -69,9 +69,15 @@ def test_removed_manual_commands_and_legacy_spellings_are_rejected():
 
 
 def test_aliases_only_add_spellings():
-  assert dict(COMMAND_ALIASES) == {"pl": "plot", "ev": "evaluate"}
+  assert dict(COMMAND_ALIASES) == {
+      "pl": "plot",
+      "ev": "evaluate",
+      "avail_files": "discovery_avail_files",
+  }
   assert cli.get_command(None, "pl") is cli.get_command(None, "plot")
   assert cli.get_command(None, "ev") is cli.get_command(None, "evaluate")
+  assert cli.get_command(None, "avail_files") is cli.get_command(
+      None, "discovery_avail_files")
 
 
 @pytest.mark.skipif(not pg.gpython.available(), reason="requires native Gkeyll")

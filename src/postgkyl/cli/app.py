@@ -35,7 +35,11 @@ from postgkyl.cli.state import DataSpace
 MODELS = compile_public_surface(discover_public_surface())
 COMMANDS = tuple(build_click_command(model) for model in MODELS)
 COMMAND_SECTIONS = group_by_section(MODELS)
-COMMAND_ALIASES = MappingProxyType({"pl": "plot", "ev": "evaluate"})
+COMMAND_ALIASES = MappingProxyType({
+    "pl": "plot",
+    "ev": "evaluate",
+    "avail_files": "discovery_avail_files",
+})
 
 
 class PgkylGroup(click.Group):

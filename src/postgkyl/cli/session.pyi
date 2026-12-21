@@ -365,9 +365,10 @@ class PostgkylSession:
 
         By default, every plotted quantity is collected into one combined,
         PDF, whose path is ``<out_dir>/<pdf_name>`` if ``out_dir`` was given, else
-        ``<cwd>/<pdf_name>``. Its title page lists the PDF page range for each
-        simulation. Alternatively, passing ``file_per_fig`` yields individual
-        image files.
+        ``<cwd>/<pdf_name>``. It opens with a title page (spilling onto further
+        pages, ``batch`` only, once the simulation list no longer fits one) listing
+        the PDF page range for each simulation. Alternatively, passing
+        ``file_per_fig`` yields individual image files.
 
         ``batch`` reinterprets ``path0``/``path1`` as directories with multiple
         simulations each (rather than having one simulation each): each holds one
@@ -466,6 +467,30 @@ class PostgkylSession:
         Raises:
           ValueError: if packed DG data is non-modal, a direction is invalid,
             or native modal data lacks uniform cell edges.
+        """
+
+  def discovery_avail_files(self,
+                            path: str = '.',
+                            sim_name: str | None = None,
+                            substr: str | None = None) -> PostgkylSession:
+    r"""Summarize every distinct Gkeyll diagnostic's available frames in ``path``.
+
+        Combines output discovery with :func:`available_frames` (which frames each
+        stem has) into one glance report: for every stem, the sorted frame numbers
+        found and how many files that represents. A stem with no numbered frames
+        at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
+        reported as one frame-less file rather than zero frames.
+
+        Args:
+          path: Directory to scan.
+          sim_name: If given, only include diagnostics whose parsed simulation
+            name equals this.
+          substr: If given, only include diagnostics whose stem contains this
+            substring.
+
+        Returns:
+          A dict mapping each matching stem to its :class:`DiagnosticFrames`
+          summary, in alphabetical order.
         """
 
   def discovery_available_frames(

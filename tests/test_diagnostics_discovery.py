@@ -79,3 +79,77 @@ class TestAvailableFrames:
     stem = str(tmp_path / "sim-ion_M0_")
     _touch(tmp_path, "sim-ion_M0_0.gkyl", "sim-ion_M0_restart.gkyl")
     assert discovery.available_frames(stem) == {0}
+
+
+class TestAvailFiles:
+
+  def test_contiguous_frames(self, tmp_path):
+    _touch(tmp_path, "sim-ion_M0_0.gkyl", "sim-ion_M0_1.gkyl",
+           "sim-ion_M0_2.gkyl", "sim-ion_M0_3.gkyl")
+    out = discovery.avail_files(str(tmp_path))
+    assert out == {
+        "sim-ion_M0": discovery.DiagnosticFrames(frames=(0, 1, 2, 3))
+    }
+
+  def test_noncontiguous_frames(self, tmp_path):
+    _touch(tmp_path, "sim-ion_M0_0.gkyl", "sim-ion_M0_1.gkyl",
+           "sim-ion_M0_5.gkyl")
+    out = discovery.avail_files(str(tmp_path))
+    assert out["sim-ion_M0"].frames == (0, 1, 5)
+    assert out["sim-ion_M0"].count == 3
+    assert not out["sim-ion_M0"].frameless
+
+  def test_frameless_diagnostic(self, tmp_path):
+    _touch(tmp_path, "name-geo_int_B3.gkyl")
+    out = discovery.avail_files(str(tmp_path))
+    assert out == {
+        "name-geo_int_B3": discovery.DiagnosticFrames(frames=(), frameless=True)
+    }
+    assert out["name-geo_int_B3"].count == 1
+
+  def test_multiple_stems(self, tmp_path):
+    _touch(tmp_path, "elc_M0_0.gkyl", "elc_M0_1.gkyl", "field_0.gkyl",
+           "geo_int_jacobtot_inv.gkyl")
+    out = discovery.avail_files(str(tmp_path))
+    assert list(out) == ["elc_M0", "field", "geo_int_jacobtot_inv"]
+    assert out["elc_M0"].frames == (0, 1)
+    assert out["field"].frames == (0, )
+    assert out["geo_int_jacobtot_inv"].frameless
+
+  def test_empty_directory(self, tmp_path):
+    assert discovery.avail_files(str(tmp_path)) == {}
+    assert repr(discovery.avail_files(
+        str(tmp_path))) == "(no .gkyl diagnostics found)"
+
+  def test_restart_only_stem_reports_zero_frames(self, tmp_path):
+    _touch(tmp_path, "elc_M0_0_restart.gkyl")
+    out = discovery.avail_files(str(tmp_path))
+    assert out == {"elc_M0": discovery.DiagnosticFrames(frames=())}
+
+  def test_default_path(self, tmp_path, monkeypatch):
+    _touch(tmp_path, "a_0.gkyl")
+    monkeypatch.chdir(tmp_path)
+    out = discovery.avail_files()
+    assert out == {"a": discovery.DiagnosticFrames(frames=(0, ))}
+
+  def test_repr_contiguous_and_single_frame(self, tmp_path):
+    _touch(tmp_path, "a_0.gkyl", "a_1.gkyl", "a_2.gkyl", "b_5.gkyl")
+    text = repr(discovery.avail_files(str(tmp_path)))
+    assert "a" in text and "0-2" in text
+    assert "b" in text and "5" in text and "5-5" not in text
+
+  def test_sim_name_filter(self, tmp_path):
+    _touch(tmp_path, "sim1-elc_M0_0.gkyl", "sim2-elc_M0_0.gkyl")
+    out = discovery.avail_files(str(tmp_path), sim_name="sim1")
+    assert list(out) == ["sim1-elc_M0"]
+
+  def test_substr_filter(self, tmp_path):
+    _touch(tmp_path, "elc_M0_0.gkyl", "ion_M0_0.gkyl", "field_0.gkyl")
+    out = discovery.avail_files(str(tmp_path), substr="M0")
+    assert list(out) == ["elc_M0", "ion_M0"]
+
+  def test_sim_name_and_substr_combined(self, tmp_path):
+    _touch(tmp_path, "sim1-elc_M0_0.gkyl", "sim1-ion_M0_0.gkyl",
+           "sim2-elc_M0_0.gkyl")
+    out = discovery.avail_files(str(tmp_path), sim_name="sim1", substr="elc")
+    assert list(out) == ["sim1-elc_M0"]
