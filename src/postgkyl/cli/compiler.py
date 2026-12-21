@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_typ
 
 import click
 
+from postgkyl import load
 from postgkyl.cli_spec import (
     ChoiceProvider,
     CliArgument,
@@ -184,6 +185,11 @@ _SCALARS = {
     Path: CodecKind.PATH,
 }
 _RESERVED_SHORT_OPTIONS = frozenset({"h"})
+# Executions that call the API once per working-set dataset.
+_PER_DATASET = frozenset({
+    Execution.MAP_REPLACE, Execution.MAP_APPEND, Execution.MAP_OR_TERMINAL_EACH,
+    Execution.TERMINAL_EACH
+})
 _BOOLEAN_LITERALS = frozenset(
     {"1", "0", "yes", "no", "true", "false", "on", "off", "t", "f", "y", "n"})
 
@@ -412,10 +418,8 @@ def compile_callable(fn, *, name: str | None = None) -> CommandModel:
         isinstance(marker, PipelineInput) for marker in markers)
     if sum(isinstance(marker, PipelineInput) for marker in markers) > 1:
       raise _error(canonical, parameter.name, "duplicate PipelineInput marker")
-    is_receiver = parameter.name == "self" or (
-        index == 0 and spec.execution
-        in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-            Execution.MAP_OR_TERMINAL_EACH, Execution.TERMINAL_EACH))
+    is_receiver = parameter.name == "self" or (index == 0 and spec.execution
+                                               in _PER_DATASET)
     is_variadic_input = parameter.kind is inspect.Parameter.VAR_POSITIONAL and (
         spec.execution
         in (Execution.COMBINE, Execution.TERMINAL_ALL, Execution.ACTIVATE))
@@ -464,9 +468,10 @@ def compile_callable(fn, *, name: str | None = None) -> CommandModel:
     default = None if required else parameter.default
     codec = None
     if not injected:
-      codec = (TypeCodec(CodecKind.STRING, str,
-                         optional=not required) if is_dataset_ref else _codec(
-                             canonical, parameter.name, base, markers))
+      codec = (TypeCodec(
+          CodecKind.STRING, str, optional=not required, metavar="TAG|FILE")
+               if is_dataset_ref else _codec(canonical, parameter.name, base,
+                                             markers))
       if codec.kind is CodecKind.BOOLEAN and parameter.default is not False:
         raise _error(canonical, parameter.name,
                      "boolean CLI options must default to False")
@@ -724,17 +729,35 @@ def value_hint(parameter: ParameterModel) -> str:
   return hint
 
 
-def _resolve_tag(ctx, parameter: str, tag: str):
+def _resolve_ref(ctx, parameter: str, name: str):
+  """The dataset a reference option names: a unique tag, else a file.
+
+  A tag carried by a loaded dataset wins over a file of the same name. A
+  file is loaded as a bare filename would be, but only as this option's
+  operand: it never joins the pipeline's datasets.
+  """
   matches = [
       dataset for dataset in ctx.obj.datasets + ctx.obj.set_aside
-      if dataset.tag == tag
+      if dataset.tag == name
   ]
-  if not matches:
-    raise click.UsageError(f"--{parameter}: no dataset tagged {tag!r}")
-  if len(matches) != 1:
+  if len(matches) > 1:
     raise click.UsageError(
-        f"--{parameter}: tag {tag!r} matches {len(matches)} datasets")
-  return matches[0]
+        f"--{parameter}: tag {name!r} matches {len(matches)} datasets")
+  if matches:
+    return matches[0]
+  if Path(name).is_file():
+    return load(name)
+  raise click.UsageError(
+      f"--{parameter}: no dataset tagged {name!r} and no such file")
+
+
+def _resolve_refs(ctx, model: CommandModel, values: dict) -> dict:
+  """Resolve every reference option once, before any call uses it."""
+  return {
+      parameter.name: _resolve_ref(ctx, parameter.name, values[parameter.name])
+      for parameter in model.parameters
+      if parameter.dataset_ref and values[parameter.name] is not None
+  }
 
 
 def _is_dataset(value) -> bool:
@@ -768,10 +791,9 @@ def _selected(ctx) -> list:
   return list(ctx.obj.datasets)
 
 
-def _call(model: CommandModel, selected: list, values: dict, ctx):
+def _call(model: CommandModel, selected: list, values: dict, refs: dict):
   args: list[object] = []
   kwargs: dict[str, object] = {}
-  referenced: list[object] = []
   for parameter in model.parameters:
     if parameter.injected:
       if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
@@ -781,9 +803,7 @@ def _call(model: CommandModel, selected: list, values: dict, ctx):
           raise click.UsageError(
               f"{model.name}: expected exactly one pipeline input")
         args.append(selected[0])
-      elif model.spec.execution in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-                                    Execution.MAP_OR_TERMINAL_EACH,
-                                    Execution.TERMINAL_EACH):
+      elif model.spec.execution in _PER_DATASET:
         args.append(selected[0])
       elif parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
                               inspect.Parameter.POSITIONAL_OR_KEYWORD):
@@ -793,9 +813,7 @@ def _call(model: CommandModel, selected: list, values: dict, ctx):
       continue
     value = values[parameter.name]
     if parameter.dataset_ref:
-      if value is not None:
-        value = _resolve_tag(ctx, parameter.name, value)
-        referenced.append(value)
+      value = refs.get(parameter.name)
     elif parameter.codec is not None:
       value = _convert(value, parameter.codec)
     if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
@@ -803,24 +821,43 @@ def _call(model: CommandModel, selected: list, values: dict, ctx):
       args.append(value)
     else:
       kwargs[parameter.name] = value
-  return model.canonical(*args, **kwargs), referenced
+  return model.canonical(*args, **kwargs)
+
+
+def _deactivate_operands(ctx, referenced: list) -> None:
+  """Move the datasets a per-dataset command references out of the working set.
+
+  Such a dataset (``fluctuation --weight``, ``mask``'s ``mask_data``) is an
+  operand of every call, not one of the inputs the command maps over. It
+  stays in ``set_aside``, where later tag options still find it.
+  """
+  operands = {id(dataset) for dataset in referenced}
+  ctx.obj.set_aside.extend(dataset for dataset in ctx.obj.datasets
+                           if id(dataset) in operands)
+  ctx.obj.datasets = [
+      dataset for dataset in ctx.obj.datasets if id(dataset) not in operands
+  ]
 
 
 def execute_model(ctx, model: CommandModel, values: dict):
   """Invoke one model through its generic working-set execution adapter."""
-  selected = _selected(ctx)
   execution = model.spec.execution
-  needs_input = execution not in (Execution.LOAD, Execution.ACTIVATE)
-  if needs_input and not selected and not any(p.dataset_ref
-                                              for p in model.parameters):
-    raise click.UsageError(f"{model.name}: no datasets selected")
-
   try:
-    if execution in (Execution.MAP_REPLACE, Execution.MAP_APPEND,
-                     Execution.MAP_OR_TERMINAL_EACH, Execution.TERMINAL_EACH):
+    refs = _resolve_refs(ctx, model, values)
+    referenced = list(refs.values())
+    if execution in _PER_DATASET:
+      _deactivate_operands(ctx, referenced)
+    selected = _selected(ctx)
+    needs_input = execution not in (Execution.LOAD, Execution.ACTIVATE)
+    operands_only = execution not in _PER_DATASET and any(
+        p.dataset_ref for p in model.parameters)
+    if needs_input and not selected and not operands_only:
+      raise click.UsageError(f"{model.name}: no datasets selected")
+
+    if execution in _PER_DATASET:
       outputs: list[object] = []
       for dataset in selected:
-        result, _ = _call(model, [dataset], values, ctx)
+        result = _call(model, [dataset], values, refs)
         outputs.append(result)
       if execution is Execution.MAP_REPLACE:
         replacements = iter(outputs)
@@ -859,13 +896,13 @@ def execute_model(ctx, model: CommandModel, values: dict):
 
     if execution is Execution.ACTIVATE:
       everything = ctx.obj.datasets + ctx.obj.set_aside
-      result, _ = _call(model, everything, values, ctx)
+      result = _call(model, everything, values, refs)
       active = {id(dataset) for dataset in _datasets_from_result(result)}
       ctx.obj.datasets = [d for d in everything if id(d) in active]
       ctx.obj.set_aside = [d for d in everything if id(d) not in active]
       return result
 
-    result, referenced = _call(model, selected, values, ctx)
+    result = _call(model, selected, values, refs)
     if execution is Execution.LOAD:
       ctx.obj.datasets.extend(_datasets_from_result(result))
       if model.spec.result is ResultPolicy.VALUE:

@@ -117,7 +117,11 @@ class CommandSpec:
 
 @dataclass(frozen=True)
 class DatasetRef:
-  """Resolve this API dataset parameter from a unique working-set tag."""
+  """Resolve this API dataset parameter from a unique tag, else a file path.
+
+  A per-dataset command deactivates the dataset it references: an operand is
+  never also one of the inputs it maps over.
+  """
 
   default_tag: str | None = None
 

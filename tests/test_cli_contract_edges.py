@@ -672,6 +672,98 @@ def test_set_aside_datasets_are_skipped_but_found_by_tag():
   assert [dataset.tag for dataset in space.set_aside] == ["weight"]
 
 
+@pytest.mark.parametrize("execution",
+                         [Execution.MAP_REPLACE, Execution.MAP_APPEND])
+def test_per_dataset_commands_set_their_referenced_operand_aside(execution):
+
+  @command(CommandSpec(Section.VERBS, execution))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight.
+    """
+    return _Dataset(f"{data.tag}*{weight.tag}")
+
+  data, weight = _Dataset("data"), _Dataset("weight")
+  _, space = _invoke_pipeline(weigh, [data, weight], ["--weight", "weight"])
+  # The weight is neither mapped over nor left in the working set.
+  assert [dataset.tag for dataset in space.datasets][-1] == "data*weight"
+  assert "weight*weight" not in [dataset.tag for dataset in space.datasets]
+  assert weight not in space.datasets and space.set_aside == [weight]
+
+
+def test_per_dataset_command_without_inputs_beyond_its_operand_fails():
+
+  @command(CommandSpec(Section.VERBS, Execution.MAP_REPLACE))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight.
+    """
+    return data
+
+  result = CliRunner().invoke(build_click_command(compile_callable(weigh)),
+                              ["--weight", "weight"],
+                              obj=DataSpace([_Dataset("weight")]))
+  assert result.exit_code != 0
+  assert "no datasets selected" in result.output
+
+
+def test_dataset_reference_loads_a_file_once_without_adding_it(
+    tmp_path, monkeypatch):
+  loaded = []
+
+  def load(file_name):
+    loaded.append(file_name)
+    return _Dataset("default")
+
+  monkeypatch.setattr(compiler, "load", load)
+
+  @command(CommandSpec(Section.VERBS, Execution.MAP_REPLACE))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight or weight file.
+    """
+    return _Dataset(f"{data.tag}*{weight.tag}")
+
+  path = tmp_path / "weight.gkyl"
+  path.touch()
+  _, space = _invoke_pipeline(weigh,
+                              [_Dataset("a"), _Dataset("b")],
+                              ["--weight", str(path)])
+  assert loaded == [str(path)]
+  assert [dataset.tag
+          for dataset in space.datasets] == ["a*default", "b*default"]
+  assert space.set_aside == []
+
+
+def test_a_tag_wins_over_a_file_of_the_same_name(tmp_path, monkeypatch):
+  monkeypatch.chdir(tmp_path)
+  (tmp_path / "w").touch()
+  monkeypatch.setattr(compiler, "load", lambda file_name: _Dataset("file"))
+
+  @command(CommandSpec(Section.VERBS, Execution.MAP_REPLACE))
+  def weigh(data: object, *, weight: Annotated[object, DatasetRef()] = None):
+    """Mark a dataset with its weight's tag.
+
+    Args:
+      data: Current dataset.
+      weight: Tagged weight or weight file.
+    """
+    return _Dataset(f"{data.tag}*{weight.tag}")
+
+  _, space = _invoke_pipeline(weigh,
+                              [_Dataset("a"), _Dataset("w")], ["--weight", "w"])
+  assert [dataset.tag for dataset in space.datasets] == ["a*w"]
+
+
 def test_dataset_reference_resolves_uniquely_and_limits_consumption():
 
   @command(CommandSpec(Section.VERBS, Execution.COMBINE, consumes_inputs=True))
@@ -776,7 +868,7 @@ def test_self_receiver_requires_exactly_one_direct_input():
 
   model = compile_callable(transform)
   with pytest.raises(click.UsageError, match="exactly one"):
-    compiler._call(model, [_Dataset("one"), _Dataset("two")], {}, None)
+    compiler._call(model, [_Dataset("one"), _Dataset("two")], {}, {})
 
 
 def test_keyword_only_pipeline_receiver_gets_the_working_set():
