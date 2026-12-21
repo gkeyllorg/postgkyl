@@ -555,6 +555,11 @@ class PostgkylSession:
         ``f``/``fN`` tokens in ``chain`` refer to ``datasets[N]`` (``f`` == ``f0``);
         ``fN[c]`` selects field ``c`` (also accepting slices and comma-separated
         indices), retaining its complete DG block just like ``select(field=c)``.
+        A unique tag also refers to a whole dataset, e.g. ``"momi 100. /"``.
+        Operators, positional references, and literals take precedence over tags;
+        use positional references for duplicate tags or tags containing whitespace.
+        On the CLI, only active datasets are available to the expression. The result
+        becomes active and the inputs are set aside for later ``activate`` commands.
         Use ``select(comp=c)`` before evaluating to extract raw stored components.
         See the module docstring for the token grammar. The result is built via
         ``datasets[0]._result(...)`` (so it stays the caller's concrete dataset
@@ -562,8 +567,8 @@ class PostgkylSession:
 
         Args:
           chain: the RPN expression, e.g. ``"f0 f1 +"`` or ``"f sq 2 *"``.
-          *datasets: the datasets referenced positionally by the ``f``/``fN``
-            tokens. At least one is required (it anchors the result's class).
+          *datasets: the datasets referenced by position or unique tag.
+            At least one is required (it anchors the result's class).
           tag: optional tag for the returned dataset (defaults to ``'default'``).
           label: optional label for the returned dataset (defaults to ``chain``).
 

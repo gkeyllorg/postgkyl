@@ -47,6 +47,33 @@ def test_default_f_means_f0():
   np.testing.assert_allclose(out.get_values().flatten(), 8.0)
 
 
+def test_tag_reference_can_be_combined_with_a_positional_reference():
+  a, b = _field(2.0), _field(300.0)
+  a.tag, b.tag = "mome", "momi"
+  out = operations.evaluate("momi 100. / f0 +", a, b)
+  np.testing.assert_array_equal(out.values, np.full((4, 1), 5.0))
+  np.testing.assert_array_equal(b.values, np.full((4, 1), 300.0))
+
+
+def test_duplicate_tag_requires_a_positional_reference():
+  a, b = _field(2.0), _field(3.0)
+  a.tag = b.tag = "density"
+  with pytest.raises(ValueError,
+                     match="tag 'density' matches multiple datasets"):
+    operations.evaluate("density 2 *", a, b)
+  out = operations.evaluate("f1 2 *", a, b)
+  np.testing.assert_array_equal(out.values, np.full((4, 1), 6.0))
+
+
+@pytest.mark.parametrize("tag,chain", [("f0", "f0 2 *"), ("2", "f0 2 *"),
+                                       ("sq", "f0 sq")])
+def test_existing_tokens_take_precedence_over_tags(tag, chain):
+  a, b = _field(2.0), _field(300.0)
+  b.tag = tag
+  out = operations.evaluate(chain, a, b)
+  np.testing.assert_array_equal(out.values, np.full((4, 1), 4.0))
+
+
 def test_field_bracket_selects_a_point_value_field():
   a = _make([np.linspace(0.0, 1.0, 5)], np.tile([1.0, 2.0, 3.0], (4, 1)))
   out = operations.evaluate("f0[1] sq", a)

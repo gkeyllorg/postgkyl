@@ -117,7 +117,8 @@ command(_COMBINE)(collect)
 command(CommandSpec(Section.VERBS, Execution.COMBINE,
                     consumes_inputs=True))(sort)
 command(CommandSpec(Section.UTILITY, Execution.ACTIVATE))(activate)
-command(_COMBINE)(evaluate)
+command(CommandSpec(Section.VERBS, Execution.COMBINE,
+                    deactivate_inputs=True))(evaluate)
 command(_MAP)(mask)
 command(CommandSpec(Section.VERBS, Execution.MAP_APPEND))(fit)
 _MEASURE = CommandSpec(Section.VERBS, Execution.COMBINE, deactivate_inputs=True)

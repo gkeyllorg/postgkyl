@@ -61,6 +61,35 @@ def test_a_dash_leading_positional_survives_the_command_line(capsys):
   assert capsys.readouterr().out == _pgkyl(s.command())
 
 
+def test_evaluate_by_tag_preserves_inputs_for_later_activation():
+  s = PostgkylSession()
+  s.load(DISTF, tag="mome")
+  s.load(DISTF, tag="momi")
+  s.interpolate()
+  s.select(comp=0)
+  electron, ion = s.datasets
+  original = ion.values.copy()
+
+  s.evaluate("momi 100. /", tag="ni")
+  (density, ) = s.datasets
+  assert density.tag == "ni"
+  np.testing.assert_allclose(density.values,
+                             original / 100.,
+                             rtol=1e-14,
+                             atol=0.)
+  np.testing.assert_array_equal(ion.values, original)
+
+  with pytest.raises(click.UsageError, match="neither data nor an operator"):
+    s.evaluate("momi 2 *")
+  s.activate(tags=["mome", "ni"])
+  assert {id(data) for data in s.datasets} == {id(electron), id(density)}
+  s.activate()
+  assert {id(data)
+          for data in s.datasets} == {id(electron),
+                                      id(ion),
+                                      id(density)}
+
+
 def test_a_dash_leading_file_name_is_loaded_by_option(tmp_path, monkeypatch,
                                                       capsys):
   monkeypatch.chdir(tmp_path)
