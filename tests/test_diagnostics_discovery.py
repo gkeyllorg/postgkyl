@@ -119,7 +119,7 @@ class TestAvailFiles:
   def test_empty_directory(self, tmp_path):
     assert discovery.avail_files(str(tmp_path)) == {}
     assert repr(discovery.avail_files(
-        str(tmp_path))) == "(no .gkyl diagnostics found)"
+        str(tmp_path))) == "(no .gkyl or .json diagnostics found)"
 
   def test_restart_only_stem_reports_zero_frames(self, tmp_path):
     _touch(tmp_path, "elc_M0_0_restart.gkyl")
@@ -153,3 +153,58 @@ class TestAvailFiles:
            "sim2-elc_M0_0.gkyl")
     out = discovery.avail_files(str(tmp_path), sim_name="sim1", substr="elc")
     assert list(out) == ["sim1-elc_M0"]
+
+
+class TestAvailJsonFiles:
+
+  def test_json_files_keep_extension_and_numeric_suffixes(self, tmp_path):
+    _touch(tmp_path, "sim-geometry_xpoints.json", "sim-diagnostic_000.json",
+           "sim-diagnostic_1.json", "sim-diagnostic_restart.json")
+    out = discovery.avail_files(str(tmp_path))
+    assert list(out) == [
+        "sim-diagnostic_000.json", "sim-diagnostic_1.json",
+        "sim-diagnostic_restart.json", "sim-geometry_xpoints.json"
+    ]
+    assert all(summary == discovery.DiagnosticFrames(frames=(), frameless=True)
+               for summary in out.values())
+    assert "sim-diagnostic_000.json  " in repr(out)
+    assert "1 file" in repr(out)
+
+  def test_mixed_formats_with_same_stem_remain_distinct(self, tmp_path):
+    _touch(tmp_path, "sim-field_0.gkyl", "sim-field_1.gkyl", "sim-field.json")
+    out = discovery.avail_files(str(tmp_path))
+    assert out == {
+        "sim-field": discovery.DiagnosticFrames(frames=(0, 1)),
+        "sim-field.json": discovery.DiagnosticFrames(frames=(), frameless=True)
+    }
+
+  def test_filters_apply_to_json_and_gkyl(self, tmp_path):
+    _touch(tmp_path, "sim-geometry_xpoints.json",
+           "sim-b0_geometry_metrics_rank0.json", "sim-geometry_nodes.gkyl",
+           "sim2-geometry_xpoints.json", "sim-stats.json")
+    out = discovery.avail_files(str(tmp_path),
+                                sim_name="sim",
+                                substr="geometry")
+    assert list(out) == [
+        "sim-b0_geometry_metrics_rank0.json", "sim-geometry_nodes",
+        "sim-geometry_xpoints.json"
+    ]
+
+  def test_directories_and_unrelated_extensions_are_ignored(self, tmp_path):
+    (tmp_path / "sim-folder.json").mkdir()
+    (tmp_path / "sim-folder.gkyl").mkdir()
+    _touch(tmp_path, "sim-log.txt", "sim-equilibrium.geqdsk")
+    assert discovery.avail_files(str(tmp_path)) == {}
+
+  def test_cli_lists_json_without_parsing_payload(self, tmp_path):
+    from click.testing import CliRunner
+    from postgkyl.cli.app import cli
+
+    (tmp_path / "sim-geometry_metrics_rank0.json").write_text("not valid JSON")
+    result = CliRunner().invoke(cli, [
+        "avail_files", "--path",
+        str(tmp_path), "--sim_name", "sim", "--substr", "metrics"
+    ])
+    assert result.exit_code == 0, result.output
+    assert "sim-geometry_metrics_rank0.json" in result.output
+    assert "1 file" in result.output

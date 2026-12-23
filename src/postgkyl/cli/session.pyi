@@ -473,24 +473,27 @@ class PostgkylSession:
                             path: str = '.',
                             sim_name: str | None = None,
                             substr: str | None = None) -> PostgkylSession:
-    r"""Summarize every distinct Gkeyll diagnostic's available frames in ``path``.
+    r"""List Gkeyll .gkyl frame families and individual .json files in ``path``.
 
         Combines output discovery with :func:`available_frames` (which frames each
         stem has) into one glance report: for every stem, the sorted frame numbers
         found and how many files that represents. A stem with no numbered frames
         at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
-        reported as one frame-less file rather than zero frames.
+        reported as one frame-less file rather than zero frames. JSON files are
+        listed individually with their extension, preserving numeric suffixes
+        without treating them as frame numbers. File contents are not read.
 
         Args:
           path: Directory to scan.
           sim_name: If given, only include diagnostics whose parsed simulation
             name equals this.
-          substr: If given, only include diagnostics whose stem contains this
-            substring.
+          substr: If given, only include .gkyl stems or JSON filenames containing
+            this substring.
 
         Returns:
-          A dict mapping each matching stem to its :class:`DiagnosticFrames`
-          summary, in alphabetical order.
+          A dict mapping each .gkyl stem or JSON filename to its
+          :class:`DiagnosticFrames` summary, in alphabetical order. Including the
+          JSON extension distinguishes it from a .gkyl family with the same stem.
         """
 
   def discovery_available_frames(
