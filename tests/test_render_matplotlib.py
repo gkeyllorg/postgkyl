@@ -78,7 +78,8 @@ class TestSingleSample:
                      0,
                      "",
                      no_metadata=True)
-    data = pg.load(str(path))
+    # These are evaluated cell-center samples, not packed DG nodal values.
+    data = pg.load(str(path), ctx={"interpolated": True})
     fig = backend.plot(data, no_show=True, transpose=transpose)
     for comp, ax in enumerate(fig.axes):
       x, y = (-3.0, values.flat[comp])
