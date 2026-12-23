@@ -24,6 +24,19 @@ binormal domain covers are exact. When that domain is not a whole fraction of
 the torus, the rest of the plane repeats it, and the copies meet with a jump
 along field lines.
 
+Between Gkeyll's geometry points, R, Z and the toroidal angle follow cubic
+pieces matching their derivatives along every direction in ``geo_int_dxdz``.
+``no_spline=True`` (CLI ``--no_spline``) uses straight lines; runs without
+``geo_int_dxdz`` fall back to them with a notice. ``geo_corn_nodes``, when
+present, closes both parallel ends. Face nodes (``geo_surf<d>_nodes``), when
+present, give exact points on every cell edge: R and Z then follow cubic
+splines through all interior, face and corner points, without derivatives, so
+neighbouring blocks meet. Older runs without them map as before. The
+derivatives also count the toroidal turns between points, which can exceed
+half a turn on coarse grids; without them, each step is assumed shorter.
+``gk_nodes`` draws the cell edges of the grid the same way (``--no_spline``
+for straight lines).
+
 ``data.map_to_torus_phitheta(x_idx=...)`` (CLI verb ``map_to_torus_phitheta``) samples one
 flux surface the same way over a full toroidal turn, on its (phi, theta) plane.
 For scripts using the former flux-surface API, replace

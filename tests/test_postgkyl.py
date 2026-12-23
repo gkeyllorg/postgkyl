@@ -26,9 +26,11 @@ import postgkyl as pg  # noqa: E402
 
 DATA = os.path.join(ROOT, "tests", "test_data")
 F1 = os.path.join(
-    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
+    DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
+    "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
 F2D = os.path.join(DATA, "generated", "2d_ms_p1.gkyl")
-F_GKHYBRID = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
+F_GKHYBRID = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                          "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
 
 
 def test_file_loading_does_not_initialize_optional_render_backends():

@@ -17,7 +17,8 @@ from _example_paths import TEST_DATA, prepare_output_dir
 
 OUTPUT_DIR = prepare_output_dir()
 
-data = pg.load(TEST_DATA / "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
+data = pg.load(TEST_DATA / "rt_gk_tcv_nt_iwl_3x2v_p1" /
+               "rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl")
 
 # Geometry is inferred from the dataset's simulation prefix.
 mapped = pg.map_to_torus_rz(data, z_axis=0.0, phi_tor=0.0, nz_interp=2)

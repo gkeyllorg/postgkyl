@@ -119,6 +119,8 @@ filterwarnings = [
     # runs sqrt on raw modal coefficients, some of which are negative.
     "ignore:invalid value encountered in sqrt:RuntimeWarning",
     "ignore::scipy.optimize.OptimizeWarning",
+    # Expected fallback without geometry tangents; tested with pytest.warns.
+    "ignore:Geometry tangents unavailable:UserWarning",
     # vtkmodules' own numpy_support helper, not our code; fires on every
     # pyvista array upload under NumPy >= 2.5.
     "ignore:Setting the shape on a NumPy array has been deprecated:DeprecationWarning",
