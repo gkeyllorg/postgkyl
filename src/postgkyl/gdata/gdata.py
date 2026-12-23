@@ -64,7 +64,7 @@ class GData(GDataState):
           "GData.load() accepts one literal filename; use pg.load(pattern) "
           "to load a glob as a GDataGroup.")
 
-    if ctx is None and self._grid is None and self._values is None:
+    if ctx is None and self._grid is None and self._values is None and self.topology is None:
       load_ctx = self.ctx
     else:
       load_ctx = ctx

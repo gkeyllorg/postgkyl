@@ -13,7 +13,7 @@ The four public packages mirror Gkeyll's model families: ``gk``, ``vm``,
 four folders.
 """
 
-from . import compare, discovery, gk, mom, pkpm, vm
+from . import compare, discovery, gk, mom, pkpm, vm, multib
 
 from typing import Annotated, Literal
 
@@ -157,6 +157,7 @@ for _name in (
         _function)
 
 __all__ = [
+    "multib",
     "gk",
     "vm",
     "mom",

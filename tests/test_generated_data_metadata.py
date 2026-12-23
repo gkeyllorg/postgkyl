@@ -19,7 +19,7 @@ def generated(tmp_path_factory):
 def reader(request, monkeypatch):
   if request.param is io.GkylCReader and not gpython.available():
     pytest.skip("compiled Gkeyll unavailable")
-  # Native field reading falls back to Python for dynvectors, as in production.
+  # Native field reading falls back to Python for non-field files.
   monkeypatch.setattr(io, "_READERS", {
       "test": request.param,
       "fallback": io.GkylReader

@@ -55,5 +55,8 @@
   },
   "14_map_to_torus.py": {
     "14_map_to_torus.png": "pgkyl tests/test_data/rt_gk_tcv_nt_iwl_3x2v_p1-elc_M0_5.gkyl map_to_torus_3d --x_idx 4 -4 --phi_tor 0 4.71238898038469 --nphi 160 pyvista --surface --no_normalize --is_log --cmin 5e16 --no_show --no_spin --hide_axes --theme document --camera_elevation 15 --camera_azimuth 0 --title 'Electron density on a toroidal wedge' --clabel '$n_e$ [m$^{-3}$]' --saveas '{output}/14_map_to_torus.png'"
+  },
+  "21_multib_topo.py": {
+    "21_multib_topo.png": "pgkyl multib_topo --path tests/test_data/generated --sim_name topology_asdex --plot --no_show --saveas '{output}/21_multib_topo.png'"
   }
 }
