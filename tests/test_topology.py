@@ -457,3 +457,193 @@ def test_1d_blocks_and_interfaces_run_horizontally(tmp_path):
       last,
       [right.get_x(), right.get_y() + right.get_height() / 2])
   plt.close(fig)
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({
+        "ndim": 0
+    }, "ndim must be an integer"),
+    ({
+        "ndim": 4
+    }, "ndim must be an integer"),
+    ({
+        "ndim": True
+    }, "ndim must be an integer"),
+    ({
+        "ndim": 1.0
+    }, "ndim must be an integer"),
+    ({
+        "num_blocks": 0
+    }, "num_blocks must be a positive integer"),
+    ({
+        "num_blocks": True
+    }, "num_blocks must be a positive integer"),
+    ({
+        "num_blocks": 1.0
+    }, "num_blocks must be a positive integer"),
+    ({
+        "connections": []
+    }, "do not match num_blocks"),
+    ({
+        "connections": ()
+    }, "do not match num_blocks"),
+    ({
+        "connections": ([], )
+    }, "do not match ndim"),
+    ({
+        "connections": ((), )
+    }, "do not match ndim"),
+    ({
+        "connections": (([], ), )
+    }, "lower and upper faces"),
+    ({
+        "connections": ((((0, 0, 5), ), ), )
+    }, "lower and upper faces"),
+    ({
+        "connections": ((([0, 0, 5], (0, 0, 5)), ), )
+    }, "three integer target values"),
+    ({
+        "connections": ((((0, 5), (0, 0, 5)), ), )
+    }, "three integer target values"),
+    ({
+        "connections": ((((0, 0, True), (0, 0, 5)), ), )
+    }, "three integer target values"),
+])
+def test_topology_constructor_rejects_unchecked_shapes(changes, message):
+  # One isolated 1-D block has two physical boundary faces.
+  kwargs = dict(ndim=1,
+                num_blocks=1,
+                connections=((((0, 0, 5), (0, 0, 5)), ), ))
+  kwargs.update(changes)
+  with pytest.raises(ValueError, match=message):
+    BlockTopology(**kwargs)
+
+
+@pytest.mark.parametrize("value", [None, [], 1])
+def test_topology_metadata_requires_map(value):
+  with pytest.raises(ValueError, match="metadata must be a map"):
+    topology_from_metadata(value)
+
+
+def test_topology_reader_load_has_no_field_payload():
+  from postgkyl.io.topology import GkylTopologyReader
+
+  reader = GkylTopologyReader(str(ASDEX))
+  reader.preload()
+  assert reader.ctx["_topology"].num_blocks == 6
+  assert reader.load() == (None, None)
+
+
+@pytest.mark.parametrize("header", [
+    b"gkyl0",
+    b"wrong" + struct.pack("=QQ", 1, 4),
+    b"gkyl0" + struct.pack("=QQ", 1, 1),
+])
+def test_topology_reader_declines_incompatible_header(tmp_path, header):
+  from postgkyl.io.topology import GkylTopologyReader
+
+  source = tmp_path / "not_topology.gkyl"
+  source.write_bytes(header)
+  assert not GkylTopologyReader(source).is_compatible()
+
+
+def test_topology_reader_preload_rejects_invalid_magic(tmp_path):
+  from postgkyl.io.topology import GkylTopologyReader
+
+  source = tmp_path / "bad_magic.gkyl"
+  source.write_bytes(b"wrong" + struct.pack("=QQQ", 1, 4, 0))
+  with pytest.raises(ValueError, match="truncated Gkeyll topology header"):
+    GkylTopologyReader(source).preload()
+
+
+@pytest.mark.parametrize("payload", [b"\xc1", b"\x81\x91\x01\x00"])
+def test_topology_reader_rejects_invalid_messagepack(tmp_path, payload):
+  from postgkyl.io.topology import GkylTopologyReader
+
+  # 0xc1 is reserved; the second payload is a map with an unhashable list key.
+  source = tmp_path / "bad_metadata.gkyl"
+  source.write_bytes(b"gkyl0" + struct.pack("=QQQ", 1, 4, len(payload)) +
+                     payload)
+  reader = GkylTopologyReader(source, ctx={"retained": "before failure"})
+  with pytest.raises(ValueError, match="invalid topology MessagePack"):
+    reader.preload()
+  assert reader.ctx == {"retained": "before failure"}
+
+
+def test_topology_reader_rejects_short_payload_read(tmp_path, monkeypatch):
+  from io import BytesIO
+  from postgkyl.io import topology as topology_io
+
+  source = write_topology(tmp_path / "short_read.gkyl", metadata(chain()))
+  contents = source.read_bytes()
+
+  class ShortPayloadRead(BytesIO):
+    """Simulate a file shortened between the size check and payload read."""
+
+    def read(self, size=-1):
+      if self.tell() == 29:
+        size -= 1
+      return super().read(size)
+
+  monkeypatch.setattr(topology_io,
+                      "open",
+                      lambda *args, **kwargs: ShortPayloadRead(contents),
+                      raising=False)
+  reader = topology_io.GkylTopologyReader(source, ctx={"retained": True})
+  with pytest.raises(ValueError,
+                     match="metadata length does not match file size"):
+    reader.preload()
+  assert reader.ctx == {"retained": True}
+
+
+def test_routing_rejects_endpoint_inside_closed_obstacle_ring():
+  from postgkyl.numerics.topology import route_interfaces
+
+  # Four walls enclose (1,5)x(1,5). The start stub lies outside the right
+  # wall; the target stub lies inside. No route can connect them without
+  # entering a wall. Exhausting the exterior lattice must raise clearly.
+  rectangles = ((0., 0., 6., 1.), (0., 5., 6., 6.), (0., 1., 1., 5.), (5., 1.,
+                                                                       6., 5.))
+  ports = ((((6., 3.), (1., 0.)), ((1., 3.), (1., 0.))), )
+  with pytest.raises(ValueError, match="could not route topology interface"):
+    route_interfaces(rectangles, ports)
+
+
+def test_routing_collapses_zero_length_approach_stubs():
+  from postgkyl.numerics.topology import route_interfaces
+
+  # With no approach offset and no obstacles, the path is the straight
+  # segment. The endpoints must not be repeated in the simplified route.
+  ports = ((((0., 0.), (0., 0.)), ((2., 0.), (0., 0.))), )
+  assert route_interfaces((), ports) == (((0., 0.), (2., 0.)), )
+
+
+def test_routing_with_no_interfaces_returns_no_routes():
+  from postgkyl.numerics.topology import route_interfaces
+
+  assert route_interfaces(((-1., -.6, 1., .6), ), ()) == ()
+
+
+def test_plot_topology_rejects_non_topology_before_creating_figure():
+  from postgkyl.render.multib_topo import plot_topology
+
+  before = plt.get_fignums()
+  with pytest.raises(ValueError, match="requires a type-4 block topology file"):
+    plot_topology(pg.GData())
+  assert plt.get_fignums() == before
+
+
+def test_plot_topology_shows_populated_figure_by_default(tmp_path, monkeypatch):
+  from postgkyl.render.multib_topo import plot_topology
+
+  source = write_topology(tmp_path / "isolated.gkyl",
+                          metadata(physical(count=1)))
+  shown = []
+  monkeypatch.setattr(plt, "show", lambda: shown.append(plt.gcf()))
+  figure = plot_topology(pg.load(source), title="Isolated block")
+  try:
+    assert shown == [figure]
+    assert figure.axes[0].get_title() == "Isolated block"
+    assert len(figure.axes[0].patches) == 1
+  finally:
+    plt.close(figure)
