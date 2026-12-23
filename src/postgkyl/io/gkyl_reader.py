@@ -5,6 +5,7 @@ import numpy as np
 import os.path
 
 from . import mapping
+from .topology import GkylTopologyReader
 from .metadata import resolve_gkyl_metadata, unpack_gkyl_metadata
 
 # Format description for raw Gkeyll output file from
@@ -522,6 +523,18 @@ class GkylReader(object):
   # ---- Exposed functions -----
   def preload(self) -> None:
     """Loads metadata."""
+    topology_reader = GkylTopologyReader(self.file_name,
+                                         ctx=self.ctx,
+                                         basis_type=self._basis_type_override,
+                                         poly_order=self._poly_order_override,
+                                         value_form=self._value_form_override)
+    if topology_reader.is_compatible():
+      if self.partial_load:
+        raise ValueError("topology files have no field axes or components")
+      topology_reader.preload()
+      self.file_type = 4
+      self.version = 1
+      return
     self._read_header()
     if self.file_type == 1 or self.file_type == 3 or self.version == 0:
       self._read_t1t3_v1_domain()
@@ -540,6 +553,8 @@ class GkylReader(object):
     Notes:
       Needs to be called after the preload.
     """
+    if self.file_type == 4:
+      return None, None
     time = None
     if self.file_type == 1 or self.version == 0:
       data = self._read_t1_v1_data()

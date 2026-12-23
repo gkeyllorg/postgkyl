@@ -94,6 +94,7 @@ from postgkyl.gdatastate import group_blocks
 from postgkyl.cli_spec import hidden
 from postgkyl.io import save
 from postgkyl.diagnostics import gk
+from postgkyl.diagnostics.multib import topo as multib_topo
 from postgkyl._version import version_report
 
 __version__ = "2.0.0"
@@ -102,10 +103,10 @@ hidden("collection helper is a Python API, not a pipeline command")(
     group_blocks)
 
 __all__ = [
-    "GData", "load", "GDataGroup", "plot", "group_blocks", "info", "print",
-    "integrate", "interpolate", "local_poly", "select", "average",
-    "fluctuation", "eval_at_coord_proj", "fft", "magsq", "units", "mask",
-    "grid", "val2coord", "extract_input", "fit", "growth", "frequency",
+    "multib_topo", "GData", "load", "GDataGroup", "plot", "group_blocks",
+    "info", "print", "integrate", "interpolate", "local_poly", "select",
+    "average", "fluctuation", "eval_at_coord_proj", "fft", "magsq", "units",
+    "mask", "grid", "val2coord", "extract_input", "fit", "growth", "frequency",
     "differentiate", "map", "map_interp", "represent", "apply", "Geometry",
     "RzProjection", "TorusProjection", "PhiThetaProjection", "map_to_torus_rz",
     "resolve_rz_projection", "map_to_torus_3d", "resolve_torus_projection",

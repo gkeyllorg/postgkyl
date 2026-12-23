@@ -44,8 +44,11 @@ def default_value_label(data: "GDataState", label: str | None) -> str:
 
 
 def remaining_axes(cells) -> tuple[int, ...]:
-  """Coordinate indices that remain after collapsing singleton axes."""
-  return tuple(d for d, size in enumerate(cells) if size > 1)
+  """Collapse singleton axes, retaining coordinate 0 for a single sample."""
+  axes = tuple(d for d, size in enumerate(cells) if size > 1)
+  if not axes and len(cells) and all(size == 1 for size in cells):
+    return (0, )
+  return axes
 
 
 def default_axis_labels(axes: tuple[int, ...],
@@ -70,7 +73,7 @@ def format_axis_label(label: str, shift: float, scale: float) -> str:
 def squeeze_collapsed_axes(
     grid: list[np.ndarray],
     values: np.ndarray) -> tuple[list[np.ndarray], np.ndarray, tuple[int, ...]]:
-  """Drop grid axes with exactly one cell (e.g. a ``select()``-ed coordinate).
+  """Drop singleton grid axes, keeping the first for a single-sample plot.
 
   Curvilinear (multi-dimensional, ``.map()``-produced) coordinate arrays
   cannot simply be indexed on the dropped axis -- every coordinate array
@@ -83,8 +86,9 @@ def squeeze_collapsed_axes(
     values: Cell values, shape ``(*cells, num_comps)``.
 
   Returns:
-    ``(grid, values, axes)`` with every size-1 axis removed and ``axes``
-    identifying the surviving coordinate indices in the input dataset.
+    ``(grid, values, axes)`` with singleton axes removed (except coordinate
+    0 when every axis has one sample), and ``axes`` identifying the surviving
+    coordinate indices in the input dataset.
   """
   num_dims = len(grid)
   cells = values.shape[:num_dims]

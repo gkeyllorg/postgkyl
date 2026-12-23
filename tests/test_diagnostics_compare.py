@@ -106,6 +106,16 @@ def _pdf_page_count(path) -> int:
   return len(re.findall(rb"/Type\s*/Page(?!s)", data))
 
 
+def test_single_sample_comparison_writes_pdf(tmp_path):
+  path0 = _sim(tmp_path, "baseline", n=1)
+  path1 = _sim(tmp_path, "candidate", n=1, energy_scale=2.0)
+  out = tmp_path / "out"
+  report = _only(compare.sims(path0, path1, out_dir=str(out), diff=True))
+  assert set(report.plotted) == {"field_energy", "elc_integrated_moms"}
+  assert not report.skipped
+  assert _pdf_page_count(out / "postgkyl_compare_sims.pdf") == 3
+
+
 class TestDefaultLabels:
 
   def test_shares_no_suffix_uses_basenames(self, tmp_path):

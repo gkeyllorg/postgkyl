@@ -12,6 +12,7 @@ from copy import deepcopy
 
 from . import geometry, mapping
 from .naming import OutputName, parse_output_name
+from .topology import BlockTopology
 from .gkyl_c_reader import GkylCReader
 from .gkyl_reader import GkylReader
 from .gkyl_h5_reader import GkylH5Reader
@@ -25,7 +26,8 @@ from .surface import surface_direction, unpack_surface
 #   1. "gkyl_c"  -- native .gkyl via libg0core; the magic-byte + file-type
 #                  check is exact and returns modal data as a GkylArray.
 #   2. "gkyl"    -- pure-Python .gkyl fallback (no libg0core, partial loads,
-#                  dynvectors); same exact magic-byte check as gkyl_c.
+#                  dynvectors, type-4 topology); same exact magic-byte check
+#                  as gkyl_c.
 #   3. "h5"      -- legacy Gkeyll HDF5 output (predates the native .gkyl
 #                  binary format); is_compatible() requires the Gkeyll-specific
 #                  "/StructGridField" or "/DataStruct/data" node, so a FLASH
@@ -71,13 +73,15 @@ def read(file_name: str, ctx: dict | None = None, **kwargs):
         raise ValueError("surface fields require a full read; use .select() "
                          "after loading")
       grid, values = reader.load()
+      if isinstance(ctx.get("_topology"), BlockTopology):
+        return grid, values
       return unpack_surface(grid, values, ctx)
   raise NameError(
       f"'{file_name}' cannot be read with any known reader: {list(_READERS)}")
 
 
 __all__ = [
-    "read", "save", "geometry", "mapping", "naming", "OutputName",
-    "parse_output_name", "GkylCReader", "GkylReader", "GkylH5Reader",
-    "FlashH5Reader"
+    "BlockTopology", "read", "save", "geometry", "mapping", "naming",
+    "OutputName", "parse_output_name", "GkylCReader", "GkylReader",
+    "GkylH5Reader", "FlashH5Reader"
 ]

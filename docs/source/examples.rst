@@ -26,6 +26,7 @@ resolve correctly.
    pyvista
    manual-arrays
    multiblock
+   multib-topology
    postgkyl-session
 
 For help adapting the commands and comparing their results:

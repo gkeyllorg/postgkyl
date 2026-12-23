@@ -761,7 +761,14 @@ def _resolve_refs(ctx, model: CommandModel, values: dict) -> dict:
 
 
 def _is_dataset(value) -> bool:
-  return all(hasattr(value, name) for name in ("ctx", "grid", "values"))
+  # Checking the protocol must not evaluate field-value properties: topology
+  # datasets intentionally have no numerical payload.
+  try:
+    for name in ("ctx", "grid", "values"):
+      inspect.getattr_static(value, name)
+  except AttributeError:
+    return False
+  return True
 
 
 def _datasets_from_result(result) -> list:

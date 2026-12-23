@@ -1233,10 +1233,31 @@ def _generate_drift_projection_fields(out_dir: Path, ndim=3) -> None:
             "M1=n*u, M2=n*(u^2+3T), M3=n*(u^3+5*u*T).")
 
 
+def _generate_topology(out_dir):
+  # Explicit six-block ASDEX connectivity, including the periodic core block.
+  connections = [
+      0, 0, 5, 1, 0, 1, 0, 1, 5, 4, 1, 1, 0, 0, 3, 1, 0, 5, 1, 1, 5, 2, 1, 1, 5,
+      0, 3, 2, 0, 5, 1, 1, 3, 3, 1, 1, 4, 0, 3, 3, 0, 5, 2, 1, 3, 3, 1, 5, 4, 0,
+      5, 3, 0, 1, 0, 1, 3, 4, 1, 5, 5, 0, 5, 2, 0, 1, 5, 1, 3, 5, 1, 1
+  ]
+  metadata = dict(
+      ndim=2,
+      num_blocks=6,
+      connections=connections,
+      description="Six-block topology with a periodic core block.",
+      analytic_function="Discrete connectivity; no numerical field.",
+      generation_method=
+      "Explicit reciprocal ASDEX face table in block/direction/side order.")
+  packed = msgpack.packb(metadata, use_bin_type=True)
+  (out_dir / "topology_asdex-block_topo.gkyl"
+   ).write_bytes(b"gkyl0" + struct.pack("=QQQ", 1, 4, len(packed)) + packed)
+
+
 def generate_all(out_dir: Path | str) -> None:
   """Write all synthetic test files to *out_dir*."""
   out_dir = Path(out_dir)
   out_dir.mkdir(parents=True, exist_ok=True)
+  _generate_topology(out_dir)
   _generate_drift_projection_fields(out_dir)
   _generate_drift_projection_fields(out_dir, ndim=2)
   _generate_analytic_fields(out_dir)

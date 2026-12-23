@@ -473,24 +473,27 @@ class PostgkylSession:
                             path: str = '.',
                             sim_name: str | None = None,
                             substr: str | None = None) -> PostgkylSession:
-    r"""Summarize every distinct Gkeyll diagnostic's available frames in ``path``.
+    r"""List Gkeyll .gkyl frame families and individual .json files in ``path``.
 
         Combines output discovery with :func:`available_frames` (which frames each
         stem has) into one glance report: for every stem, the sorted frame numbers
         found and how many files that represents. A stem with no numbered frames
         at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
-        reported as one frame-less file rather than zero frames.
+        reported as one frame-less file rather than zero frames. JSON files are
+        listed individually with their extension, preserving numeric suffixes
+        without treating them as frame numbers. File contents are not read.
 
         Args:
           path: Directory to scan.
           sim_name: If given, only include diagnostics whose parsed simulation
             name equals this.
-          substr: If given, only include diagnostics whose stem contains this
-            substring.
+          substr: If given, only include .gkyl stems or JSON filenames containing
+            this substring.
 
         Returns:
-          A dict mapping each matching stem to its :class:`DiagnosticFrames`
-          summary, in alphabetical order.
+          A dict mapping each .gkyl stem or JSON filename to its
+          :class:`DiagnosticFrames` summary, in alphabetical order. Including the
+          JSON extension distinguishes it from a .gkyl family with the same stem.
         """
 
   def discovery_available_frames(
@@ -3261,6 +3264,39 @@ class PostgkylSession:
 
         Raises:
           ValueError: if ``data`` contains unevaluated modal coefficients.
+        """
+
+  def multib_topo(self,
+                  *,
+                  path: str = '.',
+                  sim_name: str | None = None,
+                  print: bool = False,
+                  plot: bool = False,
+                  dirs: tuple[int, int] | None = None,
+                  no_show: bool = False,
+                  saveas: str | None = None,
+                  save_as: str | None = None,
+                  title: str | None = None) -> PostgkylSession:
+    r"""Print connectivity or draw an automatic block-topology schematic.
+
+        With neither output flag, print the face table. Both flags may be combined.
+        Rectangles show connectivity, not physical sizes or positions. Plots of
+        topologies with more than two directions require an explicit direction pair.
+
+        Args:
+          path: Simulation directory, or the topology file itself.
+          sim_name: Simulation prefix; required when path is a directory.
+          print: Print dimensions, block count, and the face-by-face connectivity table.
+          plot: Draw each block and its selected interfaces in a schematic.
+          dirs: Two distinct direction indices, horizontal then vertical; required
+            for plots above 2D. CLI syntax: --dirs 0 2. Omitted directions are hidden.
+          no_show: Return a plot without opening its window; requires plot.
+          saveas: Save the plot to this filename; requires plot.
+          save_as: Equivalent spelling of saveas; requires plot.
+          title: Optional plot title.
+
+        Returns:
+          A Matplotlib Figure when plotting, otherwise None.
         """
 
   def pkpm_laguerre_compose(self,

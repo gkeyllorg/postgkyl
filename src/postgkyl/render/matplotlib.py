@@ -1024,7 +1024,9 @@ def plot(
             line_kwargs = dict(color=line_color,
                                label=comp_label,
                                markersize=markersize)
-            if scatter:
+            if x.size == 1:
+              line_kwargs.update(marker="o", linestyle="None")
+            elif scatter:
               line_kwargs.update(marker=".", linestyle="None")
             if line_style is not None:
               line_kwargs["linestyle"] = line_style

@@ -160,3 +160,56 @@ def test_native_point_values_require_explicit_conversion(representation):
   data = data.represent(to=representation)
   with pytest.raises(ValueError, match=r"represent\(to='modal'\)"):
     operations.differentiate(data)
+
+
+@pytest.mark.parametrize("representation", ["nodal", "quad"])
+def test_modal_helper_rejects_nonmodal_representation(representation):
+  from postgkyl.operations.differentiate import _differentiate_modal
+
+  # Exercise the helper's own guard: the public verb checks layout earlier.
+  data = _make([np.array([0., 1., 2.])],
+               np.zeros((2, 2)),
+               value_form=representation)
+  with pytest.raises(ValueError, match="modal coefficients for native data"):
+    _differentiate_modal(data, direction=0)
+
+
+@pytest.mark.parametrize("missing", ["basis_type", "poly_order"])
+def test_modal_helper_requires_complete_basis_metadata(missing):
+  from postgkyl.operations.differentiate import _differentiate_modal
+
+  ctx = dict(value_form="modal", basis_type="serendipity", poly_order=1)
+  del ctx[missing]
+  data = _make([np.array([0., 1., 2.])], np.zeros((2, 2)), **ctx)
+  with pytest.raises(ValueError, match="basis_type/poly_order metadata"):
+    _differentiate_modal(data, direction=0)
+
+
+@needs_gkeyll
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_modal_helper_rejects_out_of_range_direction(direction):
+  from postgkyl.operations.differentiate import _differentiate_modal
+
+  data = pg.load(os.path.join(DATA, "generated", "gk_moments_p1.gkyl"))
+  before = data.values.copy()
+  with pytest.raises(ValueError, match="direction .* out of range"):
+    _differentiate_modal(data, direction=direction)
+  np.testing.assert_array_equal(data.values, before)
+
+
+@needs_gkeyll
+@pytest.mark.parametrize(
+    "edges",
+    [
+        np.array([[0., 1., 2.]]),  # not a separable coordinate vector
+        np.array([0., 1.]),  # one edge missing for the two native cells
+        np.array([2., 1., 0.]),  # nonpositive cell widths
+        np.array([0., 0., 1.]),  # zero first-cell width
+    ])
+def test_modal_derivative_rejects_invalid_cartesian_edges(edges):
+  data = pg.load(os.path.join(DATA, "generated", "gk_moments_p1.gkyl"))
+  before = data.values.copy()
+  data.grid = [edges]
+  with pytest.raises(ValueError, match="uniform Cartesian cell edges"):
+    operations.differentiate(data)
+  np.testing.assert_array_equal(data.values, before)

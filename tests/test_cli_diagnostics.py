@@ -36,7 +36,7 @@ def _invoke(name, datasets, **kwargs):
 
 def test_diagnostics_follow_gkeyll_model_families():
   assert diagnostics.__all__ == [
-      "gk", "vm", "mom", "pkpm", "discovery", "compare"
+      "multib", "gk", "vm", "mom", "pkpm", "discovery", "compare"
   ]
   assert diagnostics.mom.five_moment.__name__.endswith(".mom.five_moment")
   assert diagnostics.mom.enstrophy.__name__.endswith(".mom.enstrophy")
