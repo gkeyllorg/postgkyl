@@ -166,9 +166,20 @@ def _outboard_radius(
   return result, None
 
 
-def _psi_pol_to_rho_pol(samples, data, psi_file, options):
+def _normalized_psi(samples, data, psi_file):
   psi_axis, psi_sep = _flux_reference(data.file_name, psi_file)
-  normalized = (samples - psi_axis) / (psi_sep - psi_axis)
+  return (samples - psi_axis) / (psi_sep - psi_axis)
+
+
+def _psi_pol_to_psi_N(samples, data, psi_file, options):
+  normalized = _normalized_psi(samples, data, psi_file)
+  if not np.all(np.isfinite(normalized)):
+    raise ValueError("psi_N requires finite computational psi samples")
+  return normalized, r"$\psi_N$"
+
+
+def _psi_pol_to_rho_pol(samples, data, psi_file, options):
+  normalized = _normalized_psi(samples, data, psi_file)
   if not np.all(np.isfinite(normalized)) or np.any(normalized < 0):
     raise ValueError(
         "rho_pol is undefined for psi outside the axis-side domain")
@@ -201,6 +212,9 @@ def _alpha_to_rho_s(samples, data, psi_file, options):
 
 
 _MAPPINGS = {
+    (0, "psi_pol", "psi_N"):
+    (_psi_pol_to_psi_N,
+     "Poloidal flux normalized to axis and separatrix/LCFS."),
     (0, "psi_pol", "rho_pol"):
     (_psi_pol_to_rho_pol, "Poloidal flux to rho poloidal."),
     (0, "psi_pol", "R_omp"):
@@ -208,8 +222,8 @@ _MAPPINGS = {
     (0, "psi_pol", "R_omp_R_sep"):
     (_psi_pol_to_R_omp_R_sep,
      "Poloidal flux to R_omp minus separatrix/LCFS major radius."),
-    (1, "alpha", "rho_s"):
-    (_alpha_to_rho_s, "Binormal alpha to ion sound gyroradius units."),
+    (1, "alpha", "rho_s"): (_alpha_to_rho_s,
+                            "Binormal alpha to ion sound gyroradius units."),
 }
 _DEFAULT_SOURCES = {0: "psi_pol", 1: "alpha"}
 
@@ -276,8 +290,9 @@ def map_interp(
     raise ValueError("map_interp needs one source per axis")
   if any((d, s, c) not in _MAPPINGS
          for d, s, c in zip(directions, sources, coordinates)):
-    raise ValueError("map_interp supports axes=0 from psi_pol to rho_pol, "
-                     "R_omp, or R_omp_R_sep, and axes=1 from alpha to rho_s")
+    raise ValueError(
+        "map_interp supports axes=0 from psi_pol to psi_N, rho_pol, "
+        "R_omp, or R_omp_R_sep, and axes=1 from alpha to rho_s")
   if not data.ctx.get("interpolated") or data.backend != "numpy":
     raise ValueError(
         "map_interp requires interpolated NumPy data; call interp first")
