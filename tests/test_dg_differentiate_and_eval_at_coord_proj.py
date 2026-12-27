@@ -25,7 +25,8 @@ needs_gkeyll = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
 
 DATA = os.path.join(ROOT, "test_data")
-GKHYB = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
+GKHYB = os.path.join(DATA, "rt_gk_tcv_iwl_1x2v_p1",
+                     "rt_gk_tcv_iwl_1x2v_p1-elc_250.gkyl")
 
 
 # ============================================================ differentiate

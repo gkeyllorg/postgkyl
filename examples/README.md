@@ -91,7 +91,7 @@ For example, the Gaussian volume samples `exp(-(x² + 2y² + 0.5z²))` at cell
 centers and stores piecewise constants. The random DG fixtures have no
 prescribed analytic function; their metadata identifies the coefficient
 distribution and random seed instead. These descriptions cover synthetic
-fixtures, not the separate Gkeyll simulation outputs in `tests/test_data/`.
+fixtures, not the Gkeyll simulation outputs in `tests/test_data/<simulation>/`.
 
 ## Script/CLI figure equivalence
 

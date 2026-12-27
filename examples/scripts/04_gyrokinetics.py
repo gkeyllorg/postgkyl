@@ -17,7 +17,7 @@ name and the loader resolves which files it needs:
   full distribution function from the saved ``Jf``-times-Jacobian(s) files
   (what the CLI's ``gk_load_distf`` command wraps).
 
-This uses the ``rt_gk_tcv_iwl*`` fixtures staged in ``tests/test_data`` --
+This uses the ``rt_gk_tcv_iwl*`` fixtures staged in their own ``tests/test_data`` directories --
 two related simulations: ``rt_gk_tcv_iwl_adapt_source_1x2v_p1`` wrote ion
 Hamiltonian moments (``M0``/``M1`` are derivable from those), and
 ``rt_gk_tcv_iwl_1x2v_p1`` wrote the electron distribution function plus its
@@ -47,7 +47,11 @@ print("registered quantities:", pg.gk.available_quantities())
 # 1. A moment quantity ("M0", the density) resolved straight from the
 #    HamiltonianMoments file the registry knows how to read, retaining
 #    its modal representation. Plotting evaluates the field for display.
-m0, = pg.gk.load_quantity("M0", "ion", HMOM_NAME, "250", path=str(TEST_DATA))
+m0, = pg.gk.load_quantity("M0",
+                          "ion",
+                          HMOM_NAME,
+                          "250",
+                          path=str(TEST_DATA / HMOM_NAME))
 print("M0:", repr(m0), " label:", m0.get_label())
 
 fig = m0.plot(title="Ion density from Hamiltonian moments",
@@ -66,7 +70,7 @@ fig.savefig(OUTPUT_DIR / "04_gyrokinetics_M0.png")
 jacobtot_inv, = pg.gk.load_quantity("geo_int_jacobtot_inv",
                                     None,
                                     GK_NAME,
-                                    path=str(TEST_DATA))
+                                    path=str(TEST_DATA / GK_NAME))
 print("(J B)^-1:", repr(jacobtot_inv), " label:", jacobtot_inv.get_label())
 
 fig = jacobtot_inv.plot(title=jacobtot_inv.get_label(), no_show=True)
@@ -74,10 +78,10 @@ fig.savefig(OUTPUT_DIR / "04_gyrokinetics_jacobtot_inv.png")
 
 # 4. The full electron distribution function: 3D (x, vpar, mu), built from
 #    the saved Jf-times-Jacobian(s) file plus the geometry factor above.
-distf = pg.gk.load_distf(name=str(TEST_DATA / GK_NAME),
+distf = pg.gk.load_distf(name=str(TEST_DATA / GK_NAME / GK_NAME),
                          species="elc",
                          frame=250,
-                         jacobtot_inv_file=TEST_DATA /
+                         jacobtot_inv_file=TEST_DATA / GK_NAME /
                          f"{GK_NAME}-geo_int_jacobtot_inv.gkyl")
 print("distf:", repr(distf))
 

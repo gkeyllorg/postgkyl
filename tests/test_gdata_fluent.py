@@ -241,7 +241,7 @@ class TestSubclassPropagation:
   @needs_gkeyll
   def test_mul_div_interpolate_represent_apply_integrate(self):
     F1 = os.path.join(
-        DATA,
+        DATA, "rt_gk_tcv_iwl_adapt_source_1x2v_p1",
         "rt_gk_tcv_iwl_adapt_source_1x2v_p1-ion_HamiltonianMoments_250.gkyl")
     a, b = MyData(F1), MyData(F1)
     assert isinstance(a.mul(b), MyData)

@@ -1,8 +1,16 @@
-"""Convert a nodal (edge) grid to its cell-centered equivalent."""
+"""Locate samples within cells: centers of a nodal grid and Gauss points."""
 
 from __future__ import annotations
 
 import numpy as np
+
+
+def gauss_points(edges: np.ndarray, count: int = 2) -> np.ndarray:
+  """``count`` Gauss-Legendre points in each cell, in order."""
+  edges = np.asarray(edges, dtype=float)
+  reference, _ = np.polynomial.legendre.leggauss(count)
+  centers = 0.5 * (edges[:-1] + edges[1:])
+  return np.ravel(centers[:, None] + 0.5 * np.diff(edges)[:, None] * reference)
 
 
 def sample_coordinates(coord: np.ndarray, count: int) -> np.ndarray:

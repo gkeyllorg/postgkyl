@@ -9,9 +9,9 @@ from functools import partial
 import numpy as np
 
 from postgkyl.gdatastate.gdatastate import GDataState
-from postgkyl.numerics import nodal_to_cell_centered_grid
 from postgkyl.numerics.rz import wedge_surface
-from .geometry import Geometry, resolve_geometry
+from .geometry import Geometry, on_data_grid, resolve_geometry
+from ._flux_surfaces import follows_tangents, poloidal_rz, surfaces_close
 from ._mapping import (
     DEFAULT_NZ_INTERP,
     _radial_index,
@@ -21,8 +21,8 @@ from ._mapping import (
     mappings_by_geometry,
     mapping_for,
 )
-from .map_to_torus_rz import (RzProjection, resolve_rz_projection,
-                              _toroidal_samples, _validate_projection)
+from .map_to_torus_rz import (RzProjection, _rz_projection, _field_samples,
+                              _validate_projection)
 
 _DEFAULT_X_IDX = (2, -3)
 _DEFAULT_PHI_TOR = (0.5 * np.pi, 2.0 * np.pi)
@@ -35,12 +35,14 @@ class TorusProjection:
 
   The wedge spans interpolated radial ``rows`` and toroidal angles
   ``phi_tor``. Fields on its faces are sampled through the ``rz``
-  projection; ``points`` holds the Cartesian X, Y, Z of its closed boundary.
+  projection; ``points`` holds the Cartesian X, Y, Z of its boundary, which
+  closes along the field lines when they do (``closed``).
   """
 
   rz: RzProjection
   rows: np.ndarray
   phi_tor: np.ndarray
+  closed: bool
   points: tuple[np.ndarray, np.ndarray, np.ndarray]
 
   @property
@@ -59,20 +61,19 @@ def _radial_rows(x_idx: tuple[int, int], nx: int) -> np.ndarray:
   return np.arange(inner, outer + 1)
 
 
-def resolve_torus_projection(
-    first: "GDataState",
-    geo: Geometry,
-    *,
-    z_axis: float = 0.0,
-    x_idx: tuple[int, int] = _DEFAULT_X_IDX,
-    phi_tor: tuple[float, float] = _DEFAULT_PHI_TOR,
-    nphi: int = _DEFAULT_NPHI,
-    nz_interp: int = DEFAULT_NZ_INTERP) -> TorusProjection:
+def resolve_torus_projection(first: "GDataState",
+                             geo: Geometry,
+                             *,
+                             z_axis: float = 0.0,
+                             x_idx: tuple[int, int] = _DEFAULT_X_IDX,
+                             phi_tor: tuple[float, float] = _DEFAULT_PHI_TOR,
+                             nphi: int = _DEFAULT_NPHI,
+                             nz_interp: int = DEFAULT_NZ_INTERP,
+                             no_spline: bool = False) -> TorusProjection:
   """Build a toroidal-wedge boundary for ``first``'s grid and ``geo``.
 
   Only the computational grid and DG metadata are read from ``first``.
-  Surface points sit where ``map_to_torus_rz`` places its values: at the centers
-  of its R-Z cells, rotated to each toroidal angle.
+  Surface points sit at the field's samples, rotated to each toroidal angle.
   """
   _validate_modal_data(first, "map_to_torus_3d", (3, ))
   nphi = _validate_positive_int(nphi, "nphi")
@@ -83,11 +84,19 @@ def resolve_torus_projection(
     raise ValueError(
         "phi_tor must increase from its first to its last angle by at most "
         "2*pi.")
-  rz = resolve_rz_projection(first, geo, z_axis=z_axis, nz_interp=nz_interp)
+  spline = follows_tangents(geo, no_spline)
+  rz = _rz_projection(first,
+                      geo,
+                      z_axis=z_axis,
+                      nz_interp=nz_interp,
+                      spline=spline)
   rows = _radial_rows(x_idx, rz.computational_grid[0].size - 1)
   angles = np.linspace(first_phi, last_phi, nphi)
-  major_r, vert_z = nodal_to_cell_centered_grid([rz.r, rz.z],
-                                                np.array(rz.r.shape) - 1)
+  xn, _, zn = rz.computational_grid
+  x = 0.5 * (xn[:-1] + xn[1:])
+  geo = on_data_grid(geo, first.grid)
+  major_r, vert_z = poloidal_rz(geo, x, rz.zf, z_axis=z_axis, spline=spline)
+  closed = surfaces_close(geo, x[rows], zn[[0, -1]], spline=spline)
 
   def cartesian(rows, angles):
     r = major_r[rows]
@@ -95,10 +104,11 @@ def resolve_torus_projection(
                                         vert_z[rows]),
                     axis=-1)
 
-  points = wedge_surface(cartesian, rows, angles)
+  points = wedge_surface(cartesian, rows, angles, closed=closed)
   return TorusProjection(rz=rz,
                          rows=rows,
                          phi_tor=angles,
+                         closed=closed,
                          points=tuple(np.moveaxis(points, -1, 0)))
 
 
@@ -115,6 +125,7 @@ def map_to_torus_3d(
     phi_tor: tuple[float, float] = _DEFAULT_PHI_TOR,
     nphi: int = _DEFAULT_NPHI,
     nz_interp: int = DEFAULT_NZ_INTERP,
+    no_spline: bool = False,
     comp: int = 0,
     inplace: bool = False,
     tag: str | None = None,
@@ -122,9 +133,9 @@ def map_to_torus_3d(
   """Map a modal field component onto the boundary of a toroidal wedge.
 
   The wedge lies between two flux surfaces and two poloidal planes. Its
-  boundary is one closed surface in Cartesian X, Y, Z: the poloidal cap at the
+  boundary is one surface in Cartesian X, Y, Z: the poloidal cap at the
   first angle, the outer flux surface, the cap at the last angle, and the
-  inner flux surface. Every face samples the field as map_to_torus_rz does, so the
+  inner flux surface. It closes along the field lines only if they close. Every face samples the field as map_to_torus_rz does, so the
   caps are its slices and faces agree where they meet. Render it with
   pyvista's surface and no_normalize options.
 
@@ -143,6 +154,8 @@ def map_to_torus_3d(
     phi_tor: First and last toroidal angles in radians, at most 2*pi apart.
     nphi: Number of toroidal samples from the first to the last angle.
     nz_interp: Positive parallel-direction up-sampling factor.
+    no_spline: Join geometry points with straight lines instead of following
+      Gkeyll's tangents (geo_int_dxdz; without it, straight lines are used).
     comp: Zero-based physical field component to map.
     inplace: Mutate and return data instead of creating a dataset.
     tag: Optional result tag.
@@ -167,10 +180,12 @@ def map_to_torus_3d(
                                           x_idx=x_idx,
                                           phi_tor=phi_tor,
                                           nphi=nphi,
-                                          nz_interp=nz_interp)
+                                          nz_interp=nz_interp,
+                                          no_spline=no_spline)
   elif (mapc2p is not None or nodes_file is not None or z_axis != 0.0
         or tuple(x_idx) != _DEFAULT_X_IDX or tuple(phi_tor) != _DEFAULT_PHI_TOR
-        or nphi != _DEFAULT_NPHI or nz_interp != DEFAULT_NZ_INTERP):
+        or nphi != _DEFAULT_NPHI or nz_interp != DEFAULT_NZ_INTERP
+        or no_spline):
     raise ValueError(
         "projection cannot be combined with geometry or sampling options; "
         "set them in resolve_torus_projection instead.")
@@ -181,9 +196,12 @@ def map_to_torus_3d(
         "Incompatible torus projection: radial rows exceed the data grid.")
 
   def field(rows, angles):
-    return _toroidal_samples(data, comp, rz, rows, angles)
+    return _field_samples(data, comp, rz, rows, angles)
 
-  surface = wedge_surface(field, projection.rows, projection.phi_tor)
+  surface = wedge_surface(field,
+                          projection.rows,
+                          projection.phi_tor,
+                          closed=projection.closed)
   if any(axis.shape != surface.shape for axis in projection.points):
     raise ValueError(
         "Incompatible torus projection: surface points and samples differ.")
@@ -210,7 +228,8 @@ def torus_projections(
     x_idx: tuple[int, int] = _DEFAULT_X_IDX,
     phi_tor: tuple[float, float] = _DEFAULT_PHI_TOR,
     nphi: int = _DEFAULT_NPHI,
-    nz_interp: int = DEFAULT_NZ_INTERP) -> dict[str | None, TorusProjection]:
+    nz_interp: int = DEFAULT_NZ_INTERP,
+    no_spline: bool = False) -> dict[str | None, TorusProjection]:
   """Build one reusable torus projection per block across fields or frames."""
   return mappings_by_geometry(datasets,
                               partial(resolve_torus_projection,
@@ -218,7 +237,8 @@ def torus_projections(
                                       x_idx=x_idx,
                                       phi_tor=phi_tor,
                                       nphi=nphi,
-                                      nz_interp=nz_interp),
+                                      nz_interp=nz_interp,
+                                      no_spline=no_spline),
                               mapc2p=mapc2p,
                               nodes_file=nodes_file)
 
