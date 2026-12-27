@@ -15,9 +15,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
 
-from postgkyl.io.geometry import is_geo_mapc2p, node_file_patterns
+from postgkyl.io.geometry import is_geo_mapc2p
 
 from . import utils
+from ..discovery import resolve_output_prefix
 
 _XY_LABEL_FONT_SIZE = 17
 _TITLE_FONT_SIZE = 17
@@ -217,11 +218,10 @@ def nodes(
     raise ValueError("aspect must be a positive finite number.")
   if toroidal_sampling not in ("nearest", "all"):
     raise ValueError(f"Unknown toroidal_sampling: '{toroidal_sampling}'.")
-  patterns = node_file_patterns(name, path, multib != "-10")
-  default_pattern = next(
-      (pattern
-       for pattern in patterns if utils.get_block_indices("-1", pattern)),
-      patterns[0])
+  default_pattern = resolve_output_prefix(
+      os.path.join(path, name),
+      "*" if multib != "-10" else None,
+      suffix="geo_corn_nodes.gkyl") + "geo_corn_nodes.gkyl"
   resolved_nodes_file = (os.path.join(path, nodes_file)
                          if nodes_file else default_pattern)
   blocks = utils.get_block_indices(multib, resolved_nodes_file)

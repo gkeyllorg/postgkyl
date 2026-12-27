@@ -286,3 +286,50 @@ class TestMultiblockCli:
     out = tmp_path / "mb"
     _ok([MB_GLOB, "interp", "plot", "--no_show", "--saveas", str(out)])
     assert sorted(p.name for p in tmp_path.glob("*.png")) == ["mb.png"]
+
+
+@pytest.mark.parametrize("prefix,legacy", [("sim-b12_", False),
+                                           ("sim_b12-", True)])
+@pytest.mark.parametrize("tail,quantity,frame,restart", [
+    ("elc_M0_7", "elc_M0", 7, False),
+    ("elc_7_restart", "elc", 7, True),
+    ("geo_int_B3", "geo_int_B3", None, False),
+])
+def test_multiblock_identity_preserves_convention(prefix, legacy, tail,
+                                                  quantity, frame, restart):
+  parsed = parse_output_name(f"dir/{prefix}{tail}.gkyl")
+  assert (parsed.sim, parsed.block, parsed.quantity, parsed.frame,
+          parsed.restart, parsed.legacy_block) == ("sim", 12, quantity, frame,
+                                                   restart, legacy)
+  assert parsed.prefix == "dir/" + prefix[:-1]
+  assert parsed.quantity_prefix == "dir/" + prefix
+  assert parsed.stem == prefix + quantity
+  assert parsed.field_key == ("sim", quantity, frame)
+
+
+@pytest.mark.parametrize("filename,sim,block", [
+    ("scan-case-b2_elc_0.gkyl", "scan-case", 2),
+    ("scan_b8-b2_elc_0.gkyl", "scan_b8", 2),
+    ("scan-beta_elc_0.gkyl", "scan", None),
+    ("scan-b2x_elc_0.gkyl", "scan", None),
+])
+def test_current_block_tokens_are_unambiguous(filename, sim, block):
+  parsed = parse_output_name(filename)
+  assert (parsed.sim, parsed.block) == (sim, block)
+
+
+def test_current_files_group_and_plot_as_one_field(tmp_path):
+  from shutil import copyfile
+  from postgkyl.gdatastate.collection import group_blocks
+  files = []
+  for block in (0, 1, 2):
+    target = tmp_path / f"mb_sim-b{block}_elc_M0_0.gkyl"
+    copyfile(os.path.join(GEN, f"mb_sim_b{block}-elc_M0_0.gkyl"), target)
+    files.append(str(target))
+  loaded = [pg.load(path) for path in files]
+  assert [d.ctx["block"] for d in loaded] == [0, 1, 2]
+  assert all(d.ctx["quantity"] == "elc_M0" for d in loaded)
+  assert len(group_blocks(loaded)) == 1
+  result = _run(files + ["interpolate", "plot", "--no_show"])
+  assert result.exit_code == 0, result.output
+  assert len(plt.get_fignums()) == 1

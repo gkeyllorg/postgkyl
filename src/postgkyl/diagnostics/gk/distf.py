@@ -55,7 +55,7 @@ def resolve_frames(
     name: Simulation name prefix.
     species: Species name.
     suffix: Distribution-file suffix (see :func:`load_distf`).
-    block_idx: Use block-specific files with a ``_b<idx>`` prefix.
+    block_idx: Select a block, recognizing current and legacy filename conventions.
 
   Returns:
     A sorted list of concrete frame indices.
@@ -71,9 +71,9 @@ def resolve_frames(
   if ":" not in frame_spec:
     return [int(frame_spec)]
 
-  prefix = f"{name}_b{block_idx}" if block_idx is not None else name
+  prefix = discovery.resolve_output_prefix(name, block_idx)
   frame_infix = f"{suffix}_" if suffix else ""
-  stem = f"{prefix}-{species}_{frame_infix}"
+  stem = f"{prefix}{species}_{frame_infix}"
   available = sorted(discovery.available_frames(stem))
   if not available:
     raise ValueError(
@@ -136,7 +136,7 @@ def load_distf(
       field-aligned ones.
     use_mapc2p: Convert position-space computational coordinates to
       Cartesian/cylindrical.
-    block_idx: Use block-specific files with a ``_b<idx>`` prefix.
+    block_idx: Select a block, recognizing current and legacy filename conventions.
     num_interp: Interpolate onto a general mesh of the specified amount
       (default: ``poly_order + 1`` points per cell).
     jf_file: Explicit saved-distribution filename override.
@@ -205,21 +205,21 @@ def _load_distf_frame(
     jacobtot_inv_file: str | None = None,
 ) -> GData:
   """Load and transform one resolved distribution-function frame."""
-  prefix = f"{name}_b{block_idx}" if block_idx is not None else name
+  prefix = discovery.resolve_output_prefix(name, block_idx)
   frame_infix = f"{suffix}_" if suffix else ""
 
   if jf_file is None:
-    jf_file = f"{prefix}-{species}_{frame_infix}{frame}.gkyl"
+    jf_file = f"{prefix}{species}_{frame_infix}{frame}.gkyl"
   if mapc2p_vel_file is None:
-    mapc2p_vel_file = f"{prefix}-{species}_mapc2p_vel.gkyl"
+    mapc2p_vel_file = f"{prefix}{species}_mapc2p_vel.gkyl"
   if jacobvel_file is None:
-    jacobvel_file = f"{prefix}-{species}_jacobvel.gkyl"
+    jacobvel_file = f"{prefix}{species}_jacobvel.gkyl"
   if mc2nu_file is None:
-    mc2nu_file = f"{prefix}-geo_corn_mc2nu_pos_deflated.gkyl"
+    mc2nu_file = f"{prefix}geo_corn_mc2nu_pos_deflated.gkyl"
   if mapc2p_file is None:
-    mapc2p_file = f"{prefix}-geo_corn_mapc2p_deflated.gkyl"
+    mapc2p_file = f"{prefix}geo_corn_mapc2p_deflated.gkyl"
   if jacobtot_inv_file is None:
-    jacobtot_inv_file = f"{prefix}-geo_int_jacobtot_inv.gkyl"
+    jacobtot_inv_file = f"{prefix}geo_int_jacobtot_inv.gkyl"
 
   jf_data = load(jf_file)
   # jacobvel is stored piecewise-constant per cell (see module docstring): one

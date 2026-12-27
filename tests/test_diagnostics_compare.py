@@ -1476,3 +1476,39 @@ class TestTitlePages:
                                    batch=True,
                                    sim_names=sim_names)
       assert len(pages) == compare._title_page_count(True, num_sims)
+
+
+@pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
+def test_multiblock_comparison_identity_and_numeric_order(tmp_path, prefix):
+  time = np.arange(3.)
+  for block in (10, 2, 0):
+    generate_test_data.write_gkyl_dynvector(
+        str(tmp_path / (prefix.format(block=block) + "field_energy.gkyl")),
+        time, np.ones((3, 1)))
+  _write_dynvec(str(tmp_path), "other_b1", "field_energy", time, np.ones(
+      (3, 1)))
+  stem = prefix.format(block=0) + "field_energy"
+  assert compare._block_paths(str(tmp_path), stem) == [
+      str(tmp_path / (prefix.format(block=block) + "field_energy.gkyl"))
+      for block in (0, 2, 10)
+  ]
+
+
+def test_compare_legacy_baseline_to_current_candidate(tmp_path):
+  time = np.arange(3.)
+  paths = [tmp_path / "baseline", tmp_path / "candidate"]
+  for directory, prefix, scale in zip(paths, ["sim_b{block}-", "sim-b{block}_"],
+                                      [1., 1.2]):
+    directory.mkdir()
+    for block in (0, 2, 10):
+      generate_test_data.write_gkyl_dynvector(
+          str(directory / (prefix.format(block=block) + "field_energy.gkyl")),
+          time, np.full((3, 1), scale * (block + 1)))
+  report = _only(
+      compare.sims(str(paths[0]),
+                   str(paths[1]),
+                   num_plots=1,
+                   out_dir=str(tmp_path / "out"),
+                   diff=True))
+  assert report.plotted == ("field_energy", )
+  assert _pdf_page_count(str(tmp_path / "out/postgkyl_compare_sims.pdf")) == 4

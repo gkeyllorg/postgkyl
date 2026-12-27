@@ -189,10 +189,16 @@ def _block_paths(path: str, stem: str) -> list[str]:
   name = io.parse_output_name(f"{stem}.gkyl")
   if name.block is None:
     return [os.path.join(path, f"{stem}.gkyl")]
-  blocks = sorted(
-      b for b in discovery.find_output_stems("gkyl", path)["gkyl"]
-      if io.parse_output_name(f"{b}.gkyl").quantity == name.quantity)
-  return [os.path.join(path, f"{b}.gkyl") for b in blocks]
+  blocks = []
+  for candidate in discovery.find_output_stems("gkyl", path)["gkyl"]:
+    parsed = io.parse_output_name(f"{candidate}.gkyl")
+    if (parsed.sim == name.sim and parsed.quantity == name.quantity
+        and parsed.block is not None
+        and parsed.legacy_block == name.legacy_block):
+      blocks.append((parsed.block, candidate))
+  return [
+      os.path.join(path, f"{candidate}.gkyl") for _, candidate in sorted(blocks)
+  ]
 
 
 def _latest_common_frame(path0: str, stem0: str, path1: str,
