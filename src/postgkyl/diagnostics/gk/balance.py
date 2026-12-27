@@ -24,6 +24,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from . import utils
+from ..discovery import resolve_output_prefix
 
 _BOUNDARIES = tuple(d + e for d in "xyz" for e in ("lower", "upper"))
 _LINE_STYLES = ("-", "--", ":", "-.")
@@ -120,7 +121,8 @@ def _moment_file(stem: str, quantity: str) -> str:
 
 def _moment_file_traces(path: str, file_prefix: str, species: list[str],
                         quantity: str, multib: str, relative_error: bool,
-                        overrides: dict[str, str | None]) -> dict:
+                        overrides: dict[str,
+                                        str | None], dt_default: str) -> dict:
   """Traces from the integrated-moment (and, for the energy, field-energy)
   files, summed over species and blocks. ``overrides`` maps a file's kind
   (``fdot_``, ``source_``, ``bflux_<boundary>_``, ``""`` for f, or the
@@ -141,6 +143,9 @@ def _moment_file_traces(path: str, file_prefix: str, species: list[str],
   blocks = utils.get_block_indices(
       multib, path + fdot_file if fdot_file else _moment_file(
           f"{file_prefix}{species[0]}_fdot_", quantity))
+  if not blocks:
+    raise FileNotFoundError(
+        f"No balance files selected for multib={multib!r}: {file_prefix!r}")
   sums, found, time = {}, set(), None
 
   def add(key, values):
@@ -183,8 +188,7 @@ def _moment_file_traces(path: str, file_prefix: str, species: list[str],
   if not relative_error:
     return dict.fromkeys(_TRACES) | traces | {"mom_err": mom_err}
 
-  _, dt = _read(_resolve(path, overrides.get("dt"),
-                         file_prefix.replace("_b*", "") + "dt.gkyl", 0),
+  _, dt = _read(_resolve(path, overrides.get("dt"), dt_default, 0),
                 required=True)
   # The conserved quantity: the moments of f, minus the field energies.
   conserved = None
@@ -437,7 +441,9 @@ def balance(
       taken.
   """
   path = path.rstrip("/") + "/"
-  file_prefix = f"{path}{name}-" if multib == "-10" else f"{path}{name}_b*-"
+  file_prefix = resolve_output_prefix(os.path.join(path, name),
+                                      "*" if multib != "-10" else None)
+  dt_default = resolve_output_prefix(os.path.join(path, name)) + "dt.gkyl"
   has_field = quantity == "energy"
   overrides = {
       "fdot_": fdot_file,
@@ -492,7 +498,7 @@ def balance(
     raise FileNotFoundError(f"Required file not found: {balance_names[None]}")
   else:
     traces = _moment_file_traces(path, file_prefix, species, quantity, multib,
-                                 relative_error, overrides)
+                                 relative_error, overrides, dt_default)
 
   if traces["time"].size == 0:
     raise ValueError("No time step was taken: the balance is only defined "

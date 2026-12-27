@@ -18,6 +18,7 @@ from matplotlib.collections import LineCollection
 from postgkyl.io.geometry import is_geo_mapc2p
 
 from . import utils
+from ..discovery import resolve_output_prefix
 
 _XY_LABEL_FONT_SIZE = 17
 _TITLE_FONT_SIZE = 17
@@ -110,7 +111,7 @@ def _read_node_coordinates(file_name: str, expected: tuple[int, ...]):
 def _read_surface(prefix: str, direction: int, corner_shape: tuple[int, ...]):
   expected = tuple(n if d == direction else 2 * (n - 1)
                    for d, n in enumerate(corner_shape))
-  return _read_node_coordinates(f"{prefix}-geo_surf{direction}_nodes.gkyl",
+  return _read_node_coordinates(f"{prefix}geo_surf{direction}_nodes.gkyl",
                                 expected)
 
 
@@ -217,31 +218,36 @@ def nodes(
     raise ValueError("aspect must be a positive finite number.")
   if toroidal_sampling not in ("nearest", "all"):
     raise ValueError(f"Unknown toroidal_sampling: '{toroidal_sampling}'.")
-  file_prefix = f"{path}{name}-" if multib == "-10" else f"{path}{name}_b*-"
-
-  if nodes_file:
-    resolved_nodes_file = nodes_file if nodes_file[
-        0] == "/" else path + nodes_file
-  else:
-    resolved_nodes_file = file_prefix + "geo_corn_nodes.gkyl"
-
+  default_pattern = resolve_output_prefix(
+      os.path.join(path, name),
+      "*" if multib != "-10" else None,
+      suffix="geo_corn_nodes.gkyl") + "geo_corn_nodes.gkyl"
+  resolved_nodes_file = (os.path.join(path, nodes_file)
+                         if nodes_file else default_pattern)
   blocks = utils.get_block_indices(multib, resolved_nodes_file)
+  if not blocks:
+    raise ValueError(
+        f"No geometry node files selected for multib={multib!r}: "
+        f"{resolved_nodes_file!r}. Check name, path, and block selection.")
 
   major_r_ex = [1e9, -1e9]
   vert_z_ex = [1e9, -1e9]
   block_nodes = {}
   for block_idx in blocks:
-    grid, nodes, gdat = utils.read_gfile(
-        resolved_nodes_file.replace("*", str(block_idx)))
+    corner_file = resolved_nodes_file.replace("*", str(block_idx))
+    grid, nodes, gdat = utils.read_gfile(corner_file)
     mapc2p = is_geo_mapc2p(gdat.ctx)
     major_r, vert_z = nodes_to_RZ(nodes, mapc2p)
     spatial_dim = nodes.ndim - 1
-    prefix = file_prefix.replace("*", str(block_idx)).rstrip("-")
+    # Standard corner overrides carry their own sibling-node prefix, including
+    # the directory and block separator. Arbitrary overrides use the defaults.
+    sibling_file = (corner_file if corner_file.endswith("geo_corn_nodes.gkyl")
+                    else default_pattern.replace("*", str(block_idx)))
+    prefix = sibling_file[:-len("geo_corn_nodes.gkyl")]
     interior = None
     if int_nodes:
       expected = tuple(2 * (n - 1) for n in nodes.shape[:-1])
-      interior = _read_node_coordinates(f"{prefix}-geo_int_nodes.gkyl",
-                                        expected)
+      interior = _read_node_coordinates(f"{prefix}geo_int_nodes.gkyl", expected)
       if spatial_dim == 3:
         interior = tuple(v[:, 0, :] for v in interior)
     surfaces = {}

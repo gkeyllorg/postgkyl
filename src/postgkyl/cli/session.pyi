@@ -928,7 +928,7 @@ class PostgkylSession:
             field-aligned ones.
           use_mapc2p: Convert position-space computational coordinates to
             Cartesian/cylindrical.
-          block_idx: Use block-specific files with a ``_b<idx>`` prefix.
+          block_idx: Select a block, recognizing current and legacy filename conventions.
           num_interp: Interpolate onto a general mesh of the specified amount
             (default: ``poly_order + 1`` points per cell).
           jf_file: Explicit saved-distribution filename override.

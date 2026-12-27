@@ -63,19 +63,19 @@ def resolve_geometry_files(file_name: str | None,
     raise ValueError("Pass either mapc2p= or nodes_file=, not both.")
 
   parsed = parse_output_name(file_name)
-  prefix = parsed.prefix if parsed is not None else None
+  prefix = parsed.quantity_prefix if parsed is not None else None
   block = parsed.block if parsed is not None else None
   nodes_file = per_block_path(nodes_file, block)
   mapc2p = per_block_path(mapc2p, block)
   if nodes_file is not None:
     path, kind = nodes_file, "nodes"
   elif mapc2p is not None:
-    path = mapc2p or (f"{prefix}-geo_int_mapc2p.gkyl" if prefix else None)
+    path = mapc2p or (f"{prefix}geo_int_mapc2p.gkyl" if prefix else None)
     kind = "mapc2p"
   elif prefix is not None:
-    path, kind = f"{prefix}-geo_int_nodes.gkyl", "nodes"
+    path, kind = f"{prefix}geo_int_nodes.gkyl", "nodes"
     if not os.path.exists(path):
-      path, kind = f"{prefix}-geo_int_mapc2p.gkyl", "mapc2p"
+      path, kind = f"{prefix}geo_int_mapc2p.gkyl", "mapc2p"
   else:
     path, kind = None, "nodes"
 
@@ -83,7 +83,7 @@ def resolve_geometry_files(file_name: str | None,
     raise ValueError(
         "Could not find a geometry file; pass nodes_file= or mapc2p= explicitly."
     )
-  corner = f"{prefix}-geo_corn_nodes.gkyl" if prefix is not None else None
+  corner = f"{prefix}geo_corn_nodes.gkyl" if prefix is not None else None
   if corner is not None and not os.path.exists(corner):
     corner = None
   return GeometryFiles(path, kind, corner)

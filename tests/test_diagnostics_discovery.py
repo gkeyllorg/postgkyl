@@ -208,3 +208,29 @@ class TestAvailJsonFiles:
     assert result.exit_code == 0, result.output
     assert "sim-geometry_metrics_rank0.json" in result.output
     assert "1 file" in result.output
+
+
+class TestMultiblockPrefixes:
+
+  def test_current_preferred_and_legacy_fallback(self, tmp_path):
+    name = str(tmp_path / "sim")
+    assert discovery.resolve_output_prefix(name, "*") == name + "-b*_"
+    (tmp_path / "sim_b2-elc_0.gkyl").touch()
+    assert discovery.resolve_output_prefix(name, "*") == name + "_b*-"
+    (tmp_path / "sim-b2_elc_0.gkyl").touch()
+    assert discovery.resolve_output_prefix(name, "*") == name + "-b*_"
+    assert discovery.resolve_output_prefix(name, 2) == name + "-b2_"
+    assert discovery.resolve_output_prefix(name) == name + "-"
+
+  def test_name_glob_characters_are_literal(self, tmp_path):
+    name = str(tmp_path / "sim[1]")
+    (tmp_path / "sim1-b2_elc_0.gkyl").touch()
+    (tmp_path / "sim[1]_b2-elc_0.gkyl").touch()
+    assert discovery.resolve_output_prefix(name, "*") == name + "_b*-"
+
+  def test_discovery_keeps_current_stems_and_frames(self, tmp_path):
+    _touch(tmp_path, "sim-b2_elc_M0_0.gkyl", "sim-b2_elc_M0_3.gkyl",
+           "sim-b10_geo_int_B3.gkyl")
+    found = discovery.avail_files(str(tmp_path), sim_name="sim")
+    assert found["sim-b2_elc_M0"].frames == (0, 3)
+    assert found["sim-b10_geo_int_B3"].frameless

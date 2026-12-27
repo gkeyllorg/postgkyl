@@ -19,6 +19,7 @@ import os
 from dataclasses import dataclass
 
 from postgkyl import io
+from postgkyl.io.naming import output_prefix
 
 
 def _iter_outputs(path: str, ext: str):
@@ -26,6 +27,26 @@ def _iter_outputs(path: str, ext: str):
   for fn in glob.glob(f"{path}/*.{ext:s}"):
     if os.path.isfile(fn):
       yield os.path.basename(fn), io.parse_output_name(os.path.basename(fn))
+
+
+def resolve_output_prefix(name: str,
+                          block: int | str | None = None,
+                          *,
+                          suffix: str = "*.gkyl") -> str:
+  """Choose an existing file family's prefix, preferring current names.
+
+  ``name`` includes any directory; ``block='*'`` selects a multiblock family.
+  ``suffix`` is the quantity-side discovery pattern. If neither convention
+  exists, return the current spelling for a useful missing-file diagnostic.
+  Never mix legacy and current files within one resolved family.
+  """
+  if block is None:
+    return output_prefix(name)
+  for legacy in (False, True):
+    pattern = output_prefix(glob.escape(name), block, legacy=legacy) + suffix
+    if any(os.path.isfile(fn) for fn in glob.glob(pattern)):
+      return output_prefix(name, block, legacy=legacy)
+  return output_prefix(name, block)
 
 
 def find_output_stems(extensions: str = "gkyl", path: str = ".") -> dict:

@@ -127,6 +127,8 @@ for _function in (
 ):
   _resolve(_function)
 
+hidden("file-family resolution helper")(discovery.resolve_output_prefix)
+
 # These exclusions are an explicit audit, not a catch-all over module
 # contents.  Adding a public diagnostic callable without classifying it now
 # fails discovery instead of being silently hidden.

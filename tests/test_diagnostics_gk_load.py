@@ -245,14 +245,14 @@ class TestLoadGkDistfCoordinateMaps:
   since the compiled-Gkeyll fixtures have no mapping-file metadata to
   exercise them against."""
 
-  def _stub(self, monkeypatch):
+  def _stub(self, monkeypatch, prefix="sim-"):
     grid = [np.linspace(0.0, 1.0, 5)]
     values = np.ones((4, 1))
     registry = {
-        "sim-ion_0.gkyl": (grid, values),
-        "sim-ion_jacobvel.gkyl": (grid, values),
-        "sim-geo_int_jacobtot_inv.gkyl": (grid, values),
-        "sim-ion_mapc2p_vel.gkyl": (grid, values),
+        f"{prefix}ion_0.gkyl": (grid, values),
+        f"{prefix}ion_jacobvel.gkyl": (grid, values),
+        f"{prefix}geo_int_jacobtot_inv.gkyl": (grid, values),
+        f"{prefix}ion_mapc2p_vel.gkyl": (grid, values),
     }
 
     def fake_load(file_name="",
@@ -319,6 +319,28 @@ class TestLoadGkDistfCoordinateMaps:
     self._stub(monkeypatch)
     out = distf.load_distf("sim", "ion", 0)
     assert "grid_type" not in out.ctx
+
+  @pytest.mark.parametrize("prefix", ["sim-b2_", "sim_b2-"])
+  def test_multiblock_default_files_and_maps(self, monkeypatch, tmp_path,
+                                             prefix):
+    monkeypatch.chdir(tmp_path)
+    for frame in (0, 2, 5):
+      (tmp_path / f"{prefix}ion_{frame}.gkyl").touch()
+    assert distf.resolve_frames(":", name="sim", species="ion",
+                                block_idx=2) == [0, 2, 5]
+    calls = self._stub(monkeypatch, prefix)
+    result = distf.load_distf("sim",
+                              "ion",
+                              0,
+                              block_idx=2,
+                              use_c2p_vel=True,
+                              use_mapc2p=True)
+    np.testing.assert_array_equal(result.values, np.ones((4, 1)))
+    assert calls == [(prefix + "ion_mapc2p_vel.gkyl", "vel"),
+                     (prefix + "geo_corn_mapc2p_deflated.gkyl", "conf")]
+    calls.clear()
+    distf.load_distf("sim", "ion", 0, block_idx=2, use_mc2nu=True)
+    assert calls == [(prefix + "geo_corn_mc2nu_pos_deflated.gkyl", "conf")]
 
 
 class TestFetchCombinators:
