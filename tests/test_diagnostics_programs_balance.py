@@ -597,22 +597,36 @@ class TestParticleSynthetic:
     finally:
       plt.close(fig)
 
-  def test_multiblock_sums_over_blocks(self, stub, tmp_path):
+  @pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
+  @pytest.mark.parametrize("relative", [False, True])
+  def test_multiblock_sums_over_blocks(self, stub, tmp_path, prefix, relative):
     path = str(tmp_path) + "/"
     n = 4
     time = np.linspace(0.0, 1.0, n)
     for block in (0, 1):
       fdot_vals = np.zeros((n, 4))
       fdot_vals[:, 0] = 1.0
-      stub.add(f"{path}sim_b{block}-ion_fdot_integrated_M0M1M2parM2perp.gkyl",
-               time, fdot_vals)
+      stub.add(
+          path + prefix.format(block=block) +
+          "ion_fdot_integrated_M0M1M2parM2perp.gkyl", time, fdot_vals)
+      conserved = np.zeros((n, 4))
+      conserved[:, 0] = 5.0
+      stub.add(
+          path + prefix.format(block=block) +
+          "ion_integrated_M0M1M2parM2perp.gkyl", time, conserved)
+    stub.add(path + "sim-dt.gkyl", time[1:], np.full((n - 1, 1), 0.1))
     fig, traces = bal.balance("sim", ["ion"],
                               quantity="particle",
                               path=path,
-                              multib="0,1")
+                              multib=":",
+                              relative_error=relative)
     try:
       # Two blocks, each contributing fdot=1.0, sum to 2.0 everywhere.
       np.testing.assert_allclose(traces["fdot"], 2.0)
+      if relative:
+        np.testing.assert_allclose(traces["mom_err_norm"], -0.02)
+      else:
+        np.testing.assert_allclose(traces["mom_err"], -2.0)
     finally:
       plt.close(fig)
 
@@ -1200,14 +1214,16 @@ class TestParticleFromBalanceFiles:
     finally:
       plt.close(fig)
 
+  @pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
   def test_twelve_parts_change_line_style_after_ten_colors(
-      self, stub, tmp_path):
+      self, stub, tmp_path, prefix):
     """Matplotlib cycles 10 colors: blocks 10 and 11 are dashed."""
     path = str(tmp_path) + "/"
     time = np.linspace(0.0, 1.0, 5)
     for block in range(12):
-      stub.add_balance(f"{path}sim_b{block}-balance_particle.gkyl", time,
-                       _particle_balance_columns(time))
+      stub.add_balance(
+          path + prefix.format(block=block) + "balance_particle.gkyl", time,
+          _particle_balance_columns(time))
 
     fig, traces = bal.balance("sim",
                               quantity="particle",
@@ -1415,3 +1431,11 @@ class TestRealFixtures:
                                      atol=1e-14)
       finally:
         plt.close(fig)
+
+
+def test_missing_multiblock_balance_has_clear_error(tmp_path):
+  with pytest.raises(FileNotFoundError, match="No balance files selected"):
+    bal.balance("missing", ["ion"],
+                quantity="particle",
+                path=str(tmp_path),
+                multib=":")

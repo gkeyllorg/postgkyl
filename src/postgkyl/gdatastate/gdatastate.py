@@ -18,6 +18,7 @@ import numpy as np
 from postgkyl import io  # leaf layer (below); top-level import -- never a cycle
 from postgkyl import gpython  # foreign floor (below): GkylArray backend type
 from .layout import resolve_basis_split
+from .topology import format_topology
 
 
 class GDataState:
@@ -52,6 +53,8 @@ class GDataState:
                                          poly_order=poly_order,
                                          **read_kwargs)
       self._stamp_output_name()
+      if self.topology is not None:
+        return
       # A dynvector/diagnostic file (no "cells" in ctx: no reader ever stamps
       # one without a spatial grid, e.g. a dynvector time series) has no DG
       # basis to speak of -- basis_type/poly_order/value_form genuinely don't
@@ -79,6 +82,12 @@ class GDataState:
         cdim, vdim = resolve_basis_split(self.ctx, self.num_dims,
                                          self.values.shape[-1])
         self.ctx.update(num_cdim=cdim, num_vdim=vdim)
+
+  @property
+  def topology(self) -> io.BlockTopology | None:
+    """The immutable connectivity record for a type-4 file, otherwise None."""
+    value = self.ctx.get("_topology")
+    return value if isinstance(value, io.BlockTopology) else None
 
   # -------------------------------------------------------------- identity
   def _stamp_output_name(self) -> None:
@@ -224,6 +233,7 @@ class GDataState:
     """Values for *reading*: gkyl-backed data yields a read-only NumPy view of
     the C buffer (valid while this dataset is alive); numpy-backed data yields
     the array itself. Mutation of modal data must go through the kernels."""
+    self._require_field()
     if isinstance(self._values, gpython.GkylArray):
       return self._values.view(self.ctx.get("cells"))
     return self._values
@@ -334,12 +344,20 @@ class GDataState:
       return False
     return not self.ctx.get("basis_type") and self.backend == "numpy"
 
+  def _require_field(self) -> None:
+    """Reject connectivity-only state before interpreting it as field data."""
+    if self.topology is not None:
+      raise ValueError(
+          "Field operations do not apply to block topology; use data.topology or multib_topo."
+      )
+
   def _require_operable(self) -> None:
     """Pointwise math is allowed exactly where the data are point values:
     the NumPy field domain, or the nodal/quad value forms. Modal
     coefficients refuse -- a pointwise operation has no basis-space meaning.
     ``value_form`` applies uniformly regardless of ``backend`` -- it is the
     one fact for "what do these values mean", set once at load time."""
+    self._require_field()
     if self._values is None:
       raise ValueError("GData has no values to operate on.")
     if not self.is_interpolated:
@@ -371,6 +389,14 @@ class GDataState:
            *,
            all: bool = False) -> str:
     """Print current state; ``all`` adds source metadata and load assumptions."""
+    if self.topology is not None:
+      out = "" if no_header else f"{self.get_label()} ({self.get_tag()}#{index})\n"
+      out += format_topology(self.topology, summary=True)
+      if all:
+        out += self._metadata_sources()
+      out += f"File: {self._file_name}\n"
+      print(out)
+      return out
     values, num_comps = self.get_values(), self.num_comps
     num_dims, num_cells = self.num_dims, self.num_cells
     lo, up = self.bounds
@@ -449,7 +475,15 @@ class GDataState:
     for key, val in self.ctx.items():
       if key not in self._INFO_HANDLED_CTX_KEYS and key not in input_info:
         out += f"├─ {key}: {val}\n"
-    if all and (provenance := self.ctx.get("_load_metadata")):
+    if all:
+      out += self._metadata_sources()
+    out += "└─ File: " + (self._file_name or "<no file>") + "\n"
+    print(out)
+    return out
+
+  def _metadata_sources(self) -> str:
+    out = ""
+    if (provenance := self.ctx.get("_load_metadata")):
       out += "├─ Metadata sources (at load; summary above is current state):\n"
       for key, title in (
           ("file_header", "File header (stored grid and array layout)"),
@@ -477,8 +511,6 @@ class GDataState:
               out += f"│  │  ├─ {name}: {value!r} ({reason})\n"
             else:
               out += f"│  │  ├─ {name}: {value!r}\n"
-    out += "└─ File: " + (self._file_name or "<no file>") + "\n"
-    print(out)
     return out
 
   _INFO_GEOMETRY_LABELS = {
@@ -523,6 +555,8 @@ class GDataState:
 
   # --------------------------------------------------------------- summary
   def _summary(self) -> str:
+    if self.topology is not None:
+      return f"<{type(self).__name__} topology {self.topology.ndim}D, {self.topology.num_blocks} blocks>"
     if self._values is None:
       return f"<{type(self).__name__} empty | tag '{self._tag}'>"
     cells = tuple(int(c) for c in self.get_num_cells())

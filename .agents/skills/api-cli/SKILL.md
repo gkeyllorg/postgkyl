@@ -38,7 +38,9 @@ hook runs when `src/postgkyl` changes; never edit it by hand.
 
 `activate` (`Execution.ACTIVATE`) chooses the working set by tag; the other
 datasets move to `DataSpace.set_aside`, which `DatasetRef` options still
-resolve. Commands never see set-aside datasets.
+resolve. Commands never see set-aside datasets. A `DatasetRef` value names a
+unique tag or, failing that, a file loaded as that option's operand only. A
+per-dataset command deactivates the datasets it references.
 
 Use native Click chaining and callback-before-dispatch. Help groups the flat
 inventory into Verbs, Diagnostics, Render, and Utility. The console entry point

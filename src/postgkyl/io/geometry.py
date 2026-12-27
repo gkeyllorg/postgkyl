@@ -73,19 +73,19 @@ def resolve_geometry_files(file_name: str | None,
     raise ValueError("Pass either mapc2p= or nodes_file=, not both.")
 
   parsed = parse_output_name(file_name)
-  prefix = parsed.prefix if parsed is not None else None
+  prefix = parsed.quantity_prefix if parsed is not None else None
   block = parsed.block if parsed is not None else None
   nodes_file = per_block_path(nodes_file, block)
   mapc2p = per_block_path(mapc2p, block)
   if nodes_file is not None:
     path, kind = nodes_file, "nodes"
   elif mapc2p is not None:
-    path = mapc2p or (f"{prefix}-{_MAPC2P}.gkyl" if prefix else None)
+    path = mapc2p or (f"{prefix}geo_int_mapc2p.gkyl" if prefix else None)
     kind = "mapc2p"
   elif prefix is not None:
-    path, kind = f"{prefix}-{_NODES}.gkyl", "nodes"
+    path, kind = f"{prefix}geo_int_nodes.gkyl", "nodes"
     if not os.path.exists(path):
-      path, kind = f"{prefix}-{_MAPC2P}.gkyl", "mapc2p"
+      path, kind = f"{prefix}geo_int_mapc2p.gkyl", "mapc2p"
   else:
     path, kind = None, "nodes"
 
@@ -96,10 +96,10 @@ def resolve_geometry_files(file_name: str | None,
 
   interior = parse_output_name(path)
   names_its_run = interior.quantity in (_NODES, _MAPC2P)
-  source = interior.prefix if names_its_run else prefix
+  source = interior.quantity_prefix if names_its_run else prefix
 
   def optional(name: str) -> str | None:
-    found = f"{source}-{name}.gkyl" if source is not None else None
+    found = f"{source}{name}.gkyl" if source is not None else None
     return found if found is not None and os.path.exists(found) else None
 
   faces = {d: optional(f"geo_surf{d}_nodes") for d in range(3)}

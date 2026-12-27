@@ -31,7 +31,7 @@ def test_psi_source_discovery(tmp_path, monkeypatch, source, override,
   assert seen == [str(tmp_path / expected)]
 
 
-@pytest.mark.parametrize("coord", ["rho_pol", "R_omp", "R_omp_R_sep"])
+@pytest.mark.parametrize("coord", ["psi_N", "rho_pol", "R_omp", "R_omp_R_sep"])
 def test_map_interp_does_not_use_legacy_psi_file(tmp_path, coord):
   (tmp_path / "eq-psi.gkyl").touch()
   data = GDataState(ctx={"interpolated": True, "geqdsk_file": "eq.geqdsk"})
@@ -80,6 +80,36 @@ def test_rho_pol_maps_sample_positions_and_preserves_values(monkeypatch):
   np.testing.assert_array_equal(result.values, values)
   np.testing.assert_array_equal(data.grid[0], [2., 3., 6., 11.])
   assert result.ctx["coordinate_labels"][0] == r"$\rho_{\mathrm{pol}}$"
+
+
+@pytest.mark.parametrize("axis,boundary,samples", [
+    (1., 5., [0., 1., 3., 5., 6.]),
+    (5., 1., [6., 5., 3., 1., 0.]),
+])
+def test_psi_N_maps_axis_boundary_and_outside(monkeypatch, axis, boundary,
+                                              samples):
+  values = np.arange(5.).reshape(5, 1)
+  data = GDataState(ctx={"interpolated": True})
+  data.push([np.asarray(samples)], values)
+  monkeypatch.setattr(map_module, "_flux_reference", lambda *args:
+                      (axis, boundary))
+
+  mapped = map_interp(data, axes=0, dest="psi_N")
+
+  np.testing.assert_allclose(mapped.grid[0], [-0.25, 0., 0.5, 1., 1.25],
+                             rtol=0,
+                             atol=1e-15)
+  np.testing.assert_array_equal(mapped.values, values)
+  np.testing.assert_array_equal(data.grid[0], samples)
+  assert mapped.ctx["coordinate_labels"][0] == r"$\psi_N$"
+
+
+def test_psi_N_rejects_nonfinite_samples(monkeypatch):
+  data = GDataState(ctx={"interpolated": True})
+  data.push([np.array([0., np.nan])], np.ones((2, 1)))
+  monkeypatch.setattr(map_module, "_flux_reference", lambda *args: (0., 1.))
+  with pytest.raises(ValueError, match="finite computational psi"):
+    map_interp(data, axes=0, dest="psi_N")
 
 
 def test_flux_reference_uses_simulation_name_and_lcfs(monkeypatch):

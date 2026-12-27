@@ -362,11 +362,11 @@ class TestMultiDatasetLabel:
 
 
 # --------------------------------------------------------------------------
-# Dimensionality errors raised per-dataset (not just from the first/"ref")
+# Dimensionality handling per dataset (not just from the first/"ref")
 # --------------------------------------------------------------------------
 
 
-class TestDimensionalityErrors:
+class TestDimensionality:
 
   def test_second_dataset_over_2d_raises(self):
     ok = _line()
@@ -375,11 +375,16 @@ class TestDimensionalityErrors:
     with pytest.raises(ValueError, match="Only 1D and 2D"):
       backend.plot(ok, bad, no_show=True)
 
-  def test_0d_dataset_raises(self):
+  def test_single_sample_overlays_a_line(self):
     d = GDataState()
     d.push([np.array([0.0, 1.0]), np.array([0.0, 1.0])], np.zeros((1, 1, 1)))
-    with pytest.raises(ValueError, match="0D data not supported"):
-      backend.plot(d, no_show=True)
+    fig = backend.plot(_line(), d, multiblock=True, no_show=True)
+    ax, = fig.axes
+    line, point = ax.lines
+    assert line.get_xdata().size > 1
+    np.testing.assert_array_equal(point.get_xdata(), [0.5])
+    np.testing.assert_array_equal(point.get_ydata(), [0.0])
+    assert point.get_marker() == "o"
 
 
 # --------------------------------------------------------------------------

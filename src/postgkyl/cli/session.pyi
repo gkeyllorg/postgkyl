@@ -365,9 +365,10 @@ class PostgkylSession:
 
         By default, every plotted quantity is collected into one combined,
         PDF, whose path is ``<out_dir>/<pdf_name>`` if ``out_dir`` was given, else
-        ``<cwd>/<pdf_name>``. Its title page lists the PDF page range for each
-        simulation. Alternatively, passing ``file_per_fig`` yields individual
-        image files.
+        ``<cwd>/<pdf_name>``. It opens with a title page (spilling onto further
+        pages, ``batch`` only, once the simulation list no longer fits one) listing
+        the PDF page range for each simulation. Alternatively, passing
+        ``file_per_fig`` yields individual image files.
 
         ``batch`` reinterprets ``path0``/``path1`` as directories with multiple
         simulations each (rather than having one simulation each): each holds one
@@ -468,6 +469,33 @@ class PostgkylSession:
             or native modal data lacks uniform cell edges.
         """
 
+  def discovery_avail_files(self,
+                            path: str = '.',
+                            sim_name: str | None = None,
+                            substr: str | None = None) -> PostgkylSession:
+    r"""List Gkeyll .gkyl frame families and individual .json files in ``path``.
+
+        Combines output discovery with :func:`available_frames` (which frames each
+        stem has) into one glance report: for every stem, the sorted frame numbers
+        found and how many files that represents. A stem with no numbered frames
+        at all -- a single ``<stem>.gkyl`` file, e.g. a geometry field -- is
+        reported as one frame-less file rather than zero frames. JSON files are
+        listed individually with their extension, preserving numeric suffixes
+        without treating them as frame numbers. File contents are not read.
+
+        Args:
+          path: Directory to scan.
+          sim_name: If given, only include diagnostics whose parsed simulation
+            name equals this.
+          substr: If given, only include .gkyl stems or JSON filenames containing
+            this substring.
+
+        Returns:
+          A dict mapping each .gkyl stem or JSON filename to its
+          :class:`DiagnosticFrames` summary, in alphabetical order. Including the
+          JSON extension distinguishes it from a .gkyl family with the same stem.
+        """
+
   def discovery_available_frames(
       self,
       stem: str,
@@ -555,6 +583,11 @@ class PostgkylSession:
         ``f``/``fN`` tokens in ``chain`` refer to ``datasets[N]`` (``f`` == ``f0``);
         ``fN[c]`` selects field ``c`` (also accepting slices and comma-separated
         indices), retaining its complete DG block just like ``select(field=c)``.
+        A unique tag also refers to a whole dataset, e.g. ``"momi 100. /"``.
+        Operators, positional references, and literals take precedence over tags;
+        use positional references for duplicate tags or tags containing whitespace.
+        On the CLI, only active datasets are available to the expression. The result
+        becomes active and the inputs are set aside for later ``activate`` commands.
         Use ``select(comp=c)`` before evaluating to extract raw stored components.
         See the module docstring for the token grammar. The result is built via
         ``datasets[0]._result(...)`` (so it stays the caller's concrete dataset
@@ -562,8 +595,8 @@ class PostgkylSession:
 
         Args:
           chain: the RPN expression, e.g. ``"f0 f1 +"`` or ``"f sq 2 *"``.
-          *datasets: the datasets referenced positionally by the ``f``/``fN``
-            tokens. At least one is required (it anchors the result's class).
+          *datasets: the datasets referenced by position or unique tag.
+            At least one is required (it anchors the result's class).
           tag: optional tag for the returned dataset (defaults to ``'default'``).
           label: optional label for the returned dataset (defaults to ``chain``).
 
@@ -895,7 +928,7 @@ class PostgkylSession:
             field-aligned ones.
           use_mapc2p: Convert position-space computational coordinates to
             Cartesian/cylindrical.
-          block_idx: Use block-specific files with a ``_b<idx>`` prefix.
+          block_idx: Select a block, recognizing current and legacy filename conventions.
           num_interp: Interpolate onto a general mesh of the specified amount
             (default: ``poly_order + 1`` points per cell).
           jf_file: Explicit saved-distribution filename override.
@@ -3247,6 +3280,39 @@ class PostgkylSession:
 
         Raises:
           ValueError: if ``data`` contains unevaluated modal coefficients.
+        """
+
+  def multib_topo(self,
+                  *,
+                  path: str = '.',
+                  sim_name: str | None = None,
+                  print: bool = False,
+                  plot: bool = False,
+                  dirs: tuple[int, int] | None = None,
+                  no_show: bool = False,
+                  saveas: str | None = None,
+                  save_as: str | None = None,
+                  title: str | None = None) -> PostgkylSession:
+    r"""Print connectivity or draw an automatic block-topology schematic.
+
+        With neither output flag, print the face table. Both flags may be combined.
+        Rectangles show connectivity, not physical sizes or positions. Plots of
+        topologies with more than two directions require an explicit direction pair.
+
+        Args:
+          path: Simulation directory, or the topology file itself.
+          sim_name: Simulation prefix; required when path is a directory.
+          print: Print dimensions, block count, and the face-by-face connectivity table.
+          plot: Draw each block and its selected interfaces in a schematic.
+          dirs: Two distinct direction indices, horizontal then vertical; required
+            for plots above 2D. CLI syntax: --dirs 0 2. Omitted directions are hidden.
+          no_show: Return a plot without opening its window; requires plot.
+          saveas: Save the plot to this filename; requires plot.
+          save_as: Equivalent spelling of saveas; requires plot.
+          title: Optional plot title.
+
+        Returns:
+          A Matplotlib Figure when plotting, otherwise None.
         """
 
   def pkpm_laguerre_compose(self,

@@ -21,6 +21,7 @@ import postgkyl as pg
 from postgkyl import gpython, operations
 from postgkyl.gdatastate.gdatastate import GDataState
 from postgkyl.render import matplotlib as backend
+from generate_test_data import write_gkyl_dynvector, write_gkyl_field
 
 needs_gkeyll = pytest.mark.skipif(
     not gpython.available(), reason="no compiled Gkeyll (libg0core.so) found")
@@ -62,6 +63,59 @@ def field_3d():
   data.push([np.linspace(0, d + 1, d + 4) for d in range(3)],
             np.arange(60.0).reshape(3, 4, 5, 1))
   return data
+
+
+class TestSingleSample:
+
+  @pytest.mark.parametrize("dims", [1, 2, 3, 6])
+  @pytest.mark.parametrize("value", [0.0, -3.0, 1.e-12])
+  @pytest.mark.parametrize("transpose", [False, True])
+  def test_field_marker_is_centered(self, tmp_path, dims, value, transpose):
+    path = tmp_path / "sim-field_0.gkyl"
+    values = np.array([value, value + 2.0]).reshape((1, ) * dims + (2, ))
+    write_gkyl_field(path, [1] * dims, [-4.0] * dims, [-2.0] * dims,
+                     values,
+                     0,
+                     "",
+                     no_metadata=True)
+    # These are evaluated cell-center samples, not packed DG nodal values.
+    data = pg.load(str(path), ctx={"interpolated": True})
+    fig = backend.plot(data, no_show=True, transpose=transpose)
+    for comp, ax in enumerate(fig.axes):
+      x, y = (-3.0, values.flat[comp])
+      if transpose:
+        x, y = y, x
+      line, = ax.lines
+      np.testing.assert_array_equal(line.get_xdata(), [x])
+      np.testing.assert_array_equal(line.get_ydata(), [y])
+      assert line.get_marker() == "o"
+      for center, limits in ((x, ax.get_xlim()), (y, ax.get_ylim())):
+        assert limits[0] < center < limits[1]
+        np.testing.assert_allclose(np.mean(limits),
+                                   center,
+                                   rtol=1.e-14,
+                                   atol=1.e-30)
+    coordinate_label = (fig.get_supylabel()
+                        if transpose else fig.get_supxlabel())
+    assert coordinate_label == r"$z_0$"
+    np.testing.assert_array_equal(data.values, values)
+
+  def test_dynvector_marker_and_explicit_limits(self, tmp_path):
+    path = tmp_path / "sim-dt.gkyl"
+    write_gkyl_dynvector(path, np.array([1.e-8]), np.array([[1.e-8]]))
+    fig = backend.plot(pg.load(str(path)),
+                       no_show=True,
+                       xmin=0.0,
+                       xmax=2.e-8,
+                       ymin=-1.e-8,
+                       ymax=3.e-8)
+    ax, = fig.axes
+    line, = ax.lines
+    np.testing.assert_array_equal(line.get_xdata(), [1.e-8])
+    np.testing.assert_array_equal(line.get_ydata(), [1.e-8])
+    assert line.get_marker() == "o"
+    np.testing.assert_allclose(ax.get_xlim(), (0.0, 2.e-8), rtol=0, atol=0)
+    np.testing.assert_allclose(ax.get_ylim(), (-1.e-8, 3.e-8), rtol=0, atol=0)
 
 
 class TestSelectedAxisLabels:

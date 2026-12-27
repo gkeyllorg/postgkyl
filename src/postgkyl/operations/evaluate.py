@@ -12,6 +12,8 @@ and ``"f 2 *"`` doubles one. Data tokens are:
 - ``fN[c]``       -- field ``c``, retaining its full DG block
   (slices like ``0:3`` work),
 - ``fN.key``      -- the scalar ``ctx[key]`` of that dataset.
+- A unique dataset tag, e.g. ``momi`` -- that whole dataset. Operators,
+  positional references, and literals take precedence over tags.
 
 Literals supply numbers, component ranges, and axis selectors. Arithmetic on
 modal data uses the canonical DG dispatcher. Integration and gradients use the
@@ -348,17 +350,37 @@ def apply_operator(grid_stack, value_stack, ctx_stack, token: str) -> bool:
   return True
 
 
+def _data_reference(token: str,
+                    datasets) -> tuple[int, str | None, str | None] | None:
+  """Resolve positional references or unique tags, reserving literal syntax."""
+  match = _DATA_TOKEN.match(token)
+  if match:
+    return (int(match.group(1)) if match.group(1) else 0, match.group(2),
+            match.group(3))
+  if any(char in token for char in "([:,"):
+    return None
+  try:
+    float(token)
+  except ValueError:
+    pass
+  else:
+    return None
+  matches = [idx for idx, dat in enumerate(datasets) if dat.tag == token]
+  if len(matches) > 1:
+    raise ValueError(f"evaluate: tag '{token}' matches multiple datasets; "
+                     "use a positional reference (f0, f1, ...)")
+  return (matches[0], None, None) if matches else None
+
+
 def _push_token(token: str, datasets, grid_stack, value_stack,
                 ctx_stack) -> bool:
   """Push a single non-operator ``token`` (data reference or literal).
 
   Returns False only if the token cannot be interpreted at all.
   """
-  match = _DATA_TOKEN.match(token)
-  if match:
-    idx = int(match.group(1)) if match.group(1) else 0
-    field = match.group(2)
-    ctx_key = match.group(3)
+  reference = _data_reference(token, datasets)
+  if reference is not None:
+    idx, field, ctx_key = reference
     dat = datasets[idx]
     if ctx_key is not None:
       if ctx_key not in dat.ctx:
@@ -406,6 +428,11 @@ def evaluate(chain: Annotated[str, CliArgument()],
   ``f``/``fN`` tokens in ``chain`` refer to ``datasets[N]`` (``f`` == ``f0``);
   ``fN[c]`` selects field ``c`` (also accepting slices and comma-separated
   indices), retaining its complete DG block just like ``select(field=c)``.
+  A unique tag also refers to a whole dataset, e.g. ``"momi 100. /"``.
+  Operators, positional references, and literals take precedence over tags;
+  use positional references for duplicate tags or tags containing whitespace.
+  On the CLI, only active datasets are available to the expression. The result
+  becomes active and the inputs are set aside for later ``activate`` commands.
   Use ``select(comp=c)`` before evaluating to extract raw stored components.
   See the module docstring for the token grammar. The result is built via
   ``datasets[0]._result(...)`` (so it stays the caller's concrete dataset
@@ -413,8 +440,8 @@ def evaluate(chain: Annotated[str, CliArgument()],
 
   Args:
     chain: the RPN expression, e.g. ``"f0 f1 +"`` or ``"f sq 2 *"``.
-    *datasets: the datasets referenced positionally by the ``f``/``fN``
-      tokens. At least one is required (it anchors the result's class).
+    *datasets: the datasets referenced by position or unique tag.
+      At least one is required (it anchors the result's class).
     tag: optional tag for the returned dataset (defaults to ``'default'``).
     label: optional label for the returned dataset (defaults to ``chain``).
 

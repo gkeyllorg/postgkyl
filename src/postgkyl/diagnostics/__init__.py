@@ -13,7 +13,7 @@ The four public packages mirror Gkeyll's model families: ``gk``, ``vm``,
 four folders.
 """
 
-from . import compare, discovery, gk, mom, pkpm, vm
+from . import compare, discovery, gk, mom, pkpm, vm, multib
 
 from typing import Annotated, Literal
 
@@ -106,8 +106,8 @@ mom.ten_moment.mom_agyro.__annotations__["measure"] = Literal["swisdak",
                                                               "frobenius"]
 
 for _function in (pkpm.load_pkpm, discovery.find_output_stems,
-                  discovery.available_frames, mom.enstrophy.enstrophy,
-                  mom.ke_dke.ke_dke, compare.sims):
+                  discovery.available_frames, discovery.avail_files,
+                  mom.enstrophy.enstrophy, mom.ke_dke.ke_dke, compare.sims):
   _resolve(_function)
   command(_DIAG_LOAD if _function is pkpm.load_pkpm else _DIAG_REPORT)(
       _function)
@@ -126,6 +126,8 @@ for _function in (
     gk.nodes,
 ):
   _resolve(_function)
+
+hidden("file-family resolution helper")(discovery.resolve_output_prefix)
 
 # These exclusions are an explicit audit, not a catch-all over module
 # contents.  Adding a public diagnostic callable without classifying it now
@@ -157,6 +159,7 @@ for _name in (
         _function)
 
 __all__ = [
+    "multib",
     "gk",
     "vm",
     "mom",

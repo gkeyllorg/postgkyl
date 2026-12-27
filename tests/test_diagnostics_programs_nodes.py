@@ -342,17 +342,120 @@ class TestGkNodesSynthetic:
     ])
     assert result.exit_code == 0, result.output
 
-  def test_multiblock_sums_extrema_across_blocks(self, stub, tmp_path):
+  @pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
+  @pytest.mark.parametrize("selection", [":", "-1", "0,1", "0:2"])
+  def test_multiblock_sums_extrema_across_blocks(self, stub, tmp_path, prefix,
+                                                 selection):
     path = str(tmp_path) + "/"
     block0 = _square_nodes()
     block1 = _square_nodes() + 5.0  # shifted far away in R and Z
-    stub.add(f"{path}sim_b0-geo_corn_nodes.gkyl", [np.arange(3.0)] * 2, block0)
-    stub.add(f"{path}sim_b1-geo_corn_nodes.gkyl", [np.arange(3.0)] * 2, block1)
-    fig = nodes.nodes("sim", path=path, multib=":")
+    stub.add(path + prefix.format(block=0) + "geo_corn_nodes.gkyl",
+             [np.arange(3.0)] * 2, block0)
+    stub.add(path + prefix.format(block=1) + "geo_corn_nodes.gkyl",
+             [np.arange(3.0)] * 2, block1)
+    fig = nodes.nodes("sim", path=path, multib=selection)
     try:
-      assert fig is not None
+      ax = fig.axes[0]
+      assert len(ax.collections) == 4
+      np.testing.assert_allclose(
+          ax.collections[0].get_segments()[0],
+          np.column_stack((np.hypot(block0[0, :, 0],
+                                    block0[0, :, 1]), block0[0, :, 2])))
+      np.testing.assert_allclose(
+          ax.collections[2].get_segments()[0],
+          np.column_stack((np.hypot(block1[0, :, 0],
+                                    block1[0, :, 1]), block1[0, :, 2])))
     finally:
       plt.close(fig)
+
+  @pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
+  @pytest.mark.parametrize("override", [False, True])
+  def test_multiblock_sibling_nodes(self, stub, tmp_path, prefix, override):
+    directory = tmp_path / "geometry"
+    directory.mkdir()
+    corner = np.stack(np.meshgrid([1., 2., 3.], [-1., 0., 1.], indexing="ij"),
+                      axis=-1)
+    surf0 = np.stack(np.meshgrid([1., 2., 3.], [-.75, -.25, .25, .75],
+                                 indexing="ij"),
+                     axis=-1)
+    surf1 = np.stack(np.meshgrid([1.25, 1.75, 2.25, 2.75], [-1., 0., 1.],
+                                 indexing="ij"),
+                     axis=-1)
+    interior = np.stack(np.meshgrid([1.25, 1.75, 2.25, 2.75],
+                                    [-.75, -.25, .25, .75],
+                                    indexing="ij"),
+                        axis=-1)
+    for block in (0, 2):
+      base = str(directory / prefix.format(block=block))
+      for suffix, values in [("corn", corner), ("surf0", surf0),
+                             ("surf1", surf1), ("int", interior)]:
+        stub.add(base + f"geo_{suffix}_nodes.gkyl", [np.arange(3.)] * 2, values,
+                 {"geometry_type": 1})
+    pattern = str(directory /
+                  (prefix.format(block="*") + "geo_corn_nodes.gkyl"))
+    fig = nodes.nodes("unused" if override else "sim",
+                      path=str(tmp_path if override else directory),
+                      multib=":",
+                      nodes_file=pattern if override else None,
+                      no_spline=True,
+                      int_nodes=True,
+                      surf_nodes=True,
+                      no_show=True)
+    try:
+      ax = fig.axes[0]
+      assert len(ax.collections) == 2
+      for collection in ax.collections:
+        np.testing.assert_allclose(
+            collection.get_segments()[0],
+            [[1., -1.], [1., -.75], [1., -.25], [1., 0.]])
+      markers = [line for line in ax.lines if line.get_marker() == "x"]
+      assert len(markers) == 2
+      for marker in markers:
+        np.testing.assert_allclose(marker.get_xdata(), interior[..., 0].ravel())
+        np.testing.assert_allclose(marker.get_ydata(), interior[..., 1].ravel())
+    finally:
+      plt.close(fig)
+
+  def test_current_names_take_precedence(self, stub, tmp_path):
+    path = str(tmp_path) + "/"
+    stub.add(path + "sim-b0_geo_corn_nodes.gkyl", [np.arange(3.)] * 2,
+             _square_nodes())
+    # A stale legacy file must not add a second copy or an unrelated block.
+    stub.add(path + "sim_b1-geo_corn_nodes.gkyl", [np.arange(3.)] * 2,
+             _square_nodes() + 50.)
+    fig = nodes.nodes("sim", path=path, multib=":", no_show=True)
+    try:
+      assert len(fig.axes[0].collections) == 2
+      assert fig.axes[0].get_ylim()[1] < 3.
+    finally:
+      plt.close(fig)
+
+  @pytest.mark.parametrize("selection", [":", "-1", "0:0"])
+  def test_no_blocks_reports_error_without_empty_figure(self, tmp_path,
+                                                        selection):
+    before = plt.get_fignums()
+    with pytest.raises(ValueError, match="No geometry node files selected"):
+      nodes.nodes("missing", path=str(tmp_path), multib=selection, no_show=True)
+    assert plt.get_fignums() == before
+
+  def test_cli_current_multiblock_names(self, stub, tmp_path):
+    for block in (0, 2):
+      stub.add(str(tmp_path / f"sim-b{block}_geo_corn_nodes.gkyl"),
+               [np.arange(3.)] * 2, _square_nodes())
+    result = CliRunner().invoke(
+        cli,
+        ["gk_nodes", "-n", "sim", "-p",
+         str(tmp_path), "-m", ":", "--no_show"])
+    assert result.exit_code == 0, result.output
+    assert len(plt.gcf().axes[0].collections) == 4
+
+  def test_cli_missing_blocks_reports_error(self, tmp_path):
+    result = CliRunner().invoke(cli, [
+        "gk_nodes", "-n", "missing", "-p",
+        str(tmp_path), "-m", ":", "--no_show"
+    ])
+    assert result.exit_code != 0
+    assert "No geometry node files selected" in result.output
 
   def test_non_mapc2p_geometry_type(self, stub, tmp_path):
     path = str(tmp_path) + "/"

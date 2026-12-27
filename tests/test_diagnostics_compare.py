@@ -106,6 +106,16 @@ def _pdf_page_count(path) -> int:
   return len(re.findall(rb"/Type\s*/Page(?!s)", data))
 
 
+def test_single_sample_comparison_writes_pdf(tmp_path):
+  path0 = _sim(tmp_path, "baseline", n=1)
+  path1 = _sim(tmp_path, "candidate", n=1, energy_scale=2.0)
+  out = tmp_path / "out"
+  report = _only(compare.sims(path0, path1, out_dir=str(out), diff=True))
+  assert set(report.plotted) == {"field_energy", "elc_integrated_moms"}
+  assert not report.skipped
+  assert _pdf_page_count(out / "postgkyl_compare_sims.pdf") == 3
+
+
 class TestDefaultLabels:
 
   def test_shares_no_suffix_uses_basenames(self, tmp_path):
@@ -834,6 +844,18 @@ class TestSimsField:
     assert report.plotted == ("field", )
     assert os.path.isfile(os.path.join(str(tmp_path / "figs"), "field.jpg"))
 
+  def test_title_names_the_file_and_frame(self, tmp_path):
+    path0 = self._field_sim(tmp_path, "baseline")
+    path1 = self._field_sim(tmp_path, "candidate", offset=0.5)
+    _only(
+        compare.sims(path0,
+                     path1,
+                     out_dir=str(tmp_path / "figs"),
+                     num_plots=1,
+                     must_include=["field"],
+                     file_per_fig=True))
+    assert plt.gcf()._suptitle.get_text() == "field_0"
+
   def _field_sim_3d(self, tmp_path, subdir, offset=0.0):
     path = str(tmp_path / subdir)
     os.makedirs(path, exist_ok=True)
@@ -1047,7 +1069,7 @@ class TestSimsBatch:
                  num_plots=1,
                  out_dir=str(tmp_path / "figs"),
                  file_per_fig=True)
-    assert plt.gcf()._suptitle.get_text() == f"{sim}: field_energy"
+    assert plt.gcf()._suptitle.get_text() == f"{sim}-field_energy"
 
   def test_compares_every_shared_subdirectory(self, tmp_path):
     base = tmp_path / "baseline"
@@ -1349,14 +1371,14 @@ class TestCombinedPdf:
         _write_dynvec(str(path), name, "many", np.arange(5), values * scale)
 
     title_texts = []
-    make_title = compare._title_page_figure
+    make_title_pages = compare._title_pages
 
     def capture_title(*args, **kwargs):
-      fig = make_title(*args, **kwargs)
-      title_texts.append(fig.texts[0].get_text())
-      return fig
+      pages = make_title_pages(*args, **kwargs)
+      title_texts.append("\n".join(page.texts[0].get_text() for page in pages))
+      return pages
 
-    monkeypatch.setattr(compare, "_title_page_figure", capture_title)
+    monkeypatch.setattr(compare, "_title_pages", capture_title)
     compare.sims(str(base),
                  str(cand),
                  batch=True,
@@ -1404,25 +1426,89 @@ class TestFilePerFig:
         os.path.join(str(tmp_path / "figs"), "postgkyl_compare_sims.pdf"))
 
 
-class TestTitlePageFigure:
+class TestTitlePages:
 
   def test_non_batch_names_both_paths(self):
-    fig = compare._title_page_figure("/a/baseline",
-                                     "/a/candidate",
-                                     batch=False,
-                                     page_ranges={"baseline": (2, 5)})
-    text = fig.texts[0].get_text()
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=False,
+                                 page_ranges={"baseline": (2, 5)})
+    assert len(pages) == 1
+    text = pages[0].texts[0].get_text()
     assert "/a/baseline" in text
     assert "/a/candidate" in text
     assert "baseline — pages 2-5" in text
 
   def test_batch_lists_every_simulation(self):
-    fig = compare._title_page_figure("/a/baseline",
-                                     "/a/candidate",
-                                     batch=True,
-                                     sim_names=["sim_a", "sim_b", "sim_c"])
-    text = fig.texts[0].get_text()
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=True,
+                                 sim_names=["sim_a", "sim_b", "sim_c"])
+    assert len(pages) == 1
+    text = pages[0].texts[0].get_text()
     assert "/a/baseline" in text
     assert "/a/candidate" in text
     for name in ("sim_a", "sim_b", "sim_c"):
       assert name in text
+
+  def test_long_batch_list_spills_onto_further_pages(self):
+    sim_names = [f"sim_{i}" for i in range(100)]
+    pages = compare._title_pages("/a/baseline",
+                                 "/a/candidate",
+                                 batch=True,
+                                 sim_names=sim_names)
+    assert len(pages) == compare._title_page_count(True, len(sim_names))
+    assert len(pages) > 1
+    texts = [page.texts[0].get_text() for page in pages]
+    for name in sim_names:
+      assert any(name in text for text in texts)
+    # Every page after the first marks itself as a continuation rather than
+    # repeating the full header.
+    for text in texts[1:]:
+      assert "continued" in text
+      assert "Baseline directory" not in text
+
+  def test_page_count_matches_rendered_pages_for_various_sizes(self):
+    for num_sims in (0, 1, 34, 35, 68, 100):
+      sim_names = [f"sim_{i}" for i in range(num_sims)]
+      pages = compare._title_pages("/a/baseline",
+                                   "/a/candidate",
+                                   batch=True,
+                                   sim_names=sim_names)
+      assert len(pages) == compare._title_page_count(True, num_sims)
+
+
+@pytest.mark.parametrize("prefix", ["sim-b{block}_", "sim_b{block}-"])
+def test_multiblock_comparison_identity_and_numeric_order(tmp_path, prefix):
+  time = np.arange(3.)
+  for block in (10, 2, 0):
+    generate_test_data.write_gkyl_dynvector(
+        str(tmp_path / (prefix.format(block=block) + "field_energy.gkyl")),
+        time, np.ones((3, 1)))
+  _write_dynvec(str(tmp_path), "other_b1", "field_energy", time, np.ones(
+      (3, 1)))
+  stem = prefix.format(block=0) + "field_energy"
+  assert compare._block_paths(str(tmp_path), stem) == [
+      str(tmp_path / (prefix.format(block=block) + "field_energy.gkyl"))
+      for block in (0, 2, 10)
+  ]
+
+
+def test_compare_legacy_baseline_to_current_candidate(tmp_path):
+  time = np.arange(3.)
+  paths = [tmp_path / "baseline", tmp_path / "candidate"]
+  for directory, prefix, scale in zip(paths, ["sim_b{block}-", "sim-b{block}_"],
+                                      [1., 1.2]):
+    directory.mkdir()
+    for block in (0, 2, 10):
+      generate_test_data.write_gkyl_dynvector(
+          str(directory / (prefix.format(block=block) + "field_energy.gkyl")),
+          time, np.full((3, 1), scale * (block + 1)))
+  report = _only(
+      compare.sims(str(paths[0]),
+                   str(paths[1]),
+                   num_plots=1,
+                   out_dir=str(tmp_path / "out"),
+                   diff=True))
+  assert report.plotted == ("field_energy", )
+  assert _pdf_page_count(str(tmp_path / "out/postgkyl_compare_sims.pdf")) == 4

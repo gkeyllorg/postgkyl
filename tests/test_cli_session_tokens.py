@@ -72,6 +72,13 @@ def test_map_interp_coordinate_options_round_trip():
   } == values
 
 
+def test_map_interp_psi_N_cli_options():
+  model = _MODELS["map_interp"]
+  parsed = _parse(model, ["-a", "0", "-d", "psi_N"])
+  assert parsed["axes"] == "0"
+  assert parsed["dest"] == "psi_N"
+
+
 def test_map_interp_available_maps_matches_python_catalog():
   from click.testing import CliRunner
   from postgkyl.operations import available_maps
@@ -82,6 +89,7 @@ def test_map_interp_available_maps_matches_python_catalog():
   for pairing, description in available_maps():
     assert pairing in result.output
     assert description in " ".join(result.output.split())
+  assert "-d psi_N" in result.output
   assert "-d R_omp_R_sep" in result.output
 
 
