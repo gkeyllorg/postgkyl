@@ -43,6 +43,17 @@ def geometry_prefix(file_name: str | None) -> str | None:
   return name.prefix if name is not None else None
 
 
+def node_file_patterns(name: str, path: str, multib: bool) -> tuple[str, ...]:
+  """Corner-node paths, preferring current multiblock names over legacy ones.
+
+  A '*' stands for the block index. Single-block names have no placeholder.
+  Other node files share the prefix before ``geo_corn_nodes.gkyl``.
+  """
+  prefixes = (f"{name}-b*_", f"{name}_b*-") if multib else (f"{name}-", )
+  return tuple(
+      os.path.join(path, prefix + "geo_corn_nodes.gkyl") for prefix in prefixes)
+
+
 def per_block_path(path: str | None, block: int | None) -> str | None:
   """Substitute a block index for '*' in an explicit geometry path."""
   if path is None or block is None or "*" not in path:
